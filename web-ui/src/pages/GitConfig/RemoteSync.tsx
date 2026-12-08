@@ -104,8 +104,23 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
           <Button
             colorClass="secondary"
             disabled={fetching}
+            title="Fetches every branch from the remote and drops ones deleted there. Changes no files."
             onClick={() =>
-              fetchConfig().unwrap().catch(errorToast(toasts, "Fetch failed"))
+              fetchConfig()
+                .unwrap()
+                .then((r) => {
+                  // Expected after a pull request merge: say so, not "Fetch failed".
+                  if (r.goneBranch) {
+                    toasts.notifySuccess(
+                      `Fetched. '${r.goneBranch}' is no longer on the remote (deleted there, usually after a merge). Switch to another branch, then delete it under Branches.`,
+                    );
+                  } else if (r.pruned.length) {
+                    toasts.notifySuccess(
+                      `Fetched. Removed merged local branch${r.pruned.length === 1 ? "" : "es"}: ${r.pruned.join(", ")}`,
+                    );
+                  }
+                })
+                .catch(errorToast(toasts, "Fetch failed"))
             }
           >
             {fetching ? "Fetching…" : "Fetch"}
@@ -123,7 +138,10 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
             <Button
               colorClass={(remote?.behind ?? 0) > 0 ? "primary" : "secondary"}
               disabled={pulling || !!pullRefused}
-              title={pullRefused || undefined}
+              title={
+                pullRefused ||
+                `Merges the remote copy of the checked-out branch (${remote?.pushTo ?? "its upstream"}) into this gateway. To bring in a different branch, use Update from… on the Branches tab.`
+              }
               onClick={() =>
                 pull()
                   .unwrap()

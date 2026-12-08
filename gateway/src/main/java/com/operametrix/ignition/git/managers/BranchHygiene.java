@@ -119,6 +119,44 @@ public final class BranchHygiene {
         return new Result(name, true, null, 0, "Deleted '" + name + "'.");
     }
 
+    /**
+     * The remote's default branch as a tracking ref ({@code origin/main}): what Fetch recorded from
+     * the remote's HEAD, else origin/HEAD, else origin/main, else origin/master; null when none
+     * was fetched.
+     */
+    public static String defaultBase(Repository repo) throws IOException {
+        String recorded = repo.getConfig().getString("gitmodule", "remote", "defaultBranch");
+        if (recorded != null && repo.exactRef(Constants.R_REMOTES + "origin/" + recorded) != null) {
+            return "origin/" + recorded;
+        }
+        Ref head = repo.exactRef(Constants.R_REMOTES + "origin/" + Constants.HEAD);
+        if (head != null && head.isSymbolic() && head.getTarget().getObjectId() != null) {
+            return Repository.shortenRefName(head.getTarget().getName());
+        }
+        for (String n : new String[] {"origin/main", "origin/master"}) {
+            if (repo.exactRef(Constants.R_REMOTES + n) != null) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The default branch that already holds {@code name}'s tip, for the MERGED badge: always the
+     * remote default branch, never the branch being looked at, so a branch with an open pull
+     * request is not "merged" just because it is checked out. Null for the default branch itself,
+     * or when it is not in the default branch.
+     */
+    public static String mergedIntoDefault(Repository repo, String name) throws IOException {
+        String base = defaultBase(repo);
+        Ref ref = repo.exactRef(Constants.R_HEADS + name);
+        if (base == null || ref == null || base.equals("origin/" + name)) {
+            return null;
+        }
+        Ref baseRef = repo.exactRef(Constants.R_REMOTES + base);
+        return baseRef != null && isMerged(repo, ref.getObjectId(), baseRef.getObjectId()) ? base : null;
+    }
+
     /** What "merged" is measured against: the current branch's upstream if it has one, else HEAD. */
     private static ObjectId mergeBase(Repository repo, String current) throws IOException {
         if (current != null) {

@@ -55,7 +55,9 @@ public final class BranchGraph {
     }
 
     /** A local branch: hygiene info, behind its upstream, and its tip commit. */
-    public record Branch(BranchHygiene.Info info, int behind, String sha, String subject, String time) {
+    /** @param mergedInto the remote default branch ("origin/main") that has this tip, or null */
+    public record Branch(BranchHygiene.Info info, int behind, String sha, String subject, String time,
+                         String mergedInto) {
     }
 
     /** @param branch current branch, or null when HEAD is detached */
@@ -115,7 +117,8 @@ public final class BranchGraph {
                 if ("local".equals(type)) {
                     BranchHygiene.Info info = BranchHygiene.info(repo, shortName, protectedBranches);
                     branches.add(new Branch(info, behind(repo, info), tip.name(),
-                            tip.getShortMessage(), iso(tip.getCommitterIdent())));
+                            tip.getShortMessage(), iso(tip.getCommitterIdent()),
+                            BranchHygiene.mergedIntoDefault(repo, shortName)));
                 }
             }
         }

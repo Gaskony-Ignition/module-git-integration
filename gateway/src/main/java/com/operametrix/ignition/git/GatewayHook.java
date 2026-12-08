@@ -13,7 +13,9 @@ import com.operametrix.ignition.git.records.GitPolicy;
 import com.operametrix.ignition.git.records.GitPolicyRecord;
 import com.operametrix.ignition.git.records.GitRunnerRecord;
 import com.operametrix.ignition.git.records.ModeStore;
+import com.operametrix.ignition.git.managers.BranchHygiene;
 import com.operametrix.ignition.git.managers.PolicyGate;
+import com.operametrix.ignition.git.managers.PullRequests;
 import com.operametrix.ignition.git.records.GitSyncRecord;
 import com.operametrix.ignition.git.records.GitRemoteCredentialsRecord;
 import com.operametrix.ignition.git.records.GitReposUsersRecord;
@@ -546,6 +548,21 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/config-fetch").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleConfigFetch).mount();
+        routes.newRoute("/config-update-from").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleConfigUpdateFrom).mount();
+        routes.newRoute("/branch-delete").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleBranchDelete).mount();
+        routes.newRoute("/branch-prune").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleBranchPrune).mount();
+        routes.newRoute("/branch-prs-settings").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleBranchPrsSettings).mount();
+        routes.newRoute("/branch-prs").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleBranchPrs).mount();
         routes.newRoute("/config-pull").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleConfigPull).mount();
@@ -568,10 +585,14 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     private Object handleConfigFetch(RequestContext req, HttpServletResponse resp) {
         try {
-            DataDirGitManager.fetchConfig();
+            DataDirGitManager.FetchOutcome fo = DataDirGitManager.fetchConfig();
             DataDirGitManager.Relation r = DataDirGitManager.relation();
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
+            o.addProperty("goneBranch", fo.goneBranch());
+            JsonArray pruned = new JsonArray();
+            fo.pruned().forEach(pruned::add);
+            o.add("pruned", pruned);
             o.addProperty("ahead", DataDirGitManager.aheadCount());
             o.addProperty("behind", r.behind());
             o.addProperty("unrelated", r.unrelated());
@@ -602,6 +623,185 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 resp.setStatus(HttpServletResponse.SC_CONFLICT);
                 o.addProperty("error", r.note());
             }
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Update from <branch>: merge origin/<branch> into the gateway repository's checked-out branch. */
+    private Object handleConfigUpdateFrom(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            String source = optString(body, "branch");
+            DataDirGitManager.UpdateResult r = DataDirGitManager.updateFromBranch(source);
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", !"conflict".equals(r.kind()));
+            o.addProperty("kind", r.kind());
+            o.addProperty("message", r.message());
+            JsonArray files = new JsonArray();
+            r.files().forEach(files::add);
+            o.add("files", files);
+            if ("fast-forward".equals(r.kind()) || "merge".equals(r.kind())) {
+                String[] hb = DataDirGitManager.headAndBranch();
+                GitEvents.fire(GitEvent.of(GitEvent.PULL).config().user(who).branch(hb[1]).commit(r.commit())
+                        .message(r.message()).files(r.files()).success());
+                GitAudit.record(GitAudit.PULL, who, null, hb[1], r.commit(),
+                        "update from " + source + " (" + r.kind() + ")");
+            }
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Delete a local branch; refuses unmerged, unpushed or protected ones unless forced (not protected). */
+    private Object handleBranchDelete(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse("Versioning page");
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            String project = optString(body, "project");
+            boolean config = "config".equals(optString(body, "repo"));
+            String branch = optString(body, "branch");
+            boolean force = body != null && body.has("force") && body.get("force").getAsBoolean();
+            PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
+            if (branch == null || branch.isBlank()) {
+                throw new RuntimeException("A branch is required.");
+            }
+            if (!config && (project == null || project.isBlank())) {
+                throw new RuntimeException("A project or repo=config is required.");
+            }
+            boolean gateway = config || GitManager.combined();
+            Path root = gateway ? GitManager.getDataFolderPath() : GitManager.repoFor(project.trim()).root();
+            Map<String, String> guarded = new HashMap<>();
+            if (gateway) {
+                guarded.putAll(gatewayGuarded());
+            } else {
+                GitSyncRecord sync = GitSyncRecord.findByProject(project.trim());
+                if (sync != null && sync.isEnabled() && !sync.getBranch().isBlank()) {
+                    guarded.put(sync.getBranch(), "sync");
+                }
+            }
+            com.operametrix.ignition.git.managers.BranchHygiene.Result r;
+            synchronized (gateway ? DataDirGitManager.lock() : GitManager.lockFor(GitManager.repoFor(project.trim()))) {
+                r = GitManager.deleteBranch(root, branch.trim(), force, guarded);
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", r.ok());
+            o.addProperty("kind", r.kind());
+            o.addProperty("count", r.count());
+            o.addProperty("message", r.message());
+            if (r.ok()) {
+                GitAudit.record(GitAudit.BRANCH, who, config ? null : project.trim(), branch.trim(), "",
+                        "deleted local branch" + (force ? " (forced)" : ""));
+            }
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    private Object handleBranchPrune(RequestContext req, HttpServletResponse resp) {
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            boolean on = body != null && body.has("on") && body.get("on").getAsBoolean();
+            ConfigSync.setPruneMergedOnFetch(on);
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("on", on);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Pull request state per branch of the gateway remote, from GitHub; {@code error} says why not. */
+    private Object handleBranchPrs(RequestContext req, HttpServletResponse resp) {
+        try {
+            com.operametrix.ignition.git.records.GitConfigRemoteRecord remote =
+                    com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
+            ConfigSync.PrLookup set = ConfigSync.prLookup();
+            JsonObject o = new JsonObject();
+            PullRequests.Result r;
+            if (remote == null) {
+                r = new PullRequests.Result("No remote is set.", "", Map.of());
+            } else {
+                String uri = remote.getUri();
+                String token = "";
+                String blocked = null;
+                try {
+                    PolicyGate.checkHost(uri);
+                    if (!set.apiBase().isBlank()) {
+                        PolicyGate.checkHost(set.apiBase());
+                    }
+                } catch (PolicyGate.Refused e) {
+                    blocked = e.getMessage();
+                }
+                if (blocked == null) {
+                    // The chosen credential, else the remote's own when it is HTTPS; never an SSH key.
+                    GitUserHttpsCredentialRecord cred = null;
+                    if (set.credentialId() > 0) {
+                        cred = GitUserHttpsCredentialRecord.findById(set.credentialId());
+                    } else if (uri.toLowerCase().startsWith("http") && remote.getHttpsCredentialId() > 0) {
+                        cred = GitUserHttpsCredentialRecord.findById(remote.getHttpsCredentialId());
+                    }
+                    // The token is only sent to the API host its credential is bound to.
+                    String apiUrl = set.apiBase().isBlank() ? uri : set.apiBase();
+                    if (cred != null && (PolicyGate.credentialMismatch(cred.getHostPattern(), uri) == null
+                            || PolicyGate.credentialMismatch(cred.getHostPattern(), apiUrl) == null)) {
+                        token = cred.getPassword();
+                    }
+                }
+                r = blocked != null ? new PullRequests.Result(blocked, "", Map.of())
+                        : PullRequests.lookup(uri, token, set.provider(), set.apiBase(),
+                                com.operametrix.ignition.git.records.GitPolicyRecord.get().gitHubHosts());
+            }
+            o.addProperty("error", r.error());
+            o.addProperty("repo", r.repo());
+            o.addProperty("provider", set.provider());
+            o.addProperty("apiBase", set.apiBase());
+            o.addProperty("credentialId", set.credentialId());
+            JsonObject by = new JsonObject();
+            r.byBranch().forEach((branch, p) -> {
+                JsonObject po = new JsonObject();
+                po.addProperty("number", p.number());
+                po.addProperty("url", p.url());
+                po.addProperty("title", p.title());
+                po.addProperty("state", p.state());
+                po.addProperty("draft", p.draft());
+                po.addProperty("base", p.base());
+                po.addProperty("checks", p.checks());
+                by.add(branch, po);
+            });
+            o.add("byBranch", by);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    private Object handleBranchPrsSettings(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            String provider = optString(body, "provider");
+            String base = optString(body, "apiBase");
+            long cred = body != null && body.has("credentialId") && !body.get("credentialId").isJsonNull()
+                    ? body.get("credentialId").getAsLong() : 0L;
+            if (provider == null || provider.isBlank()) {
+                provider = "github";
+            }
+            base = base == null ? "" : base.trim();
+            if (!base.isEmpty() && !base.toLowerCase().startsWith("https://")) {
+                throw new RuntimeException("The API base URL must start with https://.");
+            }
+            if (cred > 0 && GitUserHttpsCredentialRecord.findByIdAndUser(cred, who) == null) {
+                throw new RuntimeException("That credential is not yours; pick one of your own.");
+            }
+            ConfigSync.setPrLookup(new ConfigSync.PrLookup(provider.trim(), base, cred));
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);
@@ -915,8 +1115,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                         : "Project '" + project + "' is not under version control.");
             }
             BranchGraph.Result r;
+            String defaultBase;
             try (org.eclipse.jgit.api.Git git = GitManager.getGit(root)) {
                 r = BranchGraph.build(git, limit, prefix, guarded);
+                defaultBase = BranchHygiene.defaultBase(git.getRepository());
             }
             JsonObject o = new JsonObject();
             o.addProperty("layout", combined ? "combined" : "separate");
@@ -926,6 +1128,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             o.addProperty("lanes", r.lanes());
             o.addProperty("truncated", r.truncated());
             o.addProperty("filtered", prefix != null);
+            o.addProperty("pruneMergedOnFetch", ConfigSync.pruneMergedOnFetch());
+            o.addProperty("defaultBase", defaultBase);
             JsonArray commits = new JsonArray();
             for (BranchGraph.Commit c : r.commits()) {
                 JsonObject co = new JsonObject();
@@ -972,6 +1176,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 bo.addProperty("ahead", b.info().ahead());
                 bo.addProperty("behind", b.behind());
                 bo.addProperty("merged", b.info().merged());
+                bo.addProperty("mergedInto", b.mergedInto());
                 bo.addProperty("protectedReason", b.info().protectedReason());
                 bo.addProperty("sha", b.sha());
                 bo.addProperty("subject", b.subject());

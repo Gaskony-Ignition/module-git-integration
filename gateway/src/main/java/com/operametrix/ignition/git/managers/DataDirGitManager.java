@@ -17,6 +17,7 @@ import org.eclipse.jgit.treewalk.TreeWalk;
 import org.eclipse.jgit.ignore.FastIgnoreRule;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.RefUpdate;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.revwalk.RevCommit;
@@ -647,9 +648,10 @@ public class DataDirGitManager {
      * A fetch of one followed branch, with a branch deleted on the remote (usually merged) said
      * plainly rather than as JGit's "Remote does not have refs/heads/x available for fetch".
      */
-    private static void fetchBranch(FetchCommand fetch, String branch) throws Exception {
+    private static org.eclipse.jgit.transport.FetchResult fetchBranch(FetchCommand fetch, String branch)
+            throws Exception {
         try {
-            fetch.call();
+            return fetch.call();
         } catch (org.eclipse.jgit.api.errors.GitAPIException e) {
             String m = String.valueOf(e.getMessage()) + " " + String.valueOf(e.getCause());
             if (m.contains("does not have") || m.contains("not advertise")) {
@@ -962,11 +964,19 @@ public class DataDirGitManager {
     }
 
     /**
-     * Fetches every remote branch, so ahead/behind and {@link #relation} for the branch Remote sync
-     * pushes to are current and a branch made on the remote can be switched to.
-     * Changes nothing in the working tree.
+     * What a Fetch found: {@code goneBranch} is the branch Pull and Push use when the remote no
+     * longer has it (usually merged and deleted there; informational, not a failure), and
+     * {@code pruned} the local branches removed because they were gone and merged.
      */
-    public static void fetchConfig() {
+    public record FetchOutcome(String goneBranch, List<String> pruned) {}
+
+    /**
+     * Fetches every remote branch, so ahead/behind and {@link #relation} for the branch Remote sync
+     * pushes to are current and a branch made on the remote can be switched to. With the
+     * prune setting on, also deletes local branches that are gone from the remote and already in its
+     * default branch. Changes nothing in the working tree.
+     */
+    public static FetchOutcome fetchConfig() {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
@@ -978,13 +988,173 @@ public class DataDirGitManager {
                 FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
                         .setRefSpecs(new RefSpec(FETCH_ALL));
                 authOrigin(git, fetch, remote);
-                fetchBranch(fetch, branch);
-                if (git.getRepository().resolve(trackingRef(branch)) == null) {
-                    throw new RuntimeException(PullGuard.missingBranch(branch, ORIGIN));
+                setRemoteHead(git.getRepository(), fetchBranch(fetch, branch));
+                String gone = git.getRepository().resolve(trackingRef(branch)) == null ? branch : null;
+                return new FetchOutcome(gone, ConfigSync.pruneMergedOnFetch() ? pruneGoneMerged(git) : List.of());
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+            }
+        }
+    }
+
+    /**
+     * Records the remote's default branch in the repository config, so nothing has to assume it is
+     * called main. The remote's HEAD names it when it says so; otherwise the branch at the same
+     * commit (main or master first). Left as it was when the remote shows neither.
+     */
+    static void setRemoteHead(Repository repo, org.eclipse.jgit.transport.FetchResult fr) {
+        try {
+            Ref head = fr.getAdvertisedRef(Constants.HEAD);
+            if (head == null) {
+                return;
+            }
+            String target = null;
+            if (head.isSymbolic()) {
+                target = head.getTarget().getName();
+            } else if (head.getObjectId() != null) {
+                for (Ref r : fr.getAdvertisedRefs()) {
+                    if (r.getName().startsWith(Constants.R_HEADS) && head.getObjectId().equals(r.getObjectId())
+                            && (target == null || r.getName().equals(Constants.R_HEADS + "main")
+                                    || (r.getName().equals(Constants.R_HEADS + "master")
+                                            && !target.equals(Constants.R_HEADS + "main")))) {
+                        target = r.getName();
+                    }
+                }
+            }
+            if (target == null || !target.startsWith(Constants.R_HEADS) || repo.exactRef(
+                    Constants.R_REMOTES + ORIGIN + "/" + Repository.shortenRefName(target)) == null) {
+                return;
+            }
+            // In the config, not as a symbolic origin/HEAD: that ref makes a later prune of the branch it
+            // names fail ("Could not delete refs/remotes/origin/main").
+            org.eclipse.jgit.lib.StoredConfig cfg = repo.getConfig();
+            cfg.setString("gitmodule", "remote", "defaultBranch", Repository.shortenRefName(target));
+            cfg.save();
+        } catch (Exception e) {
+            logger.debug("Could not record the remote's default branch", e);
+        }
+    }
+
+    /** Branches the gateway delivery follows must stay; the checked-out one is protected by the delete itself. */
+    private static java.util.Map<String, String> deliveryGuard() {
+        ConfigSync.Settings gw = ConfigSync.get();
+        return !ConfigSync.MODE_OFF.equals(gw.mode()) && !gw.branch().isBlank()
+                ? java.util.Map.of(gw.branch(), "delivery") : java.util.Map.of();
+    }
+
+    /** Safe-deletes every local branch whose remote copy is gone and whose tip is in the remote default. */
+    static List<String> pruneGoneMerged(Git git) throws Exception {
+        List<String> out = new ArrayList<>();
+        for (BranchHygiene.Info i : BranchHygiene.classify(git, deliveryGuard())) {
+            if (i.gone() && i.protectedReason() == null
+                    && BranchHygiene.mergedIntoDefault(git.getRepository(), i.name()) != null
+                    && BranchHygiene.delete(git, i.name(), false, deliveryGuard()).ok()) {
+                out.add(i.name());
+            }
+        }
+        return out;
+    }
+
+    /** What "Update from <branch>" did: kind is up-to-date, fast-forward, merge or conflict. */
+    public record UpdateResult(String kind, String commit, List<String> files, String message) {}
+
+    /**
+     * Merges {@code origin/<source>} into the checked-out branch of the gateway repository (the
+     * "Update from main" a pull request needs when its base moved on): fetches that one branch, then
+     * fast-forwards or makes a merge commit. Refuses while anything is uncommitted or a merge is
+     * open. A conflict is undone and reported with the files, never left half-merged.
+     */
+    public static UpdateResult updateFromBranch(String source) {
+        GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
+        if (remote == null) {
+            throw new RuntimeException("No remote configured.");
+        }
+        PolicyGate.checkDelivery("pull");
+        if (source == null || source.isBlank() || !Repository.isValidRefName(Constants.R_HEADS + source.trim())) {
+            throw new RuntimeException("Pick a branch to update from.");
+        }
+        String src = source.trim();
+        try (Git git = GitManager.getGit(dataDir())) {
+            FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
+                    .setRefSpecs(new RefSpec("+refs/heads/" + src + ":" + trackingRef(src)));
+            authOrigin(git, fetch, remote);
+            fetchBranch(fetch, src);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+        }
+        synchronized (DATA_DIR_LOCK) {
+            try (Git git = GitManager.getGit(dataDir())) {
+                Repository repo = git.getRepository();
+                String busy = midOperation(repo);
+                if (busy != null) {
+                    throw new RuntimeException("Refused: " + busy);
+                }
+                String current = repo.getBranch();
+                if (repo.getFullBranch() == null || !repo.getFullBranch().startsWith(Constants.R_HEADS)) {
+                    throw new RuntimeException("HEAD is not on a branch; check out a branch first.");
+                }
+                ObjectId tip = repo.resolve(trackingRef(src));
+                if (tip == null) {
+                    throw new RuntimeException("'" + src + "' is not on " + ORIGIN + ".");
+                }
+                Status status = git.status().call();
+                Set<String> edits = IgnitionReformat.realChanges(repo, status);
+                if (!edits.isEmpty()) {
+                    throw new RuntimeException("Refused: " + edits.size() + " uncommitted change(s) ("
+                            + String.join(", ", edits.stream().sorted().limit(10).toList())
+                            + (edits.size() > 10 ? ", …" : "") + "). Commit them first.");
+                }
+                Set<String> reformatted = IgnitionReformat.reformatted(repo, status);
+                if (!reformatted.isEmpty()) {
+                    git.checkout().addPaths(new ArrayList<>(reformatted)).call();
+                }
+                ObjectId before = repo.resolve(Constants.HEAD);
+                String layout = LayoutCheck.problem(repo, tip, before, ORIGIN + "/" + src, GitManager.combined());
+                if (layout != null) {
+                    throw new RuntimeException(layout);
+                }
+                String label = ORIGIN + "/" + src + " into " + current;
+                try (RevWalk walk = new RevWalk(repo)) {
+                    if (walk.isMergedInto(walk.parseCommit(tip), walk.parseCommit(before))) {
+                        return new UpdateResult("up-to-date", "", List.of(), current + " already has " + ORIGIN + "/" + src + ".");
+                    }
+                    boolean ff = walk.isMergedInto(walk.parseCommit(before), walk.parseCommit(tip));
+                    ConfigAutoCommitter.hold(30_000);
+                    try {
+                        Set<String> untracked = new HashSet<>(status.getUntracked());
+                        var merge = git.merge().include(tip)
+                                .setFastForward(org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF)
+                                .setMessage(PolicyGate.trailer("Merge " + ORIGIN + "/" + src + " into " + current)).call();
+                        if (merge.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {
+                            List<String> conflicts = new ArrayList<>(merge.getConflicts().keySet());
+                            ProjectScope.abortMerge(git, tip, untracked);
+                            java.util.Collections.sort(conflicts);
+                            return new UpdateResult("conflict", "", conflicts, "Merging " + label
+                                    + " conflicts in " + conflicts.size() + " file(s); nothing was changed."
+                                    + " Resolve it in the Designer, or use GitHub's Update branch.");
+                        }
+                        if (!merge.getMergeStatus().isSuccessful()) {
+                            throw new RuntimeException("Merge " + label + " failed: " + merge.getMergeStatus()
+                                    + "; nothing was changed.");
+                        }
+                        ObjectId after = repo.resolve(Constants.HEAD);
+                        List<String> files = changedBetween(repo, before, after);
+                        applyConfigToRunningGateway();
+                        applyProjects(files);
+                        return new UpdateResult(ff ? "fast-forward" : "merge", after.getName(), files,
+                                (ff ? "Fast-forwarded " : "Merged ") + label + " (" + files.size() + " changed file(s)).");
+                    } finally {
+                        ConfigAutoCommitter.hold(6_000);
+                    }
                 }
             } catch (RuntimeException e) {
                 throw e;
             } catch (Exception e) {
+                logger.error("Update from branch failed", e);
                 throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
             }
         }

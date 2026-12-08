@@ -10,12 +10,21 @@ import {
   BranchGraphResp,
   GraphEdge,
   GraphRef,
+  PullRequestInfo,
   useCheckoutBranchMutation,
+  useDeleteBranchMutation,
   useGetBranchGraphQuery,
+  useGetBranchPrsQuery,
+  useGetCredentialsQuery,
   useGetProjectsQuery,
   useGetRemoteQuery,
   useGetStatusQuery,
+  useSaveBranchPrsSettingsMutation,
+  useSetBranchPruneMutation,
+  useUpdateFromBranchMutation,
 } from "./GitConfig.service";
+import { HelpButton, SelectInput, TextInput } from "./fields";
+import { selectValue } from "./selectValue";
 import { errorToast } from "./errors";
 import ConfigDrawer from "./ConfigDrawer";
 import ScrollBox from "./ScrollBox";
@@ -115,7 +124,33 @@ const BranchesView = ({
     config,
   });
   const [checkout, { isLoading: switching }] = useCheckoutBranchMutation();
+  const [deleteBranch, { isLoading: deleting }] = useDeleteBranchMutation();
+  const [updateFrom, { isLoading: updating }] = useUpdateFromBranchMutation();
+  const [setPrune] = useSetBranchPruneMutation();
+  const [savePrs, { isLoading: savingPrs }] =
+    useSaveBranchPrsSettingsMutation();
   const { data: status } = useGetStatusQuery();
+  // Update-from, pull request state and prune act on the gateway repository only.
+  const gatewayScope = !!config || status?.layout === "combined";
+  const { data: prs } = useGetBranchPrsQuery(undefined, {
+    skip: !gatewayScope,
+    pollingInterval: 120000,
+  });
+  const { data: credsResp } = useGetCredentialsQuery(undefined, {
+    skip: !gatewayScope,
+  });
+  const [updateSource, setUpdateSource] = React.useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<string | null>(null);
+  const [deleteRefusal, setDeleteRefusal] = React.useState<{
+    branch: string;
+    message: string;
+  } | null>(null);
+  const [prsForm, setPrsForm] = React.useState<{
+    apiBase: string;
+    credentialId: string;
+  } | null>(null);
+  const [prsOpen, setPrsOpen] = React.useState(false);
+  const [helpOpen, setHelpOpen] = React.useState(false);
   // The Git policy can turn branch switching off; the buttons stay, disabled, with the reason.
   const switchRefused = status?.policy?.refused?.BRANCH_SWITCH;
   const toasts = useToastNotifications();
@@ -195,17 +230,109 @@ const BranchesView = ({
     );
   };
 
-  const badges = (b: BranchGraphResp["branches"][number]) => (
-    <>
-      {b.gone ? <Chip colorClass="error">gone</Chip> : null}
-      {b.merged ? <Chip colorClass="success">merged</Chip> : null}
-      {b.ahead > 0 ? <Chip alt>{`↑${b.ahead}`}</Chip> : null}
-      {b.behind > 0 ? <Chip colorClass="info">{`↓${b.behind}`}</Chip> : null}
-      {b.protectedReason && b.protectedReason !== "current" ? (
-        <Chip alt>{b.protectedReason}</Chip>
-      ) : null}
-    </>
-  );
+  // MERGED means the branch tip is already in the remote default branch (origin/<default>), found
+  // by history, so a squash or rebase merge is only seen through its pull request. A branch with
+  // an open pull request is never shown as merged.
+  const badges = (b: BranchGraphResp["branches"][number]) => {
+    const pr = prs?.byBranch?.[b.name];
+    const merged = pr ? pr.state === "merged" : !!b.mergedInto;
+    return (
+      <>
+        {b.gone ? (
+          <span title="The remote no longer has this branch (usually deleted after a merge).">
+            <Chip colorClass="error">gone</Chip>
+          </span>
+        ) : null}
+        {merged ? (
+          <span
+            title={
+              pr
+                ? `Pull request #${pr.number} was merged into ${pr.base}.`
+                : `Already in ${b.mergedInto}.`
+            }
+          >
+            <Chip colorClass="success">{`merged into ${pr ? pr.base : (b.mergedInto || "").replace(/^origin\//, "")}`}</Chip>
+          </span>
+        ) : null}
+        {pr && pr.state !== "merged" ? prChip(pr) : null}
+        {b.ahead > 0 ? <Chip alt>{`↑${b.ahead}`}</Chip> : null}
+        {b.behind > 0 ? <Chip colorClass="info">{`↓${b.behind}`}</Chip> : null}
+        {b.protectedReason && b.protectedReason !== "current" ? (
+          <Chip alt>{b.protectedReason}</Chip>
+        ) : null}
+      </>
+    );
+  };
+
+  const prChip = (pr: PullRequestInfo) => {
+    const checks =
+      pr.state === "open" && pr.checks !== "none"
+        ? ` · checks ${pr.checks}`
+        : "";
+    const label = `PR #${pr.number} ${pr.draft && pr.state === "open" ? "draft" : pr.state}${checks}`;
+    return (
+      <a
+        href={pr.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={pr.title}
+      >
+        <Chip
+          colorClass={
+            pr.checks === "failing"
+              ? "error"
+              : pr.state === "open"
+                ? "info"
+                : undefined
+          }
+          alt={pr.state === "closed"}
+        >
+          {label}
+        </Chip>
+      </a>
+    );
+  };
+
+  const remoteBranches = g.refs
+    .filter((r) => r.type === "remote" && !/\/HEAD$/.test(r.name))
+    .map((r) => r.name.replace(/^[^/]+\//, ""))
+    .filter((n) => n !== g.branch);
+  const defaultName = (g.defaultBase || "").replace(/^origin\//, "");
+  const sourceChoice =
+    updateSource ??
+    (remoteBranches.includes(defaultName) ? defaultName : remoteBranches[0]) ??
+    "";
+
+  const doUpdate = () => {
+    setRefusal(null);
+    updateFrom({ branch: sourceChoice })
+      .unwrap()
+      .then((r) => {
+        if (r.kind === "conflict") {
+          setRefusal({ message: r.message, files: r.files });
+        } else {
+          toasts.notifySuccess(r.message);
+        }
+      })
+      .catch(errorToast(toasts, "Update failed"));
+  };
+
+  const doDelete = (branch: string, force: boolean) => {
+    deleteBranch({ project, config, branch, force })
+      .unwrap()
+      .then((r) => {
+        if (r.ok) {
+          toasts.notifySuccess(r.message);
+          setDeleteRefusal(null);
+        } else if (r.kind === "protected") {
+          toasts.notifyError(r.message);
+        } else {
+          // Unmerged or unpushed work: say what would be lost and offer to go ahead.
+          setDeleteRefusal({ branch, message: r.message });
+        }
+      })
+      .catch(errorToast(toasts, "Could not delete the branch"));
+  };
 
   // The gateway repository's remote (config, or everything in Combined), else the project's own.
   const gatewayRepo = config || combined;
@@ -246,6 +373,154 @@ const BranchesView = ({
         ) : null}
       </p>
       {switchRefused ? <p className="gitcfg-hint">{switchRefused}</p> : null}
+
+      {gatewayScope && hasRemote && g.branch ? (
+        <div className="gitcfg-branch-tools">
+          <div className="gitcfg-branch-tool-row">
+            {remoteBranches.length ? (
+              <>
+                <SelectInput
+                  label={`Update ${g.branch} from`}
+                  value={sourceChoice}
+                  values={remoteBranches.map((n) => ({
+                    label: `origin/${n}`,
+                    value: n,
+                  }))}
+                  onChange={(e: unknown) => setUpdateSource(selectValue(e))}
+                />
+                <Button
+                  colorClass="secondary"
+                  disabled={updating || !sourceChoice}
+                  onClick={doUpdate}
+                >
+                  {updating ? "Updating…" : "Update from this branch"}
+                </Button>
+              </>
+            ) : (
+              <span className="gitcfg-hint">
+                No other remote branch to update from. Fetch to look again.
+              </span>
+            )}
+            <label className="gitcfg-check">
+              <input
+                type="checkbox"
+                checked={!!g.pruneMergedOnFetch}
+                onChange={(e) =>
+                  setPrune({ on: e.target.checked })
+                    .unwrap()
+                    .catch(errorToast(toasts, "Could not save"))
+                }
+              />
+              Delete merged, gone branches on Fetch
+            </label>
+            <HelpButton
+              label="branch actions"
+              open={helpOpen}
+              onToggle={() => setHelpOpen(!helpOpen)}
+            />
+          </div>
+          <p className="gitcfg-hint">
+            Pull request state:{" "}
+            {prs?.error ? prs.error : prs ? `read from ${prs.repo}.` : "…"}{" "}
+            <button
+              type="button"
+              className="gitcfg-linkbtn"
+              onClick={() => {
+                setPrsOpen(!prsOpen);
+                setPrsForm({
+                  apiBase: prs?.apiBase ?? "",
+                  credentialId: String(prs?.credentialId ?? 0),
+                });
+              }}
+            >
+              {prsOpen ? "Close" : "Set up"}
+            </button>
+          </p>
+          {helpOpen ? (
+            <div className="gitcfg-hint">
+              <p>
+                <strong>Update from</strong> merges the last fetched copy of
+                that branch into {g.branch}: a fast-forward when {g.branch} has
+                nothing of its own, otherwise a merge commit. Refused while
+                anything is uncommitted; a conflict changes nothing and lists
+                the files. Fetch first to see the latest. Pull, by contrast,
+                only merges the remote copy of {g.branch} itself.
+              </p>
+              <p>
+                <strong>merged</strong> means the branch is already in the
+                remote&apos;s default branch
+                {g.defaultBase ? ` (${g.defaultBase})` : ""}. Squash and rebase
+                merges leave no trace in the history, so they only show once
+                pull request state is set up.
+              </p>
+              <p>
+                <strong>Delete merged, gone branches on Fetch</strong> removes
+                local branches the remote no longer has and whose commits are
+                already in its default branch. Off by default.
+              </p>
+            </div>
+          ) : null}
+          {prsOpen && prsForm ? (
+            <div className="gitcfg-branch-tool-row gitcfg-prs-form">
+              <SelectInput
+                label="Provider"
+                value="github"
+                values={[
+                  { label: "GitHub / GitHub Enterprise", value: "github" },
+                ]}
+                onChange={() => undefined}
+              />
+              <TextInput
+                label="API base URL (blank: github.com; Enterprise: https://host/api/v3)"
+                value={prsForm.apiBase}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setPrsForm({ ...prsForm, apiBase: e.target.value })
+                }
+              />
+              <SelectInput
+                label="Token"
+                value={prsForm.credentialId}
+                values={[
+                  { label: "The remote's own HTTPS credential", value: "0" },
+                  ...(credsResp?.credentials ?? [])
+                    .filter((c) => c.type === "HTTPS")
+                    .map((c) => ({
+                      label: `${c.label}${c.host ? ` (${c.host})` : ""}`,
+                      value: String(c.id),
+                    })),
+                ]}
+                onChange={(e: unknown) =>
+                  setPrsForm({ ...prsForm, credentialId: selectValue(e) })
+                }
+              />
+              <Button
+                colorClass="primary"
+                disabled={savingPrs}
+                onClick={() =>
+                  savePrs({
+                    provider: "github",
+                    apiBase: prsForm.apiBase,
+                    credentialId: Number(prsForm.credentialId),
+                  })
+                    .unwrap()
+                    .then(() => toasts.notifySuccess("Saved"))
+                    .catch(errorToast(toasts, "Could not save"))
+                }
+              >
+                Save
+              </Button>
+              <p className="gitcfg-hint">
+                Optional; Fetch, Pull and Push never use it. Add the token on
+                the Credentials tab (HTTPS, host github.com or your server).
+                Least privilege: a fine-grained token limited to this one
+                repository, read-only for Pull requests and for Commit statuses
+                and Checks. If the organisation uses SAML SSO, the token must be
+                authorised for it.
+              </p>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {refusal ? (
         <div className="gitcfg-refusal" role="alert">
@@ -362,6 +637,19 @@ const BranchesView = ({
                             ? "Switch (not allowed by policy)"
                             : "Switch to this branch"}
                       </Button>
+                      {!current && !b.protectedReason ? (
+                        <Button
+                          colorClass="secondary"
+                          disabled={deleting || !!switchRefused}
+                          title={
+                            switchRefused ||
+                            "Deletes the local branch only; the remote is not touched."
+                          }
+                          onClick={() => setDeleteTarget(b.name)}
+                        >
+                          Delete
+                        </Button>
+                      ) : null}
                     </td>
                   </tr>
                 );
@@ -387,6 +675,41 @@ const BranchesView = ({
         }}
         onClose={() => setTarget(null)}
         onConfirm={doSwitch}
+      />
+      <Modal
+        open={deleteTarget !== null}
+        type="confirm"
+        title={`Delete ${deleteTarget ?? ""}`}
+        modalConfig={{
+          confirmationText:
+            "Deletes this local branch. The remote is not touched. Refused when it holds commits that are not merged or not on any remote; you are then asked again.",
+          primaryText: "Delete",
+          secondaryText: "Cancel",
+          warningGeneral: true,
+        }}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          const b = deleteTarget;
+          setDeleteTarget(null);
+          if (b) doDelete(b, false);
+        }}
+      />
+      <Modal
+        open={deleteRefusal !== null}
+        type="confirm"
+        title={`Delete ${deleteRefusal?.branch ?? ""} anyway?`}
+        modalConfig={{
+          confirmationText: `${deleteRefusal?.message ?? ""} Deleting it loses those commits.`,
+          primaryText: "Delete anyway",
+          secondaryText: "Keep it",
+          warningGeneral: true,
+        }}
+        onClose={() => setDeleteRefusal(null)}
+        onConfirm={() => {
+          const b = deleteRefusal?.branch;
+          setDeleteRefusal(null);
+          if (b) doDelete(b, true);
+        }}
       />
     </div>
   );

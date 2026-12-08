@@ -282,6 +282,8 @@ export interface GraphBranch {
   ahead: number;
   behind: number;
   merged: boolean;
+  // The remote default branch ("origin/main") that holds this tip; null when it is not merged there.
+  mergedInto?: string | null;
   protectedReason?: string | null;
   sha: string;
   subject: string;
@@ -299,6 +301,26 @@ export interface BranchGraphResp {
   edges: GraphEdge[];
   refs: GraphRef[];
   branches: GraphBranch[];
+  pruneMergedOnFetch?: boolean;
+  // The remote's default branch as a tracking name ("origin/main"); null before the first Fetch.
+  defaultBase?: string | null;
+}
+export interface PullRequestInfo {
+  number: number;
+  url: string;
+  title: string;
+  state: "open" | "merged" | "closed";
+  draft: boolean;
+  base: string;
+  checks: "passing" | "failing" | "pending" | "none";
+}
+export interface BranchPrsResp {
+  error?: string | null;
+  repo: string;
+  provider: string;
+  apiBase: string;
+  credentialId: number;
+  byBranch: { [branch: string]: PullRequestInfo };
 }
 export interface BranchCheckoutResp {
   ok: boolean;
@@ -445,9 +467,57 @@ export const gitConfigApi = baseApi.injectEndpoints({
     testRemote: builder.mutation<unknown, RemoteSecretReq>({
       query: (body) => ({ url: `${BASE}/remote-test`, method: "POST", body }),
     }),
-    fetchConfig: builder.mutation<unknown, void>({
+    fetchConfig: builder.mutation<
+      { goneBranch?: string | null; pruned: string[] },
+      void
+    >({
       query: () => ({ url: `${BASE}/config-fetch`, method: "POST", body: {} }),
-      invalidatesTags: ["remote", "history"],
+      invalidatesTags: ["remote", "history", "branches"],
+    }),
+    updateFromBranch: builder.mutation<
+      { ok: boolean; kind: string; message: string; files: string[] },
+      { branch: string }
+    >({
+      query: (body) => ({
+        url: `${BASE}/config-update-from`,
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: ["remote", "history", "branches", "status", "events"],
+    }),
+    deleteBranch: builder.mutation<
+      { ok: boolean; kind?: string | null; count: number; message: string },
+      { project?: string; config?: boolean; branch: string; force?: boolean }
+    >({
+      query: ({ project, config, branch, force }) => ({
+        url: `${BASE}/branch-delete`,
+        method: "POST",
+        body: {
+          ...(config ? { repo: "config" } : { project }),
+          branch,
+          force: !!force,
+        },
+      }),
+      invalidatesTags: ["branches", "remote", "events"],
+    }),
+    setBranchPrune: builder.mutation<{ ok: boolean }, { on: boolean }>({
+      query: (body) => ({ url: `${BASE}/branch-prune`, method: "POST", body }),
+      invalidatesTags: ["branches"],
+    }),
+    getBranchPrs: builder.query<BranchPrsResp, void>({
+      query: () => `${BASE}/branch-prs`,
+      providesTags: ["prs"],
+    }),
+    saveBranchPrsSettings: builder.mutation<
+      { ok: boolean },
+      { provider: string; apiBase: string; credentialId: number }
+    >({
+      query: (body) => ({
+        url: `${BASE}/branch-prs-settings`,
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: ["prs"],
     }),
     pullConfig: builder.mutation<
       { ok: boolean; changed: boolean; message: string; files: string[] },
@@ -966,6 +1036,11 @@ export const {
   usePeekProjectMutation,
   useAddProjectMutation,
   useFetchConfigMutation,
+  useUpdateFromBranchMutation,
+  useDeleteBranchMutation,
+  useSetBranchPruneMutation,
+  useGetBranchPrsQuery,
+  useSaveBranchPrsSettingsMutation,
   usePullConfigMutation,
   useJoinConfigMutation,
 } = gitConfigApi;

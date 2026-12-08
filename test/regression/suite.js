@@ -673,6 +673,71 @@ async function sep3() {
     return pass(ok(f) && f.json.behind === 1 && !f.json.unrelated && ok(pl) && pl.json.changed && fileIn('config/regtest-pulled.md').includes('pulled'),
       `fetch ${f.text.slice(0, 120)}; pull ${pl.text.slice(0, 160)}`);
   });
+  await check('Update from main: merge commit, up to date, conflict undone; Delete refuses unpushed work', async () => {
+    remoteCommit('dev', 'gateway', 'git checkout -qb task-x && echo x > config/regtest-x.md && git add -A && git commit -qm "task x"');
+    await api('POST', '/config-fetch', {});
+    const sw = await api('POST', '/branch-checkout', { repo: 'config', branch: 'origin/task-x' });
+    remoteCommit('dev', 'gateway', 'echo moved > config/regtest-moved.md && git add -A && git commit -qm "main moved"');
+    const mainTip = bareRev('dev', 'gateway', 'main');
+    const u1 = await api('POST', '/config-update-from', { branch: 'main' });
+    const second = cgit('.', 'rev-parse HEAD^2');
+    const u2 = await api('POST', '/config-update-from', { branch: 'main' });
+    // A conflict: the same file changed on both sides. Nothing may be left half-merged.
+    dexec(`echo local > ${DATA}/config/regtest-c.md`);
+    cgit('.', 'add config/regtest-c.md');
+    cgit('.', 'commit -q -m local-c');
+    const head = cgit('.', 'rev-parse HEAD');
+    remoteCommit('dev', 'gateway', 'echo remote > config/regtest-c.md && git add -A && git commit -qm "remote c"');
+    const u3 = await api('POST', '/config-update-from', { branch: 'main' });
+    const clean = cgit('.', 'status --porcelain').trim() === '';
+    const mid = (await api('GET', '/status')).json.midOperation;
+    const refusedUnpushed = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x' });
+    const refusedCurrent = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x', force: true });
+    return pass(ok(sw) && sw.json.ok && ok(u1) && u1.json.kind === 'merge' && second === mainTip
+      && ok(u2) && u2.json.kind === 'up-to-date'
+      && u3.json.kind === 'conflict' && u3.json.files.includes('config/regtest-c.md') && clean && !mid && cgit('.', 'rev-parse HEAD') === head
+      && refusedUnpushed.json.ok === false && refusedUnpushed.json.kind === 'protected' && refusedCurrent.json.kind === 'protected',
+    `switch ${sw.text.slice(0, 80)}; merge ${u1.text.slice(0, 120)} p2=${second === mainTip}; again ${u2.text.slice(0, 80)}; conflict ${u3.text.slice(0, 160)} clean=${clean} mid=${mid}; delete-current ${refusedUnpushed.text.slice(0, 100)}`);
+  });
+  await check('Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch', async () => {
+    await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+    const unpushed = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x' });
+    const forced = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x', force: true });
+    remoteCommit('dev', 'gateway', 'git checkout -qb done-1 && echo d > config/regtest-d.md && git add -A && git commit -qm "done 1"', 'git push -q origin done-1');
+    remoteCommit('dev', 'gateway', 'git merge -q --ff-only origin/done-1', 'git push -q origin HEAD:main');
+    await api('POST', '/config-fetch', {});
+    await api('POST', '/branch-checkout', { repo: 'config', branch: 'origin/done-1' });
+    await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+    const g1 = (await api('GET', '/branch-graph?repo=config')).json;
+    const done = g1.branches.find((b) => b.name === 'done-1');
+    const mainB = g1.branches.find((b) => b.name === 'main');
+    remoteCommit('dev', 'gateway', 'true', 'git push -q origin :done-1');
+    const f0 = await api('POST', '/config-fetch', {});
+    const gone = (await api('GET', '/branch-graph?repo=config')).json.branches.find((b) => b.name === 'done-1');
+    const set = await api('POST', '/branch-prune', { on: true });
+    const f1 = await api('POST', '/config-fetch', {});
+    const after = (await api('GET', '/branch-graph?repo=config')).json;
+    await api('POST', '/branch-prune', { on: false });
+    return pass(unpushed.json.ok === false && unpushed.json.kind === 'unpushed' && forced.json.ok === true
+      && done && done.mergedInto === 'origin/main' && mainB && !mainB.mergedInto && g1.defaultBase === 'origin/main'
+      && gone && gone.gone === true && f0.json.pruned.length === 0
+      && ok(set) && f1.json.pruned.includes('done-1') && !after.branches.some((b) => b.name === 'done-1'),
+    `unpushed ${unpushed.text.slice(0, 100)}; forced ${forced.text.slice(0, 60)}; done=${JSON.stringify(done && done.mergedInto)} default=${g1.defaultBase}; gone=${gone && gone.gone}; fetch ${f1.text.slice(0, 120)}`);
+  });
+  await check('Fetch reports a deleted checked-out branch as information; pull request state says why it is off', async () => {
+    remoteCommit('dev', 'gateway', 'git checkout -qb vanish && echo v > config/regtest-v.md && git add -A && git commit -qm vanish', 'git push -q origin vanish');
+    await api('POST', '/config-fetch', {});
+    await api('POST', '/branch-checkout', { repo: 'config', branch: 'origin/vanish' });
+    remoteCommit('dev', 'gateway', 'true', 'git push -q origin :vanish');
+    const f = await api('POST', '/config-fetch', {});
+    await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+    await api('POST', '/branch-delete', { repo: 'config', branch: 'vanish', force: true });
+    const prs = await api('GET', '/branch-prs');
+    const bad = await api('POST', '/branch-prs-settings', { provider: 'github', apiBase: 'http://plain.example', credentialId: 0 });
+    return pass(ok(f) && f.json.goneBranch === 'vanish' && prs.status === 200 && (prs.json.error || '').length > 0 && Object.keys(prs.json.byBranch).length === 0
+      && bad.status >= 400,
+    `fetch ${f.text.slice(0, 140)}; prs ${prs.text.slice(0, 200)}; http base ${bad.status}`);
+  });
   await check('Delete versioning keeps the remote; a new repository joins the remote history', async () => {
     const d = await api('POST', '/deinit', {});
     const kept = (await api('GET', '/remote')).json.configured;

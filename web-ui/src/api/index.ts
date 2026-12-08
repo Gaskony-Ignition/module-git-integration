@@ -57,6 +57,7 @@ const baseApi = createApi({
     "events",
     "runner",
     "branches",
+    "prs",
   ],
   endpoints: () => ({}),
   keepUnusedDataFor: 0,

@@ -3,6 +3,35 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.6.0] - 2026-12-09
+
+### Added
+- Branches tab (gateway repository): **Update <branch> from** merges a chosen remote branch, the
+  remote's default one pre-selected, into the checked-out branch: fast-forward, merge commit, or
+  up to date. Refused while anything is uncommitted; a conflict changes nothing and lists the
+  files. Pull is unchanged and merges only the remote copy of the checked-out branch; its
+  tooltip now says so.
+- Branches tab: **Delete** on every branch that is not checked out or protected. Unmerged or
+  unpushed work is refused, then offered again as **Delete anyway**. The remote is never touched.
+- Option **delete local branches that are gone from the remote and already merged into its
+  default branch on Fetch**, off by default.
+- Pull request state per branch (number, open, draft, merged, closed, checks passing, failing or
+  pending, link), read from GitHub or GitHub Enterprise. Optional: pick a provider, an API base
+  URL and an HTTPS credential from the Credentials tab (a token stored like the others, through
+  a secret provider if you use one). With none set it says pull request state is unavailable and
+  why. Fetch, Pull and Push never use it. Least privilege: a fine-grained token on that one
+  repository with read-only Pull requests and Commit statuses/Checks. A 401, a missing scope and
+  an SSO-unauthorised token each have their own message. Results are cached for 60 s.
+
+### Changed
+- **MERGED** now means the branch tip is already in the remote's default branch (taken from the
+  remote's HEAD at Fetch, never assumed to be `main`). It was measured against the checked-out
+  branch, so it showed on the branch you were on. With pull request state set up, a merged pull
+  request decides it, which also covers squash and rebase merges, and a branch with an open
+  pull request is never shown as merged.
+- Fetch: a checked-out branch that was deleted on the remote (usually after a pull request
+  merge) is reported as information, not as "Fetch failed".
+
 ## [4.5.7] - 2026-12-08
 
 ### Changed

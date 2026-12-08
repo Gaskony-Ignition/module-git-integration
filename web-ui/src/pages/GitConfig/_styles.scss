@@ -918,6 +918,41 @@ ul.gitcfg-hint {
   color: var(--neutral-80);
 }
 
+// Update-from, prune and pull request setup above the graph, gateway repository only.
+.gitcfg-branch-tools {
+  margin: 0 0 var(--gitcfg-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gitcfg-space-2);
+
+  .gitcfg-hint {
+    margin: 0;
+  }
+}
+
+.gitcfg-branch-tool-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--gitcfg-space-3);
+}
+
+.gitcfg-check {
+  display: flex;
+  align-items: center;
+  gap: var(--gitcfg-space-2);
+}
+
+.gitcfg-linkbtn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--primary);
+  cursor: pointer;
+  text-decoration: underline;
+  font: inherit;
+}
+
 .gitcfg-branches-body {
   display: flex;
   gap: var(--gitcfg-space-4);

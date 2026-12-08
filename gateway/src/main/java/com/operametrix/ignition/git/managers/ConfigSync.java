@@ -89,6 +89,71 @@ public final class ConfigSync {
         }
     }
 
+    /** Whether Fetch also deletes local branches that are gone from the remote and merged into its default. */
+    public static boolean pruneMergedOnFetch() {
+        if (!DataDirGitManager.isInitialized()) {
+            return false;
+        }
+        try {
+            FileBasedConfig c = config();
+            c.load();
+            return c.getBoolean(SECTION, "branches", "pruneMergedOnFetch", false);
+        } catch (Exception e) {
+            logger.warn("Could not read the prune-on-fetch setting.", e);
+            return false;
+        }
+    }
+
+    public static void setPruneMergedOnFetch(boolean on) {
+        if (!DataDirGitManager.isInitialized()) {
+            throw new RuntimeException("Config versioning is not initialised.");
+        }
+        try {
+            StoredConfig c = config();
+            c.load();
+            c.setBoolean(SECTION, "branches", "pruneMergedOnFetch", on);
+            c.save();
+        } catch (IOException | org.eclipse.jgit.errors.ConfigInvalidException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /** Pull request lookup: provider ("github"), API base URL ("" = the provider's default), credential id (0 = the remote's own). */
+    public record PrLookup(String provider, String apiBase, long credentialId) {}
+
+    public static PrLookup prLookup() {
+        if (!DataDirGitManager.isInitialized()) {
+            return new PrLookup("github", "", 0);
+        }
+        try {
+            FileBasedConfig c = config();
+            c.load();
+            String provider = c.getString(SECTION, "pullrequests", "provider");
+            String base = c.getString(SECTION, "pullrequests", "apiBase");
+            return new PrLookup(provider == null || provider.isBlank() ? "github" : provider,
+                    base == null ? "" : base, c.getLong(SECTION, "pullrequests", "credential", 0));
+        } catch (Exception e) {
+            logger.warn("Could not read the pull request lookup settings.", e);
+            return new PrLookup("github", "", 0);
+        }
+    }
+
+    public static void setPrLookup(PrLookup v) {
+        if (!DataDirGitManager.isInitialized()) {
+            throw new RuntimeException("Config versioning is not initialised.");
+        }
+        try {
+            StoredConfig c = config();
+            c.load();
+            c.setString(SECTION, "pullrequests", "provider", v.provider());
+            c.setString(SECTION, "pullrequests", "apiBase", v.apiBase());
+            c.setLong(SECTION, "pullrequests", "credential", v.credentialId());
+            c.save();
+        } catch (IOException | org.eclipse.jgit.errors.ConfigInvalidException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     public static void save(String mode, String branch, int intervalSeconds) {
         if (!DataDirGitManager.isInitialized()) {
             throw new RuntimeException("Config versioning is not initialised.");
