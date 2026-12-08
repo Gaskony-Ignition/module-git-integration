@@ -30,6 +30,20 @@ const DEFAULT_BRANCH = "main";
 const DEFAULT_USER = "git";
 const n = "config.";
 
+// GitHub's pre-filled fine-grained token page for the repository's own host (github.com or an
+// Enterprise Server), so the user only signs in, presses Generate and pastes the token back.
+const tokenPageUrl = (uri: string): string | null => {
+  const m = /^https:\/\/([^/\s]+)\//i.exec(uri.trim());
+  if (!m) return null;
+  const q = new URLSearchParams({
+    name: "Ignition gateway git",
+    description: "Used by the Ignition Git Integration module",
+    expires_in: "90",
+    contents: "write",
+  });
+  return `https://${m[1]}/settings/personal-access-tokens/new?${q}`;
+};
+
 const errText = (e: any): string =>
   (e && e.data && (e.data.error || e.data.message)) ||
   (e && e.error) ||
@@ -106,6 +120,7 @@ const RemoteForm = () => {
 
   const credType =
     uri && !uri.trim().toLowerCase().startsWith("http") ? "SSH" : "HTTPS";
+  const tokenUrl = credType === "HTTPS" ? tokenPageUrl(uri) : null;
   const providerNames = (providersResp?.providers ?? []).map((p) => p.name);
   const noProviders = providerNames.length === 0;
   const secretNames =
@@ -209,6 +224,21 @@ const RemoteForm = () => {
                   />
                 ) : null}
               </>
+            ) : null}
+            {mode === "inline" && tokenUrl ? (
+              <div className="gitcfg-actions">
+                <Button
+                  onClick={() => window.open(tokenUrl, "_blank", "noopener")}
+                >
+                  Create token on GitHub
+                </Button>
+                <p className="gitcfg-hint">
+                  Opens the new-token page on the repository host with read and
+                  write access to repository contents set for 90 days. Pick the
+                  organisation as owner there if the repository belongs to one,
+                  sign in, press Generate token, then paste it below.
+                </p>
+              </div>
             ) : null}
             {mode === "inline" ? (
               <FormControlInput

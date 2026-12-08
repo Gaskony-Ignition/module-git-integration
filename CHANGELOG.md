@@ -9,6 +9,10 @@ upstream's; everything below is this fork.
 - Remote tab, HTTPS credential: the username is sent as `git` unless **Use a different username**
   is ticked, which shows the field. A saved username other than `git` loads with it ticked.
 
+- Remote tab, HTTPS credential: **Create token on GitHub** opens the repository host's new
+  fine-grained token page with the name, description, 90 days and repository contents read and
+  write filled in (github.com or Enterprise Server). Nothing is stored or sent by the module.
+
 ### Fixed
 - Remote tab: text typed into the credential fields could vanish before it was saved. The
   platform page was handed new `transformData` and `send` functions on every render; they are
