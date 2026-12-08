@@ -21,7 +21,7 @@ Projects tab has a Branch column with ↑/↓ against the upstream and a
 links to where it is set. Each draws the commit graph beside the branch list,
 with gone, merged, ahead and behind marked. In Combined the project view shows
 the gateway repository and dims commits that leave that project. **Switch to
-this branch** changes it from the page; it is refused, with the files, while
+this branch** changes it from the page (Fetch on the Remote tab brings in every remote branch, so one made on the remote is listed); it is refused, with the files, while
 there is uncommitted work or while a sync or delivery follows another branch.
 
 ![A project's Branches tab: commit graph and branch list](images/versioning-branches.png)

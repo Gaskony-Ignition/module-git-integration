@@ -921,6 +921,9 @@ public class DataDirGitManager {
         return "Push failed: " + raw;
     }
 
+    /** What the interactive Fetch asks for: every remote branch. */
+    static final String FETCH_ALL = "+refs/heads/*:refs/remotes/" + ORIGIN + "/*";
+
     private static String trackingRef(String branch) {
         return "refs/remotes/" + ORIGIN + "/" + branch;
     }
@@ -959,7 +962,8 @@ public class DataDirGitManager {
     }
 
     /**
-     * Fetches the branch Remote sync pushes to, so ahead/behind and {@link #relation} are current.
+     * Fetches every remote branch, so ahead/behind and {@link #relation} for the branch Remote sync
+     * pushes to are current and a branch made on the remote can be switched to.
      * Changes nothing in the working tree.
      */
     public static void fetchConfig() {
@@ -970,10 +974,14 @@ public class DataDirGitManager {
         synchronized (DATA_DIR_LOCK) {
             try (Git git = GitManager.getGit(dataDir())) {
                 String branch = pushBranch(git.getRepository(), remote);
+                // Every branch, so one created on the remote shows in Branches; pruning drops deleted ones.
                 FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
-                        .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
+                        .setRefSpecs(new RefSpec(FETCH_ALL));
                 authOrigin(git, fetch, remote);
                 fetchBranch(fetch, branch);
+                if (git.getRepository().resolve(trackingRef(branch)) == null) {
+                    throw new RuntimeException(PullGuard.missingBranch(branch, ORIGIN));
+                }
             } catch (RuntimeException e) {
                 throw e;
             } catch (Exception e) {

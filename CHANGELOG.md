@@ -3,6 +3,14 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.5.6] - 2026-12-08
+
+### Fixed
+- Fetch on the Remote tab fetches every branch on the remote, not just the configured one, so a
+  branch made on GitHub shows in Branches with **Switch to this branch**, and one deleted there
+  disappears. The configured Remote branch (the push target) is unchanged by switching. Timer
+  Sync, delivery and pull still follow their one branch.
+
 ## [4.5.5] - 2026-11-25
 
 ### Changed
