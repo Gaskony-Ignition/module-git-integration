@@ -3,6 +3,7 @@ import { useFormContext } from "react-hook-form";
 import {
   Button,
   Card,
+  Checkbox,
   FormControlInput,
   Modal,
   Radio,
@@ -25,6 +26,8 @@ import {
 } from "./GitConfig.service";
 
 const DEFAULT_BRANCH = "main";
+// HTTPS hosts take any non-blank username with a token; "git" is the usual one.
+const DEFAULT_USER = "git";
 const n = "config.";
 
 const errText = (e: any): string =>
@@ -45,7 +48,7 @@ const payload = (c: { [k: string]: unknown }) => ({
     "inline" | "reference",
   key: String(c.key ?? ""),
   password: String(c.password ?? ""),
-  username: String(c.username ?? "").trim(),
+  username: c.customUser ? String(c.username ?? "").trim() : DEFAULT_USER,
   providerName: String(c.provider ?? ""),
   secretName: String(c.secretName ?? ""),
 });
@@ -55,6 +58,7 @@ const RemoteForm = () => {
   const collection: string = watch("collection") || "core";
   const uri: string = watch(n + "uri") || "";
   const mode: string = watch(n + "mode") || "inline";
+  const customUser = !!watch(n + "customUser");
   const provider: string = watch(n + "provider") || "";
   const secretName: string = watch(n + "secretName") || "";
   const { data: status } = useGetStatusQuery();
@@ -80,6 +84,9 @@ const RemoteForm = () => {
       resetField(n + name, { defaultValue: v });
     saved("mode", d.secretMode || "inline");
     saved("username", d.username || "");
+    resetField(n + "customUser", {
+      defaultValue: !!d.username && d.username !== DEFAULT_USER,
+    });
     saved("password", "");
     saved("key", "");
     saved("provider", "");
@@ -175,12 +182,33 @@ const RemoteForm = () => {
               }
             />
             {credType === "HTTPS" ? (
-              <FormControlInput
-                name={n + "username"}
-                id="cfg-username"
-                label="Username"
-                input={<TextInput />}
-              />
+              <>
+                <FormControlInput
+                  name={n + "customUser"}
+                  id="cfg-custom-user"
+                  label="Username"
+                  description={`Sent as "${DEFAULT_USER}" unless you tick this.`}
+                  input={
+                    <Checkbox
+                      defaultValue={customUser}
+                      label="Use a different username"
+                      onChange={(_e: unknown, checked: boolean) =>
+                        setValue(n + "customUser", checked, {
+                          shouldDirty: true,
+                        })
+                      }
+                    />
+                  }
+                />
+                {customUser ? (
+                  <FormControlInput
+                    name={n + "username"}
+                    id="cfg-username"
+                    label="Custom username"
+                    input={<TextInput />}
+                  />
+                ) : null}
+              </>
             ) : null}
             {mode === "inline" ? (
               <FormControlInput
@@ -292,32 +320,47 @@ const RemoteForm = () => {
   );
 };
 
+// The credential id stays on the gateway; the form holds what the route takes. Module-level, so
+// the platform page gets the same function on every render: a new one each render can make it
+// rebuild the form from the saved record and wipe what is being typed.
+const transformData = (data: any) => ({
+  ...data,
+  config: {
+    uri: data?.config?.uri ?? "",
+    branch: data?.config?.branch ?? "",
+  },
+});
+
+const sendRemote = async (
+  saveRemote: ReturnType<typeof useSaveRemoteMutation>[0],
+  config: { [k: string]: unknown },
+  saveTo: string,
+) => {
+  const p = payload(config);
+  if (!p.uri) throw { error: "Enter the repository URI." };
+  await saveRemote({
+    ...p,
+    branch: String(config.branch ?? "").trim() || DEFAULT_BRANCH,
+    saveTo,
+  }).unwrap();
+};
+
 // The gateway repository's remote on the platform's settings page, overridable per mode.
 const Remote = () => {
   const [saveRemote] = useSaveRemoteMutation();
+  const send = React.useCallback(
+    (config: { [k: string]: unknown }, saveTo: string) =>
+      sendRemote(saveRemote, config, saveTo),
+    [saveRemote],
+  );
   return (
     <SingletonTab
       type="remote"
       resourceType={RESOURCE.remote}
       title="Gateway Remote"
       schema={schema}
-      transformData={(data: any) => ({
-        ...data,
-        // The credential id stays on the gateway; the form holds what the route takes.
-        config: {
-          uri: data?.config?.uri ?? "",
-          branch: data?.config?.branch ?? "",
-        },
-      })}
-      send={async (config, saveTo) => {
-        const p = payload(config);
-        if (!p.uri) throw { error: "Enter the repository URI." };
-        await saveRemote({
-          ...p,
-          branch: String(config.branch ?? "").trim() || DEFAULT_BRANCH,
-          saveTo,
-        }).unwrap();
-      }}
+      transformData={transformData}
+      send={send}
     >
       <RemoteForm />
     </SingletonTab>

@@ -3,6 +3,17 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.5.7] - 2026-12-08
+
+### Changed
+- Remote tab, HTTPS credential: the username is sent as `git` unless **Use a different username**
+  is ticked, which shows the field. A saved username other than `git` loads with it ticked.
+
+### Fixed
+- Remote tab: text typed into the credential fields could vanish before it was saved. The
+  platform page was handed new `transformData` and `send` functions on every render; they are
+  now stable. Not reproduced on a gateway yet.
+
 ## [4.5.6] - 2026-12-08
 
 ### Fixed
