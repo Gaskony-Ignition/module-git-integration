@@ -36,6 +36,8 @@ Fetch, Pull and Push never use it).
 
 ![A project's Branches tab: commit graph and branch list](images/versioning-branches.png)
 
+![The gateway's Branches tab: Update from a remote branch, the Fetch clean-up checkbox and pull request state above the branch table](images/versioning-branches-actions.png)
+
 In Combined, a Designer checkout of a branch or commit moves config and every
 project, so it is refused, naming the files, while anything in the repository is
 uncommitted — config, another project, or this one (its changes cannot be put
