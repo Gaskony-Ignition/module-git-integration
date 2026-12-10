@@ -68,9 +68,9 @@ gateway started, with the user, including an unattended one that failed, and why
 
 ![The Logs tab](docs/images/versioning-logs.png)
 
-Sync state, Match remote and protected branches: [docs/SYNC.md](docs/SYNC.md).
+Sync state and Match remote: [docs/SYNC.md](docs/SYNC.md).
 
-![Ahead, behind, pending](docs/images/versioning-sync.png)
+![Sync header](docs/images/versioning-sync.png)
 
 ## What it does
 
