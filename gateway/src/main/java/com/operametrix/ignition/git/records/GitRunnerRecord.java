@@ -35,6 +35,10 @@ import java.util.List;
  */
 public class GitRunnerRecord {
 
+    /** Held for every get-change-save of this record, so two edits cannot drop each other's change. */
+    public static final Object EDIT_LOCK = new Object();
+
+
     public static final String MODULE_ID = "com.operametrix.ignition.git";
 
     /** The name it was stored under before 4.5.0 made it a singleton ({@code SingletonMigration}). */

@@ -67,33 +67,41 @@ const RunnerForm = ({ issued }: { issued: string | null }) => {
 };
 
 // The runner settings on the platform's settings page, overridable per mode.
+// Module-level, and `send` memoised: the platform page rebuilds its form from the saved record when
+// these change identity, wiping what is being typed.
+const transformData = (data: any) => ({
+  ...data,
+  // The token's ciphertext stays out of the form; only whether there is one.
+  config: {
+    enabled: !!data?.config?.enabled,
+    hasToken: !!data?.config?.token,
+    newToken: false,
+  },
+});
+
 const Runner = () => {
   const [saveRunner] = useSaveRunnerMutation();
   // Shown once after it is generated; the gateway cannot return it again.
   const [issued, setIssued] = React.useState<string | null>(null);
+  const send = React.useCallback(
+    async (config: { [k: string]: unknown }, saveTo: string) => {
+      const res = await saveRunner({
+        enabled: !!config.enabled,
+        generateToken: !!config.newToken,
+        saveTo,
+      }).unwrap();
+      setIssued(res.token ?? null);
+    },
+    [saveRunner],
+  );
   return (
     <SingletonTab
       type="runner"
       resourceType={RESOURCE.runner}
       title="Runner"
       schema={schema}
-      transformData={(data: any) => ({
-        ...data,
-        // The token's ciphertext stays out of the form; only whether there is one.
-        config: {
-          enabled: !!data?.config?.enabled,
-          hasToken: !!data?.config?.token,
-          newToken: false,
-        },
-      })}
-      send={async (config, saveTo) => {
-        const res = await saveRunner({
-          enabled: !!config.enabled,
-          generateToken: !!config.newToken,
-          saveTo,
-        }).unwrap();
-        setIssued(res.token ?? null);
-      }}
+      transformData={transformData}
+      send={send}
     >
       <RunnerForm issued={issued} />
     </SingletonTab>

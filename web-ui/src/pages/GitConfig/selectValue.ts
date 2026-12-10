@@ -5,3 +5,7 @@ export const selectValue = (e: unknown): string => {
   const target = (e as { target?: { value?: unknown } } | null)?.target;
   return target && target.value != null ? String(target.value) : "";
 };
+
+// SSH keys and HTTPS credentials count ids separately, so a select's value is type plus id.
+export const credentialKey = (type: string, id: number): string =>
+  `${type.toUpperCase()}:${id}`;

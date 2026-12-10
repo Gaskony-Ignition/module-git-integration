@@ -2,7 +2,7 @@ import React from "react";
 import { Button, useToastNotifications } from "../../webui";
 import { SelectInput, TextInput } from "./fields";
 import SettingsDrawer from "./SettingsDrawer";
-import { selectValue } from "./selectValue";
+import { credentialKey, selectValue } from "./selectValue";
 import { errorToast } from "./errors";
 import {
   Delivery,
@@ -35,7 +35,9 @@ const AddProject = ({ combined }: { combined: boolean }) => {
   const [delivery, setDelivery] = React.useState<Delivery>("off");
 
   const credentials = creds?.credentials ?? [];
-  const chosen = credentials.find((c) => String(c.id) === credId);
+  const chosen = credentials.find(
+    (c) => credentialKey(c.type, c.id) === credId,
+  );
   const auth = {
     sshKeyId: chosen?.type === "SSH" ? chosen.id : undefined,
     httpsCredentialId: chosen?.type === "HTTPS" ? chosen.id : undefined,
@@ -110,7 +112,7 @@ const AddProject = ({ combined }: { combined: boolean }) => {
           value={credId}
           values={credentials.map((c) => ({
             label: `${c.type} — ${c.label}`,
-            value: String(c.id),
+            value: credentialKey(c.type, c.id),
           }))}
           onChange={(e: unknown) => {
             setCredId(selectValue(e));

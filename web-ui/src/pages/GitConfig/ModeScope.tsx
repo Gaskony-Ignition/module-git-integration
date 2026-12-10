@@ -124,6 +124,7 @@ export const DefinitionMenu = (props: DefsProps) => {
   const toasts = useToastNotifications();
   const [asking, setAsking] = React.useState<"create" | "move" | null>(null);
   const [into, setInto] = React.useState("");
+  const [confirmRemove, setConfirmRemove] = React.useState(false);
   if (!modes.length || !record) {
     return null;
   }
@@ -216,7 +217,7 @@ export const DefinitionMenu = (props: DefsProps) => {
               {
                 text: "Remove Override",
                 disabled: !isOverride,
-                onClick: doRemove,
+                onClick: () => setConfirmRemove(true),
               },
             ],
           },
@@ -264,6 +265,22 @@ export const DefinitionMenu = (props: DefsProps) => {
         }}
         onClose={() => setAsking(null)}
         onConfirm={asking === "move" ? doMove : doCreate}
+      />
+      <Modal
+        open={confirmRemove}
+        type="confirm"
+        title="Remove Resource Override?"
+        modalConfig={{
+          confirmationText: `Remove the ${editing} definition? ${editing} then uses core's again; the values saved in this override are deleted.`,
+          primaryText: "Remove Override",
+          secondaryText: "Cancel",
+          warningGeneral: true,
+        }}
+        onClose={() => setConfirmRemove(false)}
+        onConfirm={() => {
+          setConfirmRemove(false);
+          doRemove();
+        }}
       />
     </>
   );

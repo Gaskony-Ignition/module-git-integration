@@ -237,8 +237,20 @@ const PolicyForm = () => {
 
 // The Git policy on the platform's settings page: Save Changes and the Resource Definitions menu
 // (Create Override, Move Definition, Remove Override) as on the gateway's own settings.
+// Module-level, and `send` memoised: the platform page rebuilds its form from the saved record when
+// these change identity, wiping what is being typed.
+const transformData = (data: any) => ({
+  ...data,
+  config: toForm(data?.config),
+});
+
 const Policy = () => {
   const [savePolicy] = useSavePolicyMutation();
+  const send = React.useCallback(
+    (config: { [k: string]: unknown }, saveTo: string) =>
+      savePolicy({ ...fromForm(config), saveTo }).unwrap(),
+    [savePolicy],
+  );
   return (
     <SingletonTab
       type="policy"
@@ -246,10 +258,8 @@ const Policy = () => {
       title="Git Policy"
       schema={schema}
       categories={CATEGORIES}
-      transformData={(data: any) => ({ ...data, config: toForm(data?.config) })}
-      send={(config, saveTo) =>
-        savePolicy({ ...fromForm(config), saveTo }).unwrap()
-      }
+      transformData={transformData}
+      send={send}
     >
       <PolicyForm />
     </SingletonTab>

@@ -69,6 +69,10 @@ public class GitUserHttpsCredentialRecord {
         return id;
     }
 
+    public String getIgnitionUser() {
+        return ignitionUser;
+    }
+
     public void setIgnitionUser(String ignitionUser) {
         this.ignitionUser = ignitionUser;
     }
@@ -150,6 +154,9 @@ public class GitUserHttpsCredentialRecord {
                             .mapToLong(Config::id)
                             .max()
                             .orElse(0L) + 1L;
+                    // Never reuse a deleted credential's id: a remote still pointing at it would
+                    // authenticate with whoever's credential got the id next.
+                    id = Math.max(id, System.currentTimeMillis());
                 }
                 Config c = new Config(id, ignitionUser, hostPattern, userName, password);
                 String name = String.valueOf(id);

@@ -265,8 +265,19 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                     }
                     ConfigAutoCommitter.hold(30_000);
                     ProjectScope.restoreReformatted(git, tip);
+                    // The gateway repository's Pull rule applies from the Designer too: fast-forward only
+                    // when the policy says so or the host protects the branch.
+                    boolean ffOnly = com.operametrix.ignition.git.records.GitPolicyRecord.get().fastForwardOnly()
+                            || com.operametrix.ignition.git.managers.BranchProtection.isProtected(target);
                     MergeResult merge = git.merge().include(tip)
+                            .setFastForward(ffOnly ? org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF_ONLY
+                                    : org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF)
                             .setMessage(PolicyGate.trailer("Merge " + remoteName + "/" + target)).call();
+                    if (ffOnly && merge.getMergeStatus() == MergeResult.MergeStatus.ABORTED) {
+                        throw new RuntimeException("Not pulled: Pull only fast-forwards here (Git policy, or '" + target
+                                + "' is protected), and this repository has commits " + remoteName + "/" + target
+                                + " does not. Push them first, or use Match remote on the Versioning page.");
+                    }
                     if (merge.getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {
                         List<String> files = new ArrayList<>();
                         for (String f : git.status().call().getConflicting()) {
@@ -411,6 +422,16 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             PushCommand push = git.push();
             push.setRemote(remoteName);
             setAuthentication(push, projectName, userName, remoteName);
+            // Force with lease: each remote branch may only be overwritten if it is still where this
+            // repository last saw it, so a colleague's commits pushed since then are not lost. Read
+            // before the layout probe below fetches, or the lease would expect the newest state.
+            java.util.Map<String, org.eclipse.jgit.lib.ObjectId> seen = new java.util.HashMap<>();
+            if (forcePush) {
+                for (org.eclipse.jgit.lib.Ref t : git.getRepository().getRefDatabase()
+                        .getRefsByPrefix("refs/remotes/" + remoteName + "/")) {
+                    seen.put(t.getName().substring(("refs/remotes/" + remoteName + "/").length()), t.getObjectId());
+                }
+            }
             String upstream = null;
             if (GitManager.combined() && !pushAllBranches) {
                 // Same rule as the Versioning page's Push: the checked-out branch to its upstream,
@@ -456,6 +477,23 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             }
             if (forcePush) {
                 push.setForce(true);
+                org.eclipse.jgit.lib.Repository r = git.getRepository();
+                List<String> targets = new ArrayList<>();
+                if (pushAllBranches) {
+                    for (org.eclipse.jgit.lib.Ref b : r.getRefDatabase().getRefsByPrefix("refs/heads/")) {
+                        targets.add(org.eclipse.jgit.lib.Repository.shortenRefName(b.getName()));
+                    }
+                } else {
+                    targets.add(upstream != null ? upstream : r.getBranch());
+                }
+                List<org.eclipse.jgit.transport.RefLeaseSpec> leases = new ArrayList<>();
+                for (String t : targets) {
+                    org.eclipse.jgit.lib.ObjectId was = seen.get(t);
+                    // Never fetched: lease on "does not exist", so an existing remote branch is not overwritten.
+                    leases.add(new org.eclipse.jgit.transport.RefLeaseSpec("refs/heads/" + t,
+                            (was == null ? org.eclipse.jgit.lib.ObjectId.zeroId() : was).name()));
+                }
+                push.setRefLeaseSpecs(leases);
             }
             Iterable<PushResult> results = push.call();
             for (PushResult result : results) {
@@ -465,8 +503,10 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                     if (status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
                         throw new RuntimeException("REJECTED_NONFASTFORWARD: Push rejected — the remote contains commits that the local branch does not have. "
                                 + "This typically happens after amending a commit that was already pushed.");
+                    } else if (status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_REMOTE_CHANGED) {
+                        throw new RuntimeException("Force push refused: " + update.getRemoteName() + " has commits"
+                                + " pushed since this repository last fetched. Fetch, look at them, then push again.");
                     } else if (status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_NODELETE
-                            || status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_REMOTE_CHANGED
                             || status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_OTHER_REASON) {
                         throw new RuntimeException("Push rejected: " + update.getMessage());
                     }
@@ -526,9 +566,14 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             }
             return true;
         }
+        // An amend may come with no files: it then only rewrites the message.
+        List<String> paths = new ArrayList<>();
+        for (String change : changes == null ? List.<String>of() : changes) {
+            paths.add(SafePaths.repoPath(change));
+        }
         try (Git git = getGit(getProjectFolderPath(projectName))) {
             synchronized (GitManager.lockFor(repo)) {
-                for (String change : changes) {
+                for (String change : paths) {
                     git.add().addFilepattern(change).call();
                     git.add().setUpdate(true).addFilepattern(change).call();
                 }
@@ -538,7 +583,17 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                     commit.setAmend(true);
                 }
                 setCommitAuthor(commit, projectName, userName);
-                commit.call();
+                try {
+                    commit.call();
+                } catch (GitAPIException | RuntimeException e) {
+                    // Unstage what this call staged, or the next commit would take it unasked.
+                    if (!paths.isEmpty()) {
+                        org.eclipse.jgit.api.ResetCommand unstage = git.reset();
+                        paths.forEach(unstage::addPath);
+                        unstage.call();
+                    }
+                    throw e;
+                }
             }
         } catch (GitAPIException e) {
             logger.error(e.toString(), e);
@@ -635,6 +690,9 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     protected boolean snapshotThemesImpl(String projectName) {
         projectName = project(projectName);
         exportTheme(getProjectFolderPath(projectName));
+        // The snapshot writes a project resource (session props); the gateway only sees it once
+        // the project is re-imported, and the Designer reloads from the gateway.
+        GitProjectManager.importProject(projectName);
         return true;
     }
 

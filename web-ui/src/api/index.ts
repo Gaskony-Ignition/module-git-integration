@@ -55,7 +55,6 @@ const baseApi = createApi({
     "ignore",
     "projects",
     "events",
-    "runner",
     "branches",
     "prs",
   ],

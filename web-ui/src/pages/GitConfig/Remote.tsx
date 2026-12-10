@@ -10,10 +10,12 @@ import {
   TextArea,
   TextAutocomplete,
   TextInput,
+  useToastNotifications,
   yup,
 } from "../../webui";
 import { FormContent, RESOURCE } from "../../gatewayLib";
 import SingletonTab from "./SingletonTab";
+import { errorMessage, errorToast } from "./errors";
 import {
   RemoteResp,
   useGetDefinitionQuery,
@@ -43,11 +45,6 @@ const tokenPageUrl = (uri: string): string | null => {
   });
   return `https://${m[1]}/settings/personal-access-tokens/new?${q}`;
 };
-
-const errText = (e: any): string =>
-  (e && e.data && (e.data.error || e.data.message)) ||
-  (e && e.error) ||
-  "Request failed";
 
 const schema = yup.object({
   uri: yup.string().nullable(),
@@ -82,6 +79,7 @@ const RemoteForm = () => {
   const [getSecretRef] = useGetSecretRefMutation();
   const [testRemote, { isLoading: testing }] = useTestRemoteMutation();
   const [removeRemote] = useRemoveRemoteMutation();
+  const toasts = useToastNotifications();
   const [feedback, setFeedback] = React.useState<{
     ok: boolean;
     text: string;
@@ -141,7 +139,7 @@ const RemoteForm = () => {
             : "Connection OK.",
       });
     } catch (e: any) {
-      setFeedback({ ok: false, text: errText(e) });
+      setFeedback({ ok: false, text: errorMessage(e) });
     }
   };
 
@@ -343,7 +341,10 @@ const RemoteForm = () => {
         onClose={() => setConfirmRemove(false)}
         onConfirm={() => {
           setConfirmRemove(false);
-          removeRemote();
+          removeRemote()
+            .unwrap()
+            .then(() => toasts.notifySuccess("Remote removed"))
+            .catch(errorToast(toasts, "Could not remove the remote"));
         }}
       />
     </FormContent>

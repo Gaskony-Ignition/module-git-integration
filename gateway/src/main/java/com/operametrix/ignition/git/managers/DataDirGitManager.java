@@ -464,6 +464,9 @@ public class DataDirGitManager {
         ignoredCacheAt = 0;
     }
 
+    /** The auto-committer's last commit; {@link #foldTarget} folds only into this one. */
+    private static volatile ObjectId lastAutoCommit;
+
     /** How long after an auto-commit a related change is folded into it rather than committed alone. */
     static final long FOLD_WINDOW_MS = 90_000;
 
@@ -482,7 +485,8 @@ public class DataDirGitManager {
      * That is the gateway generating files for something it just committed (a tag provider's tag
      * groups); a pushed commit is never rewritten.
      */
-    static RevCommit foldTarget(Repository repo, List<String> changed, long nowMs, String author)
+    static RevCommit foldTarget(Repository repo, List<String> changed, long nowMs, String author,
+                                ObjectId lastAuto)
             throws java.io.IOException {
         ObjectId head = repo.resolve(Constants.HEAD);
         if (head == null) {
@@ -490,7 +494,10 @@ public class DataDirGitManager {
         }
         try (RevWalk walk = new RevWalk(repo)) {
             RevCommit last = walk.parseCommit(head);
-            if (last.getParentCount() != 1 || !author.equals(last.getAuthorIdent().getName())
+            // Only the auto-committer's own last commit: an explicit one ("Git policy changed", a
+            // remote save) keeps its message and stays restorable on its own.
+            if (!head.equals(lastAuto) || last.getParentCount() != 1
+                    || !author.equals(last.getAuthorIdent().getName())
                     || nowMs - last.getCommitTime() * 1000L > FOLD_WINDOW_MS) {
                 return null;
             }
@@ -549,7 +556,8 @@ public class DataDirGitManager {
             List<ConfigChange> status = getStatus();
             List<String> changed = status.stream().map(ConfigChange::path).toList();
             try (Git git = GitManager.getGit(dataDir())) {
-                RevCommit fold = foldTarget(git.getRepository(), changed, System.currentTimeMillis(), gatewayAuthor());
+                RevCommit fold = foldTarget(git.getRepository(), changed, System.currentTimeMillis(), gatewayAuthor(),
+                        lastAutoCommit);
                 List<ConfigChange> all = status;
                 if (fold != null) {
                     java.util.Map<String, ConfigChange> merged = new java.util.LinkedHashMap<>();
@@ -563,6 +571,7 @@ public class DataDirGitManager {
                     logger.info("Config changes not committed: " + midOperation(git.getRepository()));
                     return false;
                 }
+                lastAutoCommit = commit.copy();
                 GitEvents.fire(GitEvent.of(GitEvent.AUTOCOMMIT).config()
                         .user(gatewayAuthor()).commit(commit.getName())
                         .message((fold != null ? "Folded into " + fold.abbreviate(7).name() + " (amended, now "
@@ -1194,14 +1203,31 @@ public class DataDirGitManager {
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
         }
+        String branch;
         synchronized (DATA_DIR_LOCK) {
             try (Git git = GitManager.getGit(dataDir())) {
-                String branch = pushBranch(git.getRepository(), remote);
-                // Every branch, so one created on the remote shows in Branches; pruning drops deleted ones.
-                FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
-                        .setRefSpecs(new RefSpec(FETCH_ALL));
-                authOrigin(git, fetch, remote);
-                setRemoteHead(git.getRepository(), fetchBranch(fetch, branch));
+                branch = pushBranch(git.getRepository(), remote);
+            } catch (Exception e) {
+                throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+            }
+        }
+        // The network part runs outside the lock (it only moves remote-tracking refs), so a slow or
+        // unreachable remote does not hold up auto-commits, the page and every Designer in Combined.
+        org.eclipse.jgit.transport.FetchResult fetched;
+        try (Git git = GitManager.getGit(dataDir())) {
+            // Every branch, so one created on the remote shows in Branches; pruning drops deleted ones.
+            FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
+                    .setRefSpecs(new RefSpec(FETCH_ALL));
+            authOrigin(git, fetch, remote);
+            fetched = fetchBranch(fetch, branch);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+        }
+        synchronized (DATA_DIR_LOCK) {
+            try (Git git = GitManager.getGit(dataDir())) {
+                setRemoteHead(git.getRepository(), fetched);
                 String gone = git.getRepository().resolve(trackingRef(branch)) == null ? branch : null;
                 return new FetchOutcome(gone, ConfigSync.pruneMergedOnFetch() ? pruneGoneMerged(git) : List.of());
             } catch (RuntimeException e) {
@@ -1743,6 +1769,13 @@ public class DataDirGitManager {
                                 throw new RuntimeException("Local config has commit(s) not on the remote. "
                                         + "Push or restore first — update-from-remote won't discard them.");
                             }
+                            // The branch force-moved below may not be the checked-out one.
+                            ObjectId existing = repo.resolve(Constants.R_HEADS + branch);
+                            if (existing != null && !walk.isMergedInto(walk.parseCommit(existing),
+                                    walk.parseCommit(remoteId))) {
+                                throw new RuntimeException("Local branch '" + branch + "' has commit(s) not on the"
+                                        + " remote. Push or restore first — update-from-remote won't discard them.");
+                            }
                         }
                     }
 
@@ -1791,15 +1824,29 @@ public class DataDirGitManager {
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
         }
+        String branch;
+        synchronized (DATA_DIR_LOCK) {
+            try (Git git = GitManager.getGit(dataDir())) {
+                branch = pushBranch(git.getRepository(), remote);
+            } catch (Exception e) {
+                throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+            }
+        }
+        // Network outside the lock; the comparison below reads the branch inside it.
+        try (Git git = GitManager.getGit(dataDir())) {
+            FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
+                    .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
+            authOrigin(git, fetch, remote);
+            fetchBranch(fetch, branch);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+        }
         synchronized (DATA_DIR_LOCK) {
             try (Git git = GitManager.getGit(dataDir())) {
                 Repository repo = git.getRepository();
                 String local = repo.getBranch();
-                String branch = pushBranch(repo, remote);
-                FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
-                        .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
-                authOrigin(git, fetch, remote);
-                fetchBranch(fetch, branch);
                 ObjectId tip = repo.resolve(trackingRef(branch));
                 ObjectId head = repo.resolve(Constants.HEAD);
                 if (tip == null) {
@@ -1847,7 +1894,8 @@ public class DataDirGitManager {
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
         }
-        PolicyGate.checkDelivery("pull");
+        // A reset to the remote's branch: allowed where Sync — replace is, not where only pull is.
+        PolicyGate.checkDelivery("replace");
         String local;
         String branch;
         synchronized (DATA_DIR_LOCK) {
@@ -1924,17 +1972,27 @@ public class DataDirGitManager {
         if (branch == null || branch.isBlank()) {
             throw new RuntimeException("No branch is set to follow.");
         }
+        if (!isInitialized()) {
+            throw new RuntimeException("Config versioning is not initialised.");
+        }
+        // The fetch only moves the remote-tracking ref, so it runs outside the lock (as in
+        // pullFromBranch); everything that reads or changes the branch is checked again inside.
+        try (Git git = GitManager.getGit(dataDir())) {
+            FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
+                    .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
+            authOrigin(git, fetch, remote);
+            fetchBranch(fetch, branch);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+        }
         synchronized (DATA_DIR_LOCK) {
             if (!isInitialized()) {
                 throw new RuntimeException("Config versioning is not initialised.");
             }
             try (Git git = GitManager.getGit(dataDir())) {
                 Repository repo = git.getRepository();
-
-                FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
-                        .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
-                authOrigin(git, fetch, remote);
-                fetchBranch(fetch, branch);
 
                 ObjectId tip = repo.resolve(trackingRef(branch));
                 if (tip == null) {
@@ -2220,7 +2278,10 @@ public class DataDirGitManager {
                 ConfigAutoCommitter.hold(30_000);
                 String switchedFrom = null;
                 try {
-                    if (!branch.equals(repo.getBranch())) {
+                    // A delivery follows its branch, switching to it. A manual Pull merges the checked-out
+                    // branch's push target into it: that target can have another name (an upstream set by
+                    // Join or a Branch change), and switching there would leave unpushed commits behind.
+                    if (delivery && !branch.equals(repo.getBranch())) {
                         switchedFrom = repo.getBranch();
                         boolean exists = repo.findRef("refs/heads/" + branch) != null;
                         git.checkout().setName(branch).setCreateBranch(!exists)
@@ -2340,6 +2401,10 @@ public class DataDirGitManager {
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
+            // The restore overwrites the tree and cleans untracked files: commit what is pending first
+            // (held on a protected branch, or inside the quiet period) so it stays in history. The
+            // restore commits on this branch anyway, so a protected branch is no reason to skip it.
+            commitAll("Config changes before restoring to " + shortHash);
 
             if (GitManager.combined()) {
                 restoreOutsideProjects(commitHash);

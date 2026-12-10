@@ -35,7 +35,7 @@ the one the form shows and Save Changes writes.
 | Commit from the Designer | Commit, amend, revert and completing a merge are refused in the Designer. The gateway's own config auto-commits carry on. |
 | Create, switch and delete branches | The Designer's branch actions and the page's Switch to this branch are refused. |
 | Switch the repository layout | The layout switch in Configure versioning is refused. |
-| Deliveries | Only the listed kinds (Sync — pull, Sync — replace, Runner) can be chosen, and the timer and the runner refuse the others. Off is always allowed. Add from repository needs Sync — pull or Sync — replace in the list. |
+| Deliveries | Only the listed kinds (Sync — pull, Sync — replace, Runner) can be chosen, and the timer and the runner refuse the others. Off is always allowed. Add from repository needs Sync — pull or Sync — replace in the list. The Versioning page's manual actions bring commits in too, so they follow the same list: Pull and Merge into need Sync — pull, Match remote needs Sync — replace. |
 | Allowed remote hosts | Blank allows any. Otherwise every remote URL is checked before the gateway contacts it, and when a remote is saved or tested. `*.example.com` matches any subdomain. |
 | Insecure remotes | Off by default (4.3.0). Off, a remote must be `https://` or `ssh://` (or `git@host:path`) on a host that is not this machine or its link-local network. On allows local folders, `file://`, `git://`, `http://`, `localhost` and `169.254.x.x` — for a lab, not production. |
 | Only deliver commits merged on GitHub | Off by default (4.4.0). On, a delivery installs a branch tip only when GitHub signed it, from a GitHub host — see below. |
@@ -202,8 +202,8 @@ option only means "merged here" when:
   branch protection stops someone from rolling a gateway back that way.
 
 Runner — release installs a zip, not a commit, so the option does not apply to it. Manual actions
-on the page — Pull, Update from remote, restore, switch branch, Join remote history — are not
-deliveries and are not checked; Add from repository is checked.
+on the page — Pull, Merge into, Match remote, Update from remote, restore, switch branch, Join remote
+history — are not deliveries and are not checked for a GitHub signature; Add from repository is checked.
 
 The check is a v4 OpenPGP RSA signature over SHA-256/384/512, issuer and time from the signed part
 only, against the keys bundled in the module — nothing is fetched at run time. The bundle holds

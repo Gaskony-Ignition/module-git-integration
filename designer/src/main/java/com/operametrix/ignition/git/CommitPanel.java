@@ -33,6 +33,8 @@ public class CommitPanel extends JPanel {
     private CommitRequestHandler onCommitRequested;
     private Consumer<Boolean> onAmendToggled;
     private boolean amendSelected;
+    /** A commit is running: Commit stays disabled so a second click cannot start another. */
+    private boolean committing;
 
     @FunctionalInterface
     public interface CommitRequestHandler {
@@ -85,17 +87,16 @@ public class CommitPanel extends JPanel {
                     return;
                 }
                 boolean amend = amendSelected;
+                committing = true;
+                applyCommitEnabled();
                 onCommitRequested.accept(selected, message, amend);
-                commitMessageArea.setText("");
-                amendCheckBox.setSelected(false);
-                amendSelected = false;
             }
         });
         bottomControls.add(commitButton, BorderLayout.EAST);
         // The gateway's Git policy can turn Designer commits off in a deployment mode.
         PolicyRefusals.onChange(() -> {
             commitButton.setText(PolicyRefusals.label("Commit", "DESIGNER_COMMIT"));
-            commitButton.setEnabled(PolicyRefusals.reason("DESIGNER_COMMIT") == null);
+            applyCommitEnabled();
         });
         commitSection.add(bottomControls, BorderLayout.SOUTH);
         centerPanel.add(commitSection, BorderLayout.NORTH);
@@ -372,8 +373,24 @@ public class CommitPanel extends JPanel {
         this.onAmendToggled = onAmendToggled;
     }
 
-    public boolean isAmendSelected() {
-        return amendSelected;
+    /**
+     * The commit finished. On success the message and Amend are cleared; on a failure they are
+     * kept so nothing is retyped. Safe to call from any thread.
+     */
+    public void commitFinished(boolean succeeded) {
+        SwingUtilities.invokeLater(() -> {
+            if (succeeded) {
+                commitMessageArea.setText("");
+                amendCheckBox.setSelected(false);
+                amendSelected = false;
+            }
+            committing = false;
+            applyCommitEnabled();
+        });
+    }
+
+    private void applyCommitEnabled() {
+        commitButton.setEnabled(!committing && PolicyRefusals.reason("DESIGNER_COMMIT") == null);
     }
 
     public void setCommitMessage(String message) {

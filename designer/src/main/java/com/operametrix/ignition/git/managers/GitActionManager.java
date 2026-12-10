@@ -4,7 +4,6 @@ import com.operametrix.ignition.git.actions.GitBaseAction;
 import com.operametrix.ignition.git.BranchPopup;
 import com.operametrix.ignition.git.CommitDetailPopup;
 import com.operametrix.ignition.git.CreateBranchPopup;
-import com.operametrix.ignition.git.CommitPopup;
 import com.operametrix.ignition.git.UserCredentialsPopup;
 import com.operametrix.ignition.git.DesignerHook;
 import com.operametrix.ignition.git.DiffViewerPopup;
@@ -19,8 +18,6 @@ import com.operametrix.ignition.git.HistoryPanel;
 import com.operametrix.ignition.git.MergeConflictPopup;
 import com.inductiveautomation.ignition.client.util.gui.ErrorUtil;
 import com.inductiveautomation.ignition.common.Dataset;
-import com.inductiveautomation.ignition.common.resourcecollection.ChangeOperation;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,7 +33,6 @@ import static com.operametrix.ignition.git.DesignerHook.rpc;
 import static com.operametrix.ignition.git.actions.GitBaseAction.*;
 public class GitActionManager {
 
-    static CommitPopup commitPopup;
     static PullPopup pullPopup;
     static PushPopup pushPopup;
     static FetchPopup fetchPopup;
@@ -46,82 +42,6 @@ public class GitActionManager {
     static RemotesPopup remotesPopup;
     private static final Logger logger = LoggerFactory.getLogger(GitActionManager.class);
 
-
-
-    public static Object[][] getCommitPopupData(String projectName, String userName) {
-        List<ChangeOperation> changes = DesignerHook.changes;
-
-        // Log the total number of change operations found
-        logger.debug("Total number of change operations: {}", changes.size());
-
-        Dataset ds = rpc.getUncommitedChanges(projectName, userName);
-        Object[][] data = new Object[ds.getRowCount()][];
-
-        List<String> resourcesChangedId = new ArrayList<>();
-        for (ChangeOperation c : changes) {
-            ResourceId pri = ChangeOperation.getResourceIdFromChange(c);
-            resourcesChangedId.add(pri.getResourcePath().toString());
-
-            // Log each change operation's details
-            logger.debug("ChangeOperation Type: {}, Resource: {}", c.getOperationType(), pri.getResourcePath());
-        }
-
-        for (int i = 0; i < ds.getRowCount(); i++) {
-            String resource = (String) ds.getValueAt(i, "resource");
-
-            boolean toAdd = resourcesChangedId.contains(resource);
-            Object[] row = {toAdd, resource, ds.getValueAt(i, "type"), ds.getValueAt(i, "actor"), ds.getValueAt(i, "timestamp")};
-
-            // Log the decision to add or not add the resource to the commit popup
-            logger.debug("Resource: {}, Add to commit popup: {}", resource, toAdd);
-
-            data[i] = row;
-        }
-
-        return data;
-    }
-
-
-    public static void showCommitPopup(String projectName, String userName) {
-        Object[][] data = GitActionManager.getCommitPopupData(projectName, userName);
-        if (commitPopup != null) {
-            commitPopup.setData(data);
-            commitPopup.setVisible(true);
-            commitPopup.toFront();
-        } else {
-            commitPopup = new CommitPopup(data, context.getFrame()) {
-                @Override
-                public void onActionPerformed(List<String> changes, String commitMessage, boolean amend) {
-                    handleCommitAction(changes, commitMessage, amend);
-                    resetMessage();
-                }
-
-                @Override
-                public void onDiffRequested(String resource, String type) {
-                    showDiffViewer(projectName, resource, type);
-                }
-
-                @Override
-                public void onAmendToggled(boolean amend) {
-                    if (amend) {
-                        new Thread(() -> {
-                            try {
-                                Dataset history = rpc.getCommitHistory(projectName, 0, 1);
-                                if (history.getRowCount() > 0) {
-                                    String lastMessage = (String) history.getValueAt(0, "message");
-                                    SwingUtilities.invokeLater(() -> setCommitMessage(lastMessage));
-                                }
-                            } catch (Exception e) {
-                                logger.error("Error fetching last commit message", e);
-                            }
-                        }).start();
-                    } else {
-                        setCommitMessage("");
-                    }
-                }
-            };
-        }
-    }
 
 
     /**
@@ -145,6 +65,9 @@ public class GitActionManager {
                 progress.complete();
                 try {
                     get();
+                    // A theme snapshot rewrites a project resource (session props). An empty set
+                    // drops none of the user's unsaved edits: the snapshot did not refuse on them.
+                    pullProjectFromGateway(java.util.Set.of());
                     if (DesignerHook.instance != null) {
                         DesignerHook.instance.refreshCommitPanel();
                     }
@@ -186,13 +109,7 @@ public class GitActionManager {
     }
 
     public static void showPushPopup(String projectName, String userName) {
-        if (!rpc.hasRemoteRepository(projectName)) {
-            JOptionPane.showMessageDialog(context.getFrame(),
-                    "No remote repository configured. Add a remote before pushing.",
-                    "Push", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
+        // No remote lists as "origin" alone, and the action says so from its worker.
         List<String> remoteNames = getRemoteNames(projectName);
 
         // Single remote: skip popup, push immediately
@@ -221,7 +138,7 @@ public class GitActionManager {
     private static List<String> getRemoteNames(String projectName) {
         List<String> remoteNames = new ArrayList<>();
         try {
-            Dataset remotes = rpc.listRemotes(projectName);
+            Dataset remotes = offEdt("Reading remotes", () -> rpc.listRemotes(projectName));
             for (int i = 0; i < remotes.getRowCount(); i++) {
                 remoteNames.add((String) remotes.getValueAt(i, "name"));
             }
@@ -235,13 +152,7 @@ public class GitActionManager {
     }
 
     public static void showFetchAction(String projectName, String userName) {
-        if (!rpc.hasRemoteRepository(projectName)) {
-            JOptionPane.showMessageDialog(context.getFrame(),
-                    "No remote repository configured. Add a remote before fetching.",
-                    "Fetch", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
+        // No remote lists as "origin" alone, and the action says so from its worker.
         List<String> remoteNames = getRemoteNames(projectName);
 
         // Single remote: skip popup, fetch immediately
@@ -267,11 +178,22 @@ public class GitActionManager {
         }
     }
 
+    /** The current branch, local rows and remote branches, read in one trip off the EDT. */
+    @SuppressWarnings("unchecked")
+    private static Object[] readBranches(String projectName) throws Exception {
+        return offEdt("Reading branches", () -> new Object[] {
+                rpc.getCurrentBranch(projectName),
+                BranchPopup.rows(rpc.getLocalBranchInfo(projectName)),
+                rpc.getRemoteBranches(projectName)});
+    }
+
+    @SuppressWarnings("unchecked")
     public static void showBranchPopup(String projectName, String userName) {
         try {
-            String currentBranch = rpc.getCurrentBranch(projectName);
-            List<BranchPopup.Row> localBranches = BranchPopup.rows(rpc.getLocalBranchInfo(projectName));
-            List<String> remoteBranches = rpc.getRemoteBranches(projectName);
+            Object[] read = readBranches(projectName);
+            String currentBranch = (String) read[0];
+            List<BranchPopup.Row> localBranches = (List<BranchPopup.Row>) read[1];
+            List<String> remoteBranches = (List<String>) read[2];
 
             if (branchPopup != null) {
                 branchPopup.setData(currentBranch, localBranches, remoteBranches);
@@ -307,10 +229,8 @@ public class GitActionManager {
                     @Override
                     public void onRefresh() {
                         try {
-                            String current = rpc.getCurrentBranch(projectName);
-                            List<BranchPopup.Row> local = BranchPopup.rows(rpc.getLocalBranchInfo(projectName));
-                            List<String> remote = rpc.getRemoteBranches(projectName);
-                            setData(current, local, remote);
+                            Object[] read = readBranches(projectName);
+                            setData((String) read[0], (List<BranchPopup.Row>) read[1], (List<String>) read[2]);
                         } catch (Exception ex) {
                             logger.error("Error refreshing branch data", ex);
                         }
@@ -347,7 +267,8 @@ public class GitActionManager {
                                     }
                                     List<String> picked = popup.promptCleanup(candidates);
                                     if (picked.isEmpty()) return;
-                                    Dataset result = rpc.cleanupBranches(projectName, picked);
+                                    Dataset result = offEdt("Deleting branches",
+                                            () -> rpc.cleanupBranches(projectName, picked));
                                     StringBuilder sb = new StringBuilder();
                                     int deleted = 0;
                                     for (int i = 0; i < result.getRowCount(); i++) {
@@ -389,10 +310,9 @@ public class GitActionManager {
                                 progress.complete();
                                 try {
                                     get();
-                                    String current = rpc.getCurrentBranch(projectName);
-                                    List<BranchPopup.Row> local = BranchPopup.rows(rpc.getLocalBranchInfo(projectName));
-                                    List<String> remote = rpc.getRemoteBranches(projectName);
-                                    popup.setData(current, local, remote);
+                                    Object[] read = readBranches(projectName);
+                                    popup.setData((String) read[0], (List<BranchPopup.Row>) read[1],
+                                            (List<String>) read[2]);
                                     if (DesignerHook.instance != null) {
                                         DesignerHook.instance.refreshHistoryPanel();
                                     }
@@ -437,7 +357,7 @@ public class GitActionManager {
                 userCredentialsPopup = new UserCredentialsPopup(context.getFrame()) {
                     @Override
                     public void onSaveSshKey(String keyName, String sshKey) {
-                        boolean success = rpc.saveUserSshKey(userName, keyName, sshKey);
+                        boolean success = callOffEdt("Saving credentials", () -> rpc.saveUserSshKey(userName, keyName, sshKey));
                         if (success) {
                             refreshUserCredentialsPopup(userName);
                         } else {
@@ -448,7 +368,7 @@ public class GitActionManager {
 
                     @Override
                     public void onDeleteSshKey(long keyId) {
-                        boolean success = rpc.deleteUserSshKey(userName, keyId);
+                        boolean success = callOffEdt("Saving credentials", () -> rpc.deleteUserSshKey(userName, keyId));
                         if (success) {
                             refreshUserCredentialsPopup(userName);
                         } else {
@@ -459,7 +379,21 @@ public class GitActionManager {
 
                     @Override
                     public void onSaveHttpsCredential(String hostPattern, String credUserName, String password) {
-                        boolean success = rpc.saveUserHttpsCredential(userName, hostPattern, credUserName, password);
+                        boolean success;
+                        try {
+                            success = offEdt("Saving credentials",
+                                    () -> rpc.saveUserHttpsCredential(userName, hostPattern, credUserName, password));
+                        } catch (Exception e) {
+                            // The gateway refuses a host it cannot match (no host, a URL) with a
+                            // message that says what to enter; uncaught it was lost on the EDT.
+                            Throwable cause = e;
+                            while (cause.getCause() != null) {
+                                cause = cause.getCause();
+                            }
+                            JOptionPane.showMessageDialog(userCredentialsPopup, cause.getMessage(),
+                                    "HTTPS credential", JOptionPane.WARNING_MESSAGE);
+                            return;
+                        }
                         if (success) {
                             refreshUserCredentialsPopup(userName);
                         } else {
@@ -470,7 +404,7 @@ public class GitActionManager {
 
                     @Override
                     public void onDeleteHttpsCredential(long credentialId) {
-                        boolean success = rpc.deleteUserHttpsCredential(userName, credentialId);
+                        boolean success = callOffEdt("Saving credentials", () -> rpc.deleteUserHttpsCredential(userName, credentialId));
                         if (success) {
                             refreshUserCredentialsPopup(userName);
                         } else {
@@ -488,10 +422,30 @@ public class GitActionManager {
 
     private static void refreshUserCredentialsPopup(String userName) {
         if (userCredentialsPopup == null) return;
-        Dataset sshKeys = rpc.listUserSshKeys(userName);
-        Dataset httpsCreds = rpc.listUserHttpsCredentials(userName);
-        userCredentialsPopup.setSshKeyData(sshKeys);
-        userCredentialsPopup.setHttpsCredentialData(httpsCreds);
+        Dataset[] creds = readCredentials(userName);
+        userCredentialsPopup.setSshKeyData(creds[0]);
+        userCredentialsPopup.setHttpsCredentialData(creds[1]);
+    }
+
+    /** The user's SSH keys and HTTPS credentials, read off the EDT; empty when the gateway fails. */
+    private static Dataset[] readCredentials(String userName) {
+        try {
+            return offEdt("Reading credentials", () -> new Dataset[] {
+                    rpc.listUserSshKeys(userName), rpc.listUserHttpsCredentials(userName)});
+        } catch (Exception e) {
+            logger.error("Error reading credentials", e);
+            return new Dataset[] {null, null};
+        }
+    }
+
+    /** A credential save or delete, off the EDT; false when it failed or threw. */
+    private static boolean callOffEdt(String title, java.util.concurrent.Callable<Boolean> call) {
+        try {
+            return offEdt(title, call);
+        } catch (Exception e) {
+            logger.error(title + " failed", e);
+            return false;
+        }
     }
 
     /**
@@ -523,11 +477,8 @@ public class GitActionManager {
 
     /** Combined layout: one repository for the gateway, so branches and remotes are gateway-wide. */
     public static boolean gatewayWide() {
-        try {
-            return "combined".equals(rpc.getRepositoryLayout());
-        } catch (Exception e) {
-            return false;
-        }
+        // The layout the status poll keeps (every 10 s), so this is safe on the EDT.
+        return DesignerHook.combinedLayout();
     }
 
     public static void showRemotesPopup(String projectName, String userName) {
@@ -537,7 +488,7 @@ public class GitActionManager {
                     + " repository, with one remote.\nIt is set on the gateway's Versioning page"
                     + " (Platform > System > Versioning > Configure versioning).\n");
             try {
-                Dataset remotes = rpc.listRemotes(projectName);
+                Dataset remotes = offEdt("Reading remotes", () -> rpc.listRemotes(projectName));
                 for (int i = 0; i < remotes.getRowCount(); i++) {
                     text.append("\n").append(remotes.getValueAt(i, "name")).append("   ")
                             .append(remotes.getValueAt(i, "url"));
@@ -553,9 +504,10 @@ public class GitActionManager {
             return;
         }
         try {
-            Dataset remotes = rpc.listRemotes(projectName);
-            Dataset sshKeys = rpc.listUserSshKeys(userName);
-            Dataset httpsCreds = rpc.listUserHttpsCredentials(userName);
+            Dataset remotes = offEdt("Reading remotes", () -> rpc.listRemotes(projectName));
+            Dataset[] creds = readCredentials(userName);
+            Dataset sshKeys = creds[0];
+            Dataset httpsCreds = creds[1];
 
             if (remotesPopup != null) {
                 remotesPopup.setSavedCredentials(sshKeys, httpsCreds);
@@ -565,31 +517,35 @@ public class GitActionManager {
             } else {
                 remotesPopup = new RemotesPopup(context.getFrame()) {
                     @Override
-                    public void onAddRemote(String name, String url) {
+                    public boolean onAddRemote(String name, String url) {
                         try {
-                            rpc.addRemote(projectName, name, url, userName);
+                            offEdt("Adding " + name, () -> rpc.addRemote(projectName, name, url, userName));
                             onRefresh();
+                            return true;
                         } catch (Exception e) {
                             logger.error("Error adding remote", e);
                             ErrorUtil.showError("Failed to add remote: " + e.getMessage(), e);
+                            return false;
                         }
                     }
 
                     @Override
-                    public void onEditRemote(String name, String newUrl) {
+                    public boolean onEditRemote(String name, String newUrl) {
                         try {
-                            rpc.setRemoteUrl(projectName, name, newUrl, userName);
+                            offEdt("Updating " + name, () -> rpc.setRemoteUrl(projectName, name, newUrl, userName));
                             onRefresh();
+                            return true;
                         } catch (Exception e) {
                             logger.error("Error updating remote", e);
                             ErrorUtil.showError("Failed to update remote: " + e.getMessage(), e);
+                            return false;
                         }
                     }
 
                     @Override
                     public void onRemoveRemote(String name) {
                         try {
-                            rpc.removeRemote(projectName, name, userName);
+                            offEdt("Removing " + name, () -> rpc.removeRemote(projectName, name, userName));
                             onRefresh();
                         } catch (Exception e) {
                             logger.error("Error removing remote", e);
@@ -600,10 +556,9 @@ public class GitActionManager {
                     @Override
                     public void onRefresh() {
                         try {
-                            Dataset freshRemotes = rpc.listRemotes(projectName);
-                            Dataset freshSshKeys = rpc.listUserSshKeys(userName);
-                            Dataset freshHttpsCreds = rpc.listUserHttpsCredentials(userName);
-                            setSavedCredentials(freshSshKeys, freshHttpsCreds);
+                            Dataset freshRemotes = offEdt("Reading remotes", () -> rpc.listRemotes(projectName));
+                            Dataset[] fresh = readCredentials(userName);
+                            setSavedCredentials(fresh[0], fresh[1]);
                             setData(freshRemotes);
                         } catch (Exception e) {
                             logger.error("Error refreshing remotes", e);
@@ -613,7 +568,8 @@ public class GitActionManager {
                     @Override
                     public void onSavedCredentialSelected(String remoteName, long sshKeyId, long httpsCredentialId) {
                         try {
-                            rpc.setRemoteCredentialRef(projectName, remoteName, userName, sshKeyId, httpsCredentialId);
+                            offEdt("Saving the credential", () -> rpc.setRemoteCredentialRef(
+                                    projectName, remoteName, userName, sshKeyId, httpsCredentialId));
                         } catch (Exception e) {
                             logger.error("Error setting credential reference", e);
                             ErrorUtil.showError("Failed to associate credential: " + e.getMessage(), e);
@@ -623,7 +579,8 @@ public class GitActionManager {
                     @Override
                     public long getSavedCredentialId(String remoteName, boolean isHttps) {
                         try {
-                            Dataset ref = rpc.getRemoteCredentialRef(projectName, remoteName, userName);
+                            Dataset ref = offEdt("Reading the credential",
+                                    () -> rpc.getRemoteCredentialRef(projectName, remoteName, userName));
                             if (ref == null || ref.getRowCount() == 0) return 0;
                             String col = isHttps ? "httpsCredentialId" : "sshKeyId";
                             Object val = ref.getValueAt(0, col);
@@ -638,10 +595,9 @@ public class GitActionManager {
                     public void onConfigureCredentials() {
                         showCredentialsPopup(projectName, userName);
                         addCredentialsCloseListener(userName, () -> {
-                            Dataset freshSshKeys = rpc.listUserSshKeys(userName);
-                            Dataset freshHttpsCreds = rpc.listUserHttpsCredentials(userName);
+                            Dataset[] fresh = readCredentials(userName);
                             if (remotesPopup != null) {
-                                remotesPopup.setSavedCredentials(freshSshKeys, freshHttpsCreds);
+                                remotesPopup.setSavedCredentials(fresh[0], fresh[1]);
                                 remotesPopup.refreshCredentialDropdown();
                             }
                         });
@@ -657,11 +613,16 @@ public class GitActionManager {
 
     public static void showInitRepoPopup(String projectName, String userName) {
         if (initRepoPopup != null) {
+            // Credentials may have been added or removed since the wizard was last open.
+            Dataset[] creds = readCredentials(userName);
+            initRepoPopup.setSavedCredentials(creds[0], creds[1]);
+            initRepoPopup.refreshCredentialDropdown();
             initRepoPopup.setVisible(true);
             initRepoPopup.toFront();
         } else {
-            Dataset sshKeys = rpc.listUserSshKeys(userName);
-            Dataset httpsCreds = rpc.listUserHttpsCredentials(userName);
+            Dataset[] creds = readCredentials(userName);
+            Dataset sshKeys = creds[0];
+            Dataset httpsCreds = creds[1];
 
             initRepoPopup = new InitRepoPopup(context.getFrame()) {
                 @Override
@@ -736,10 +697,9 @@ public class GitActionManager {
                 public void onConfigureCredentials() {
                     showCredentialsPopup(projectName, userName);
                     addCredentialsCloseListener(userName, () -> {
-                        Dataset freshSshKeys = rpc.listUserSshKeys(userName);
-                        Dataset freshHttpsCreds = rpc.listUserHttpsCredentials(userName);
+                        Dataset[] fresh = readCredentials(userName);
                         if (initRepoPopup != null) {
-                            initRepoPopup.setSavedCredentials(freshSshKeys, freshHttpsCreds);
+                            initRepoPopup.setSavedCredentials(fresh[0], fresh[1]);
                             initRepoPopup.refreshCredentialDropdown();
                         }
                     });
@@ -751,7 +711,7 @@ public class GitActionManager {
 
     public static void showDiffViewer(String projectName, String resource, String type) {
         try {
-            List<String> diff = rpc.getResourceDiff(projectName, resource);
+            List<String> diff = offEdt("Reading the diff", () -> rpc.getResourceDiff(projectName, resource));
             String oldContent = diff.get(0);
             String newContent = diff.get(1);
             new DiffViewerPopup(resource, oldContent, newContent, context.getFrame());
@@ -766,7 +726,7 @@ public class GitActionManager {
     public static void showCommitDetailPopup(String projectName, String fullHash, String shortHash,
                                                String message, String author, String date) {
         try {
-            List<String> files = rpc.getCommitFiles(projectName, fullHash);
+            List<String> files = offEdt("Reading the commit", () -> rpc.getCommitFiles(projectName, fullHash));
             new CommitDetailPopup(fullHash, shortHash, message, author, date, files, context.getFrame()) {
                 @Override
                 public void onFileDiffRequested(String commitHash, String filePath, String changeType) {
@@ -793,7 +753,8 @@ public class GitActionManager {
 
     public static void showCommitFileDiff(String projectName, String commitHash, String filePath, String shortHash) {
         try {
-            List<String> diff = rpc.getCommitFileDiff(projectName, commitHash, filePath);
+            List<String> diff = offEdt("Reading the diff",
+                    () -> rpc.getCommitFileDiff(projectName, commitHash, filePath));
             String oldContent = diff.get(0);
             String newContent = diff.get(1);
             new DiffViewerPopup(filePath + " @ " + shortHash, oldContent, newContent, context.getFrame());
@@ -853,8 +814,10 @@ public class GitActionManager {
                 new Thread(() -> {
                     try {
                         rpc.abortMerge(projectName);
-                        pullProjectFromGateway();
-                        SwingUtilities.invokeLater(this::dispose);
+                        SwingUtilities.invokeLater(() -> {
+                            pullProjectFromGateway();
+                            dispose();
+                        });
                     } catch (Exception e) {
                         logger.error("Error aborting merge", e);
                         SwingUtilities.invokeLater(() ->
@@ -878,8 +841,10 @@ public class GitActionManager {
                 new Thread(() -> {
                     try {
                         rpc.completeMergeCommit(projectName, userName);
-                        pullProjectFromGateway();
-                        SwingUtilities.invokeLater(this::dispose);
+                        SwingUtilities.invokeLater(() -> {
+                            pullProjectFromGateway();
+                            dispose();
+                        });
                     } catch (Exception e) {
                         logger.error("Error completing merge", e);
                         SwingUtilities.invokeLater(() ->
@@ -898,7 +863,7 @@ public class GitActionManager {
             @Override
             public void onViewDiff(String filePath) {
                 try {
-                    List<String> diff = rpc.getConflictDiff(projectName, filePath);
+                    List<String> diff = offEdt("Reading the diff", () -> rpc.getConflictDiff(projectName, filePath));
                     String oursContent = diff.get(0);
                     String theirsContent = diff.get(1);
                     new DiffViewerPopup(filePath, oursContent, theirsContent, this,
@@ -931,9 +896,16 @@ public class GitActionManager {
 
         panel.setOnDiscardRequested(paths -> new Thread(() -> {
             try {
-                rpc.discardChanges(projectName, paths);
+                if (!rpc.discardChanges(projectName, paths)) {
+                    // The gateway logged why; nothing was put back, so nothing is reloaded.
+                    SwingUtilities.invokeLater(() ->
+                            JOptionPane.showMessageDialog(context.getFrame(),
+                                    "Failed to discard changes. The gateway log has the reason.",
+                                    "Error", JOptionPane.ERROR_MESSAGE));
+                    return;
+                }
                 // Only the discarded resources' Designer edits go; the rest stay unsaved as they were.
-                pullProjectFromGateway(new java.util.HashSet<>(paths));
+                SwingUtilities.invokeLater(() -> pullProjectFromGateway(new java.util.HashSet<>(paths)));
                 if (DesignerHook.instance != null) {
                     DesignerHook.instance.refreshCommitPanel();
                 }
@@ -947,13 +919,16 @@ public class GitActionManager {
         }).start());
 
         panel.setOnCommitRequested((changes, message, amend) -> new Thread(() -> {
+            boolean ok = false;
             try {
-                handleCommitAction(changes, message, amend);
+                ok = handleCommitAction(changes, message, amend);
                 if (DesignerHook.instance != null) {
                     DesignerHook.instance.refreshCommitPanel();
                 }
             } catch (Exception e) {
                 logger.error("Error committing from panel", e);
+            } finally {
+                panel.commitFinished(ok);
             }
         }).start());
 
@@ -999,14 +974,19 @@ public class GitActionManager {
         panel.setOnCheckoutRequested(node ->
                 handleCheckoutCommitAction(node.hash, node.shortHash));
 
-        panel.setOnLoadMore(() -> new Thread(() -> {
-            try {
-                Dataset moreData = rpc.getCommitHistory(projectName, panel.getCurrentOffset(), HistoryPanel.PAGE_SIZE);
-                panel.setData(moreData, true);
-            } catch (Exception e) {
-                logger.error("Error loading more commits for history", e);
-            }
-        }).start());
+        panel.setOnLoadMore(() -> {
+            // Read on the EDT, where the rows change, not on the worker.
+            int offset = panel.getCurrentOffset();
+            new Thread(() -> {
+                try {
+                    Dataset moreData = rpc.getCommitHistory(projectName, offset, HistoryPanel.PAGE_SIZE);
+                    panel.setData(moreData, true);
+                } catch (Exception e) {
+                    logger.error("Error loading more commits for history", e);
+                    panel.loadMoreFailed();
+                }
+            }).start();
+        });
     }
 
 }

@@ -16,6 +16,8 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 
 import static com.operametrix.ignition.git.DesignerHook.*;
 import static com.operametrix.ignition.git.managers.GitActionManager.*;
@@ -23,32 +25,65 @@ import static com.operametrix.ignition.git.managers.GitActionManager.*;
 public class GitBaseAction {
     private static final Logger logger = LoggerFactory.getLogger(GitBaseAction.class);
 
-    public static void handleCommitAction(List<String> changes, String commitMessage, boolean amend) {
+    /** Call off the EDT. True when the commit was made. */
+    public static boolean handleCommitAction(List<String> changes, String commitMessage, boolean amend) {
         try {
             rpc.commit(projectName, userName, changes, commitMessage, amend);
             if (instance != null) {
                 instance.refreshCommitPanel();
                 instance.refreshHistoryPanel();
             }
+            return true;
         } catch (Exception ex) {
-            ErrorUtil.showError(ex);
+            SwingUtilities.invokeLater(() -> ErrorUtil.showError(ex));
+            return false;
+        }
+    }
+
+    /**
+     * Runs {@code call} on a worker behind the modal progress dialog and returns its result, so a
+     * slow gateway never freezes the Designer. The modal dialog keeps the EDT pumping, which lets
+     * the caller carry on in order (reload, refresh) once it returns. Call on the EDT.
+     */
+    public static <T> T offEdt(String title, Callable<T> call) throws Exception {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            return call.call();
+        }
+        InitProgressDialog progress = new InitProgressDialog(context.getFrame(), title);
+        SwingWorker<T, Void> worker = new SwingWorker<>() {
+            @Override
+            protected T doInBackground() throws Exception {
+                return call.call();
+            }
+
+            @Override
+            protected void done() {
+                progress.complete();
+            }
+        };
+        progress.setStatus(title + "...");
+        worker.execute();
+        progress.setVisible(true);
+        try {
+            return worker.get();
+        } catch (ExecutionException e) {
+            throw e.getCause() instanceof Exception ? (Exception) e.getCause() : e;
         }
     }
 
     public static void handlePushAction(String remoteName) {
-        if (!rpc.hasRemoteRepository(projectName)) {
-            JOptionPane.showMessageDialog(context.getFrame(),
-                    "No remote repository configured. Add a remote before pushing.",
-                    "Push", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
         InitProgressDialog progress = new InitProgressDialog(context.getFrame(), "Pushing");
         new SwingWorker<Void, Void>() {
             private boolean rejected = false;
+            // Asked here, not on the EDT, like the push itself.
+            private boolean noRemote = false;
 
             @Override
             protected Void doInBackground() throws Exception {
+                if (!rpc.hasRemoteRepository(projectName)) {
+                    noRemote = true;
+                    return null;
+                }
                 progress.setStatus("Pushing to " + remoteName + "...");
                 try {
                     rpc.push(projectName, userName, remoteName, false, false, false);
@@ -68,7 +103,11 @@ public class GitBaseAction {
                 progress.complete();
                 try {
                     get();
-                    if (rejected && PolicyRefusals.reason("FORCE_PUSH") != null) {
+                    if (noRemote) {
+                        JOptionPane.showMessageDialog(context.getFrame(),
+                                "No remote repository configured. Add a remote before pushing.",
+                                "Push", JOptionPane.WARNING_MESSAGE);
+                    } else if (rejected && PolicyRefusals.reason("FORCE_PUSH") != null) {
                         JOptionPane.showMessageDialog(context.getFrame(),
                                 "Push was rejected because the remote contains commits not present locally.\n"
                                         + "Force push is " + PolicyRefusals.reason("FORCE_PUSH")
@@ -145,17 +184,17 @@ public class GitBaseAction {
      */
     private static void handlePullAction(String remoteName, boolean importTags, boolean importTheme,
                                          boolean importImages, String leftBranch) {
-        if (!rpc.hasRemoteRepository(projectName)) {
-            JOptionPane.showMessageDialog(context.getFrame(),
-                    "No remote repository configured. Add a remote before pulling.",
-                    "Pull", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
         InitProgressDialog progress = new InitProgressDialog(context.getFrame(), "Pulling");
         new SwingWorker<Void, Void>() {
+            // Asked here, not on the EDT, like the pull itself.
+            private boolean noRemote = false;
+
             @Override
             protected Void doInBackground() throws Exception {
+                if (!rpc.hasRemoteRepository(projectName)) {
+                    noRemote = true;
+                    return null;
+                }
                 progress.setStatus("Pulling from " + remoteName + "...");
                 rpc.pull(projectName, userName, remoteName, importTags, importTheme, importImages);
                 return null;
@@ -165,6 +204,17 @@ public class GitBaseAction {
             protected void done() {
                 try {
                     get();
+                    if (noRemote) {
+                        progress.complete();
+                        if (leftBranch != null) {
+                            // The switch before this pull already changed the gateway's project.
+                            pullProjectFromGateway();
+                        }
+                        JOptionPane.showMessageDialog(context.getFrame(),
+                                "No remote repository configured. Add a remote before pulling.",
+                                "Pull", JOptionPane.WARNING_MESSAGE);
+                        return;
+                    }
                     progress.setStatus("Syncing project to Designer...");
                     pullProjectFromGateway();
                     progress.complete();
@@ -173,6 +223,11 @@ public class GitBaseAction {
                     }
                 } catch (Exception e) {
                     progress.complete();
+                    if (leftBranch != null) {
+                        // The switch before this pull already changed the gateway's project, so the
+                        // Designer must load it even though the pull failed.
+                        pullProjectFromGateway();
+                    }
                     Throwable cause = e.getCause() != null ? e.getCause() : e;
                     String exMsg = cause.getMessage() != null ? cause.getMessage() : "";
                     if (exMsg.contains("MERGE_CONFLICT:")) {
@@ -284,10 +339,13 @@ public class GitBaseAction {
         }
         try {
             closeAllEditorTabs();
-            rpc.checkoutBranch(projectName, target);
+            beginLocalSwitch();
+            offEdt("Switching to " + target, () -> rpc.checkoutBranch(projectName, target));
         } catch (Exception ex) {
             showPlainError(ex.getCause() != null ? ex.getCause() : ex);
             return;
+        } finally {
+            endLocalSwitch();
         }
         handlePullAction(remoteName, importTags, importTheme, importImages, branch);
     }
@@ -299,7 +357,10 @@ public class GitBaseAction {
     private static void offerDeleteLeftBranch(String branch) {
         java.awt.Frame frame = context.getFrame();
         try {
-            com.inductiveautomation.ignition.common.Dataset info = rpc.getLocalBranchInfo(projectName);
+            Object[] read = offEdt("Reading branches", () -> new Object[] {
+                    rpc.getLocalBranchInfo(projectName), rpc.getCurrentBranch(projectName)});
+            com.inductiveautomation.ignition.common.Dataset info =
+                    (com.inductiveautomation.ignition.common.Dataset) read[0];
             boolean merged = false;
             int ahead = 0;
             boolean found = false;
@@ -314,7 +375,7 @@ public class GitBaseAction {
             if (!found) {
                 return;
             }
-            String current = rpc.getCurrentBranch(projectName);
+            String current = (String) read[1];
             if (!merged) {
                 JOptionPane.showMessageDialog(frame, branch + " is not merged into " + current
                         + (ahead > 0 ? ": deleting it would lose " + ahead + " commit(s) that are on no remote" : "")
@@ -327,7 +388,8 @@ public class GitBaseAction {
             if (c != JOptionPane.YES_OPTION) {
                 return;
             }
-            BranchDeleteResult refused = BranchDeleteResult.parse(rpc.deleteBranch(projectName, branch, false));
+            BranchDeleteResult refused = BranchDeleteResult.parse(
+                    offEdt("Deleting " + branch, () -> rpc.deleteBranch(projectName, branch, false)));
             if (refused != null) {
                 JOptionPane.showMessageDialog(frame, refused.message(), "Delete branch",
                         JOptionPane.WARNING_MESSAGE);
@@ -338,7 +400,7 @@ public class GitBaseAction {
     }
 
     public static void handleCheckoutAction(String branchName) {
-        if (offerOpenMerge() || !noUnsavedChanges("Checkout")) {
+        if (refusedBranchChange("Checkout Branch") || offerOpenMerge() || !noUnsavedChanges("Checkout")) {
             return;
         }
         if (gatewayWide()) {
@@ -355,11 +417,13 @@ public class GitBaseAction {
         }
         try {
             closeAllEditorTabs();
-            rpc.checkoutBranch(projectName, branchName);
+            beginLocalSwitch();
+            offEdt("Checking out " + branchName, () -> rpc.checkoutBranch(projectName, branchName));
             pullProjectFromGateway();
         } catch (Exception ex) {
             ErrorUtil.showError(ex);
         } finally {
+            endLocalSwitch();
             if (instance != null) {
                 instance.refreshBranchLabel();
                 instance.refreshCommitPanel();
@@ -368,7 +432,37 @@ public class GitBaseAction {
         }
     }
 
-    private static void closeAllEditorTabs() {
+    /**
+     * The policy's refusal, said before any tab is closed: the gateway would refuse the switch
+     * anyway, and the user would have lost their open tabs for nothing.
+     */
+    private static boolean refusedBranchChange(String title) {
+        String refused = PolicyRefusals.reason("BRANCH_SWITCH");
+        if (refused == null) {
+            return false;
+        }
+        JOptionPane.showMessageDialog(context.getFrame(), "Branch changes are " + refused + ".", title,
+                JOptionPane.WARNING_MESSAGE);
+        return true;
+    }
+
+    /**
+     * The status poll reads a branch that differs from the label as a switch made on the gateway
+     * page. A switch made here would look the same while it is under way, so the poll leaves it be.
+     */
+    private static void beginLocalSwitch() {
+        if (instance != null) {
+            instance.localSwitch(true);
+        }
+    }
+
+    private static void endLocalSwitch() {
+        if (instance != null) {
+            instance.localSwitch(false);
+        }
+    }
+
+    public static void closeAllEditorTabs() {
         try {
             java.awt.Frame frame = context.getFrame();
             Method getWorkspace = frame.getClass().getMethod("getWorkspace");
@@ -413,7 +507,7 @@ public class GitBaseAction {
     }
 
     /** Unsaved Designer edits, as resource paths, including those still held in an open editor tab. */
-    static List<ResourcePath> unsavedChanges() {
+    public static List<ResourcePath> unsavedChanges() {
         commitOpenEditors();
         List<ResourcePath> out = new ArrayList<>();
         for (ChangeOperation op : context.getProject().getChanges()) {
@@ -489,7 +583,7 @@ public class GitBaseAction {
     public static boolean offerOpenMerge() {
         List<String> files;
         try {
-            files = rpc.getConflictingFiles(projectName);
+            files = offEdt("Checking for an open merge", () -> rpc.getConflictingFiles(projectName));
         } catch (Exception e) {
             return false;
         }
@@ -633,7 +727,7 @@ public class GitBaseAction {
 
     public static void handleCreateBranchAction(String branchName) {
         try {
-            rpc.createBranch(projectName, branchName);
+            offEdt("Creating " + branchName, () -> rpc.createBranch(projectName, branchName));
         } catch (Exception ex) {
             ErrorUtil.showError(ex);
             return;
@@ -647,7 +741,8 @@ public class GitBaseAction {
      */
     public static void handleDeleteBranchAction(String branchName) {
         try {
-            BranchDeleteResult refused = BranchDeleteResult.parse(rpc.deleteBranch(projectName, branchName, false));
+            BranchDeleteResult refused = BranchDeleteResult.parse(
+                    offEdt("Deleting " + branchName, () -> rpc.deleteBranch(projectName, branchName, false)));
             if (refused == null) return;
             if (refused.kind().equals("unmerged") || refused.kind().equals("unpushed")) {
                 String what = refused.kind().equals("unmerged")
@@ -661,7 +756,8 @@ public class GitBaseAction {
                         "Delete Unmerged Branch", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
                         null, options, options[1]);
                 if (choice == 0) {
-                    BranchDeleteResult again = BranchDeleteResult.parse(rpc.deleteBranch(projectName, branchName, true));
+                    BranchDeleteResult again = BranchDeleteResult.parse(
+                            offEdt("Deleting " + branchName, () -> rpc.deleteBranch(projectName, branchName, true)));
                     if (again != null) {
                         JOptionPane.showMessageDialog(context.getFrame(), again.message(), "Delete Branch",
                                 JOptionPane.WARNING_MESSAGE);
@@ -677,7 +773,7 @@ public class GitBaseAction {
     }
 
     public static void handleCheckoutCommitAction(String commitHash, String shortHash) {
-        if (offerOpenMerge() || !noUnsavedChanges("Checkout")) {
+        if (refusedBranchChange("Checkout Commit") || offerOpenMerge() || !noUnsavedChanges("Checkout")) {
             return;
         }
         int choice = JOptionPane.showConfirmDialog(context.getFrame(),
@@ -696,11 +792,13 @@ public class GitBaseAction {
 
         try {
             closeAllEditorTabs();
-            rpc.checkoutCommit(projectName, commitHash);
+            beginLocalSwitch();
+            offEdt("Checking out " + shortHash, () -> rpc.checkoutCommit(projectName, commitHash));
             pullProjectFromGateway();
         } catch (Exception ex) {
             ErrorUtil.showError(ex);
         } finally {
+            endLocalSwitch();
             if (instance != null) {
                 instance.refreshBranchLabel();
                 instance.refreshCommitPanel();
@@ -710,17 +808,17 @@ public class GitBaseAction {
     }
 
     public static void handleFetchAction(String remoteName) {
-        if (!rpc.hasRemoteRepository(projectName)) {
-            JOptionPane.showMessageDialog(context.getFrame(),
-                    "No remote repository configured. Add a remote before fetching.",
-                    "Fetch", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
         InitProgressDialog progress = new InitProgressDialog(context.getFrame(), "Fetching");
         new SwingWorker<Void, Void>() {
+            // Asked here, not on the EDT, like the fetch itself.
+            private boolean noRemote = false;
+
             @Override
             protected Void doInBackground() throws Exception {
+                if (!rpc.hasRemoteRepository(projectName)) {
+                    noRemote = true;
+                    return null;
+                }
                 progress.setStatus("Fetching from " + remoteName + "...");
                 rpc.fetch(projectName, userName, remoteName);
                 return null;
@@ -731,6 +829,11 @@ public class GitBaseAction {
                 progress.complete();
                 try {
                     get();
+                    if (noRemote) {
+                        JOptionPane.showMessageDialog(context.getFrame(),
+                                "No remote repository configured. Add a remote before fetching.",
+                                "Fetch", JOptionPane.WARNING_MESSAGE);
+                    }
                 } catch (Exception e) {
                     Throwable cause = e.getCause() != null ? e.getCause() : e;
                     showPlainError(cause);
@@ -756,7 +859,7 @@ public class GitBaseAction {
         if (choice != JOptionPane.YES_OPTION) return;
 
         try {
-            rpc.revertCommit(projectName, userName, commitHash);
+            offEdt("Reverting " + shortHash, () -> rpc.revertCommit(projectName, userName, commitHash));
             pullProjectFromGateway();
         } catch (Exception ex) {
             ErrorUtil.showError(ex);

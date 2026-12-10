@@ -406,8 +406,10 @@ const ConfigDrawer = ({
         onClose={() => setConfirmDeinit(false)}
         onConfirm={() => {
           setConfirmDeinit(false);
-          deinit({ removeRemote: dropRemote });
-          onClose();
+          deinit({ removeRemote: dropRemote })
+            .unwrap()
+            .then(() => onClose())
+            .catch(errorToast(toasts, "Could not delete versioning"));
         }}
       />
     </>

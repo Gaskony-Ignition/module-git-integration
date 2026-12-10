@@ -1662,13 +1662,19 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 o.add("delivery", delivery);
                 // A saved URL or a mode change resolves the record to another repository: point
                 // origin at it, dropping the old one's tracking refs, before anything compares with them.
-                try {
-                    DataDirGitManager.resyncOrigin();
-                } catch (RuntimeException e) {
-                    logger.warn("Could not point origin at the config remote", e);
+                // Not while reading another mode's definition: its record is not the one in effect, and a
+                // read must not repoint origin or rename a branch after it.
+                boolean viewingOther = ModeStore.reading();
+                if (!viewingOther) {
+                    try {
+                        DataDirGitManager.resyncOrigin();
+                    } catch (RuntimeException e) {
+                        logger.warn("Could not point origin at the config remote", e);
+                    }
                 }
                 // Before the counts below, which a rename changes.
-                String renameMaster = autoRenameMaster(GitManager.getDataFolderPath(), remote.getBranch(), null);
+                String renameMaster = viewingOther ? null
+                        : autoRenameMaster(GitManager.getDataFolderPath(), remote.getBranch(), null);
                 // Unsynced-commit count for the header sync indicator.
                 o.addProperty("ahead", DataDirGitManager.aheadCount());
                 // Changes the gateway made that the auto-commit has not committed yet, or is holding.
@@ -1717,8 +1723,14 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     private Object handleGetCredentials(RequestContext req, HttpServletResponse resp) {
         try {
+            // Only the caller's own: credentials are per user, and another user's labels, hosts and
+            // usernames are not theirs to see (nor to use: attaching one checks its owner).
+            String actor = req.getActor();
             JsonArray arr = new JsonArray();
             for (GitUserSshKeyRecord key : GitUserSshKeyRecord.listEverywhere()) {
+                if (actor == null || !actor.equals(key.getIgnitionUser())) {
+                    continue;
+                }
                 JsonObject c = new JsonObject();
                 c.addProperty("id", key.getId());
                 c.addProperty("type", "SSH");
@@ -1729,6 +1741,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 arr.add(c);
             }
             for (GitUserHttpsCredentialRecord cred : GitUserHttpsCredentialRecord.listEverywhere()) {
+                if (actor == null || !actor.equals(cred.getIgnitionUser())) {
+                    continue;
+                }
                 JsonObject c = new JsonObject();
                 c.addProperty("id", cred.getId());
                 c.addProperty("type", "HTTPS");
@@ -2814,15 +2829,23 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     /** Every project on the gateway with its git state — see GitProjectManager#listProjectStatus. */
     private Object handleProjects(RequestContext req, HttpServletResponse resp) {
         try {
-            GitRunnerRecord runner = GitRunnerRecord.get();
-            boolean runnerOn = runner.isEnabled() && runner.hasToken();
             List<GitProjectManager.ProjectStatus> projects = GitProjectManager.listProjectStatus();
             // A mode outliving its project would be inherited by the next project created under
-            // that name, which is a delivery nobody chose.
-            if (!ModeStore.reading() && !runner.pruneMissing(projects.stream()
-                    .map(GitProjectManager.ProjectStatus::name).toList()).isEmpty()) {
-                runner.save();
+            // that name, which is a delivery nobody chose. A project the platform still has counts
+            // as present: a runner release deletes the folder before moving the new one in.
+            if (!ModeStore.reading()) {
+                List<String> present = new ArrayList<>(projects.stream()
+                        .map(GitProjectManager.ProjectStatus::name).toList());
+                present.addAll(getContext().getProjectManager().getNames());
+                synchronized (GitRunnerRecord.EDIT_LOCK) {
+                    GitRunnerRecord fresh = GitRunnerRecord.get();
+                    if (!fresh.pruneMissing(present).isEmpty()) {
+                        fresh.save();
+                    }
+                }
             }
+            GitRunnerRecord runner = GitRunnerRecord.get();
+            boolean runnerOn = runner.isEnabled() && runner.hasToken();
 
             JsonArray arr = new JsonArray();
             // Combined: every project is the one repository, so ask once.
@@ -2856,10 +2879,13 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 GitProjectsConfigRecord pr = viewer == null ? null : GitProjectsConfigRecord.findByProjectName(p.name());
                 GitRemoteCredentialsRecord mine = pr == null || p.remoteName() == null ? null
                         : GitRemoteCredentialsRecord.findByProjectUserRemote(pr.getId(), viewer, p.remoteName());
+                // SSH keys and HTTPS credentials number separately, so the id alone is ambiguous.
                 if (mine != null && mine.getHttpsCredentialId() > 0) {
                     o.addProperty("credentialId", mine.getHttpsCredentialId());
+                    o.addProperty("credentialType", "https");
                 } else if (mine != null && mine.getSshKeyId() > 0) {
                     o.addProperty("credentialId", mine.getSshKeyId());
+                    o.addProperty("credentialType", "ssh");
                 }
                 if (!GitManager.combined() && p.versioned() && p.remoteUrl() != null && !p.remoteUrl().isBlank()) {
                     GitSyncRecord s0 = GitSyncRecord.findByProject(p.name());
@@ -3158,14 +3184,16 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 throw new RuntimeException("In the Combined layout a project's delivery is Off or Runner —"
                         + " release; pulls are set once for the gateway (Configure versioning › Delivery).");
             }
-            GitRunnerRecord runner = GitRunnerRecord.get();
-            if (delivery.equals("off")) {
-                runner.clearMode(project);
-            } else {
-                runner.setMode(project, GitRunnerRecord.MODE_RELEASE);
+            synchronized (GitRunnerRecord.EDIT_LOCK) {
+                GitRunnerRecord runner = GitRunnerRecord.get();
+                if (delivery.equals("off")) {
+                    runner.clearMode(project);
+                } else {
+                    runner.setMode(project, GitRunnerRecord.MODE_RELEASE);
+                }
+                keepProjectProperties(body, runner, project);
+                runner.save();
             }
-            keepProjectProperties(body, runner, project);
-            runner.save();
             return;
         }
         boolean pulls = delivery.startsWith("sync-") || delivery.equals("runner-repo");
@@ -3202,14 +3230,16 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
         }
 
-        GitRunnerRecord runner = GitRunnerRecord.get();
-        switch (delivery) {
-            case "runner-release" -> runner.setMode(project, GitRunnerRecord.MODE_RELEASE);
-            case "runner-repo" -> runner.setMode(project, GitRunnerRecord.MODE_REPO);
-            default -> runner.clearMode(project);
+        synchronized (GitRunnerRecord.EDIT_LOCK) {
+            GitRunnerRecord runner = GitRunnerRecord.get();
+            switch (delivery) {
+                case "runner-release" -> runner.setMode(project, GitRunnerRecord.MODE_RELEASE);
+                case "runner-repo" -> runner.setMode(project, GitRunnerRecord.MODE_REPO);
+                default -> runner.clearMode(project);
+            }
+            keepProjectProperties(body, runner, project);
+            runner.save();
         }
-        keepProjectProperties(body, runner, project);
-        runner.save();
 
         // The sync record also carries the branch and credential a runner repo update pulls
         // with, so it is kept (disabled) rather than deleted when the timer is not wanted.
@@ -3262,20 +3292,23 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     private Object handleSaveRunner(RequestContext req, HttpServletResponse resp) {
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
-            GitRunnerRecord cfg = GitRunnerRecord.get();
-            if (body.has("enabled")) {
-                cfg.setEnabled(body.get("enabled").getAsBoolean());
-            }
-            // Whoever configures the runner is the fallback credential owner for repo updates.
-            cfg.setIgnitionUser(req.getActor());
-
+            GitRunnerRecord cfg;
             String issued = null;
-            if (body.has("generateToken") && body.get("generateToken").getAsBoolean()) {
-                issued = cfg.generateToken();
-            } else if (body.has("clearToken") && body.get("clearToken").getAsBoolean()) {
-                cfg.setToken(null);
+            synchronized (GitRunnerRecord.EDIT_LOCK) {
+                cfg = GitRunnerRecord.get();
+                if (body.has("enabled")) {
+                    cfg.setEnabled(body.get("enabled").getAsBoolean());
+                }
+                // Whoever configures the runner is the fallback credential owner for repo updates.
+                cfg.setIgnitionUser(req.getActor());
+
+                if (body.has("generateToken") && body.get("generateToken").getAsBoolean()) {
+                    issued = cfg.generateToken();
+                } else if (body.has("clearToken") && body.get("clearToken").getAsBoolean()) {
+                    cfg.setToken(null);
+                }
+                cfg.save();
             }
-            cfg.save();
 
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);

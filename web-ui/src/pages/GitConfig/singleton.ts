@@ -26,7 +26,6 @@ export const useSingletonSave = (
       baseApi.util.invalidateTags([
         "status",
         "remote",
-        "runner",
         "projects",
         "definition",
       ]),

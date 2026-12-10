@@ -156,14 +156,13 @@ public class GitManager {
             }
             // A Designer can add another remote to the gateway repository; the gateway's credential
             // must not follow it to a different host.
-            guardUrls(remoteUrls(root, remoteName), PolicyGate.hostOf(gw.getUri()));
+            guardUrls(configuredUrls(root, remoteName), PolicyGate.hostOf(gw.getUri()));
             setAuthenticationFromIds(command, gw.getUri(), gw.getSshKeyId(), gw.getHttpsCredentialId());
             return;
         }
         GitRemoteCredentialsRecord creds = getRemoteCredentialsRecord(projectName, userName, remoteName);
-        List<String> urls = remoteUrls(root, remoteName);
-        String url = urls.isEmpty() ? null : urls.get(0);
-        boolean isSsh = url != null && !url.toLowerCase().startsWith("http");
+        List<String> urls = configuredUrls(root, remoteName);
+        boolean isSsh = !urls.get(0).toLowerCase().startsWith("http");
 
         if (isSsh) {
             String sshKey = resolveSshKey(creds);
@@ -175,7 +174,8 @@ public class GitManager {
             command.setTransportConfigCallback(new SshTransportConfigCallback(sshKey));
         } else {
             GitUserHttpsCredentialRecord httpRecord = creds == null || creds.getHttpsCredentialId() <= 0
-                    ? null : GitUserHttpsCredentialRecord.findById(creds.getHttpsCredentialId());
+                    ? null : GitUserHttpsCredentialRecord.findByIdAndUser(creds.getHttpsCredentialId(),
+                            creds.getIgnitionUser());
             if (httpRecord == null) {
                 throw new Exception("No HTTPS credential assigned to remote '" + remoteName
                         + "'. Open the Remotes popup and pick an HTTPS credential for this remote.");
@@ -189,6 +189,19 @@ public class GitManager {
     /** An HTTPS credential's host; "" (bound to nothing, so sent nowhere) when it has none. */
     private static String boundHost(GitUserHttpsCredentialRecord c) {
         return c.getHostPattern() == null ? "" : c.getHostPattern();
+    }
+
+    /**
+     * {@link #remoteUrls}, refusing a name that is not a configured remote: JGit opens an unknown
+     * remote name as a URL, so with no URLs to check a caller could name any host and be sent the
+     * credential.
+     */
+    private static List<String> configuredUrls(Path root, String remoteName) throws Exception {
+        List<String> urls = remoteUrls(root, remoteName);
+        if (urls.isEmpty()) {
+            throw new Exception("'" + remoteName + "' is not a remote of this repository.");
+        }
+        return urls;
     }
 
     /** Every URL a remote contacts: its fetch URL and any push URL. */
@@ -273,7 +286,9 @@ public class GitManager {
         if (creds == null || creds.getSshKeyId() <= 0) {
             return null;
         }
-        GitUserSshKeyRecord keyRecord = GitUserSshKeyRecord.findById(creds.getSshKeyId());
+        // The key must still be the remote record's user's own (ids of deleted keys are not reused,
+        // but a reference must never resolve to someone else's key).
+        GitUserSshKeyRecord keyRecord = GitUserSshKeyRecord.findByIdAndUser(creds.getSshKeyId(), creds.getIgnitionUser());
         return keyRecord == null ? null : keyRecord.getSSHKey();
     }
 
@@ -846,7 +861,7 @@ public class GitManager {
         Collection<RevCommit> stashes = git.stashList().call();
         int index = 0;
         for (RevCommit stash : stashes) {
-            if (stash.getFullMessage().contains(targetMessage)) {
+            if (stash.getFullMessage().strip().equals(targetMessage)) {
                 try {
                     git.stashApply().setStashRef("stash@{" + index + "}").call();
                 } catch (org.eclipse.jgit.api.errors.StashApplyFailureException e) {

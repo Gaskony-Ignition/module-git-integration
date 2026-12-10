@@ -107,7 +107,6 @@ Swing `JDialog`s parented to the Designer frame; callbacks live in `GitActionMan
 
 | Popup | Purpose |
 | --- | --- |
-| `CommitPopup` | Pick changes + message; amend; double-click → diff. |
 | `DiffViewerPopup` | Side-by-side line diff, reused by merge-conflict and commit-detail views. |
 | `CommitDetailPopup` | Files in one commit, checkout/revert, historical diff. |
 | `MergeConflictPopup` | Per-file accept ours/theirs, global accept-all/abort/complete. |

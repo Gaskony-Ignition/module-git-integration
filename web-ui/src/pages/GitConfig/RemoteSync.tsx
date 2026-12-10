@@ -47,6 +47,8 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
   const [join, { isLoading: joining }] = useJoinConfigMutation();
   const [confirmJoin, setConfirmJoin] = useState(false);
   const pullRefused = status?.policy?.refused?.["delivery:pull"];
+  // Match remote replaces the branch's files, so the policy's replace delivery gates it.
+  const replaceRefused = status?.policy?.refused?.["delivery:replace"];
   const [matchRemote, { isLoading: matching }] = useMatchRemoteMutation();
   const [matchPreview, setMatchPreview] = useState<MatchRemoteResp | null>(
     null,
@@ -87,7 +89,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
           {unsynced || behind > 0 || pending > 0 ? (
             <span
               className="gitcfg-sync-status gitcfg-sync-off"
-              title={`↑ commits on this gateway's ${remote?.pushFrom ?? "branch"} that are not on ${remote?.pushTo ? `origin/${remote.pushTo}` : "the remote"}. ↓ commits on the remote this gateway does not have. Pending: changes the gateway has made that are not committed yet.${remote?.autoCommitHeld ? " The host protects this branch, so they stay pending until you switch to another branch." : " They are committed ${remote?.quietSeconds ?? 2} s after the last change (Policy), and Remote sync commits them first."}`}
+              title={`↑ commits on this gateway's ${remote?.pushFrom ?? "branch"} that are not on ${remote?.pushTo ? `origin/${remote.pushTo}` : "the remote"}. ↓ commits on the remote this gateway does not have. Pending: changes the gateway has made that are not committed yet.${remote?.autoCommitHeld ? " The host protects this branch, so they stay pending until you switch to another branch." : ` They are committed ${remote?.quietSeconds ?? 2} s after the last change (Policy), and Remote sync commits them first.`}`}
             >
               ↑{ahead} ↓{behind}
               {pending > 0
@@ -208,8 +210,12 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
           {!remote?.unrelated ? (
             <Button
               colorClass="secondary"
-              disabled={matching || !!pullRefused || !!switchRefused}
-              title="Makes this gateway's branch the same as the remote's. Shows what it discards first. Never pushes."
+              disabled={matching || !!replaceRefused || !!switchRefused}
+              title={
+                replaceRefused ||
+                switchRefused ||
+                "Makes this gateway's branch the same as the remote's. Shows what it discards first. Never pushes."
+              }
               onClick={() =>
                 matchRemote({ confirm: false })
                   .unwrap()

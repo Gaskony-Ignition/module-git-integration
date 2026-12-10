@@ -39,7 +39,8 @@ class FoldAutoCommitTest {
             commit(git, "someone", "base", "README");
             commit(git, "gw", "Added tag-provider", P + "tag-provider/Prov/config.json");
             RevCommit target = DataDirGitManager.foldTarget(git.getRepository(),
-                    List.of(P + "tag-group/Prov/Default/config.json"), System.currentTimeMillis(), "gw");
+                    List.of(P + "tag-group/Prov/Default/config.json"), System.currentTimeMillis(), "gw",
+                    git.getRepository().resolve("HEAD"));
             assertThat(target).isNotNull();
             assertThat(target.getShortMessage()).isEqualTo("Added tag-provider");
         }
@@ -51,7 +52,8 @@ class FoldAutoCommitTest {
             commit(git, "someone", "base", "README");
             commit(git, "gw", "Added tag-provider", P + "tag-provider/Prov/config.json");
             assertThat(DataDirGitManager.foldTarget(git.getRepository(), List.of(P + "holiday/Other/config.json"),
-                    System.currentTimeMillis(), "gw")).isNull();
+                    System.currentTimeMillis(), "gw",
+                    git.getRepository().resolve("HEAD"))).isNull();
         }
     }
 
@@ -61,7 +63,8 @@ class FoldAutoCommitTest {
             commit(git, "someone", "base", "README");
             commit(git, "alice", "Edited", P + "tag-provider/Prov/config.json");
             assertThat(DataDirGitManager.foldTarget(git.getRepository(),
-                    List.of(P + "tag-group/Prov/Default/config.json"), System.currentTimeMillis(), "gw")).isNull();
+                    List.of(P + "tag-group/Prov/Default/config.json"), System.currentTimeMillis(), "gw",
+                    git.getRepository().resolve("HEAD"))).isNull();
         }
     }
 
@@ -72,7 +75,8 @@ class FoldAutoCommitTest {
             commit(git, "gw", "Added tag-provider", P + "tag-provider/Prov/config.json");
             long later = System.currentTimeMillis() + DataDirGitManager.FOLD_WINDOW_MS + 5_000;
             assertThat(DataDirGitManager.foldTarget(git.getRepository(),
-                    List.of(P + "tag-group/Prov/Default/config.json"), later, "gw")).isNull();
+                    List.of(P + "tag-group/Prov/Default/config.json"), later, "gw",
+                    git.getRepository().resolve("HEAD"))).isNull();
         }
     }
 
@@ -86,7 +90,19 @@ class FoldAutoCommitTest {
             ru.setNewObjectId(c);
             ru.forceUpdate();
             assertThat(DataDirGitManager.foldTarget(git.getRepository(),
-                    List.of(P + "tag-group/Prov/Default/config.json"), System.currentTimeMillis(), "gw")).isNull();
+                    List.of(P + "tag-group/Prov/Default/config.json"), System.currentTimeMillis(), "gw",
+                    git.getRepository().resolve("HEAD"))).isNull();
+        }
+    }
+
+    @Test
+    void anExplicitGatewayCommitIsNotFolded() throws Exception {
+        try (Git git = Git.init().setDirectory(dir.toFile()).call()) {
+            commit(git, "someone", "base", "README");
+            commit(git, "gw", "Git policy changed", P + "tag-provider/Prov/config.json");
+            // Not the auto-committer's own last commit.
+            assertThat(DataDirGitManager.foldTarget(git.getRepository(),
+                    List.of(P + "tag-group/Prov/Default/config.json"), System.currentTimeMillis(), "gw", null)).isNull();
         }
     }
 

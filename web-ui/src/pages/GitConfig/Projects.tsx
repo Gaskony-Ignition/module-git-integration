@@ -19,7 +19,7 @@ import {
   useRenameMasterMutation,
 } from "./GitConfig.service";
 import { errorToast } from "./errors";
-import { selectValue } from "./selectValue";
+import { credentialKey, selectValue } from "./selectValue";
 import SettingsDrawer from "./SettingsDrawer";
 import BranchesView from "./BranchesView";
 import Definitions, {
@@ -136,7 +136,11 @@ const Projects = () => {
     setTarget(p);
     setVersion(p.versioned);
     setUrl(p.remoteUrl || "");
-    setCredId(p.credentialId ? String(p.credentialId) : "");
+    setCredId(
+      p.credentialId && p.credentialType
+        ? credentialKey(p.credentialType, p.credentialId)
+        : "",
+    );
     setImagePrefix(p.imagePrefix || "");
     // A pulling delivery is kept but inactive in Combined; the drawer offers Off or release.
     const shown =
@@ -156,7 +160,9 @@ const Projects = () => {
 
   const submit = async () => {
     if (!target) return;
-    const chosen = credentials.find((c) => String(c.id) === credId);
+    const chosen = credentials.find(
+      (c) => credentialKey(c.type, c.id) === credId,
+    );
 
     const deliveryFields = {
       delivery,
@@ -478,7 +484,7 @@ const Projects = () => {
                         value={credId}
                         values={credentials.map((c) => ({
                           label: `${c.type} — ${c.label}`,
-                          value: String(c.id),
+                          value: credentialKey(c.type, c.id),
                         }))}
                         onChange={(e: unknown) => setCredId(selectValue(e))}
                       />

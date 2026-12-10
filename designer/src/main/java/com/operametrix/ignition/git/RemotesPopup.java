@@ -44,6 +44,8 @@ public class RemotesPopup extends JDialog {
     private JComboBox<String> credentialDropdown;
     private JButton configureCredentialsButton;
     private List<Long> credentialIds = new ArrayList<>();
+    /** Which kind the dropdown lists; an SSH key's id means nothing to the HTTPS list. */
+    private Boolean dropdownIsHttps;
     private Dataset savedSshKeys;
     private Dataset savedHttpsCreds;
 
@@ -302,6 +304,11 @@ public class RemotesPopup extends JDialog {
     }
 
     private void populateCredentialDropdown(boolean isHttps) {
+        // Rebuilt on every keystroke in the URL: keep the user's pick rather than jump to the first.
+        int was = credentialDropdown.getSelectedIndex();
+        long keep = Boolean.valueOf(isHttps).equals(dropdownIsHttps) && was >= 0 && was < credentialIds.size()
+                ? credentialIds.get(was) : 0;
+        dropdownIsHttps = isHttps;
         credentialDropdown.removeAllItems();
         credentialIds.clear();
 
@@ -322,6 +329,8 @@ public class RemotesPopup extends JDialog {
 
         if (credentialIds.isEmpty()) {
             credentialDropdown.addItem("(no credentials configured)");
+        } else if (credentialIds.indexOf(keep) >= 0) {
+            credentialDropdown.setSelectedIndex(credentialIds.indexOf(keep));
         }
     }
 
@@ -347,6 +356,7 @@ public class RemotesPopup extends JDialog {
 
     private void showFormForAdd() {
         formIsEdit = false;
+        dropdownIsHttps = null;
         nameField.setText("");
         nameField.setEnabled(true);
         urlField.setText("");
@@ -359,6 +369,7 @@ public class RemotesPopup extends JDialog {
         int row = remotesTable.getSelectedRow();
         if (row < 0) return;
         formIsEdit = true;
+        dropdownIsHttps = null;
         String name = (String) tableModel.getValueAt(row, 0);
         String url = (String) tableModel.getValueAt(row, 1);
         nameField.setText(name);
@@ -412,14 +423,10 @@ public class RemotesPopup extends JDialog {
                 ? credentialIds.get(selectedIdx) : 0;
         boolean isHttps = url.toLowerCase().startsWith("http");
 
-        if (formIsEdit) {
-            onEditRemote(name, url);
-        } else {
-            onAddRemote(name, url);
-        }
+        boolean saved = formIsEdit ? onEditRemote(name, url) : onAddRemote(name, url);
 
-        // Associate the selected credential via FK
-        if (selectedCredId > 0) {
+        // Associate the selected credential via FK, only with a remote the gateway accepted
+        if (saved && selectedCredId > 0) {
             onSavedCredentialSelected(name, isHttps ? 0 : selectedCredId,
                     isHttps ? selectedCredId : 0);
         }
@@ -467,10 +474,14 @@ public class RemotesPopup extends JDialog {
 
     // ── Callbacks ──────────────────────────────────────────────────────
 
-    public void onAddRemote(String name, String url) {
+    /** True when the gateway added it. */
+    public boolean onAddRemote(String name, String url) {
+        return false;
     }
 
-    public void onEditRemote(String name, String newUrl) {
+    /** True when the gateway changed it. */
+    public boolean onEditRemote(String name, String newUrl) {
+        return false;
     }
 
     public void onRemoveRemote(String name) {

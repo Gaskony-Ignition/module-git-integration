@@ -1,6 +1,17 @@
-import React, { useCallback, useMemo, useState } from "react";
-import { DataGrid, Modal, Chip, useToastNotifications } from "../../webui";
-import { useGetHistoryQuery, useRestoreMutation } from "./GitConfig.service";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Button,
+  DataGrid,
+  Modal,
+  Chip,
+  useToastNotifications,
+} from "../../webui";
+import {
+  Commit,
+  useGetHistoryQuery,
+  useLazyGetHistoryQuery,
+  useRestoreMutation,
+} from "./GitConfig.service";
 import { errorToast } from "./errors";
 import CommitResources from "./CommitResources";
 import ScrollBox, { RowCount } from "./ScrollBox";
@@ -51,18 +62,33 @@ const resolveHash = (props: any): string =>
   (props && props.hash) ||
   "";
 
+// One request's worth. The polled first page is this many; "Load older commits" adds the same
+// again, by skip.
+const PAGE = 200;
+
 const HistoryList = () => {
   // Commits now happen gateway-side (auto-commit), so poll to notice them. Subscribe to `data`
   // only: a poll returning identical content keeps the same reference (structural sharing) and
   // must not re-render — the hook's isFetching flips would otherwise re-render the grid every
   // cycle, and DataGrid resets its row model when callback props change identity (the flicker).
   const { data } = useGetHistoryQuery(
-    { skip: 0, limit: 200 },
+    { skip: 0, limit: PAGE },
     {
       pollingInterval: 15000,
       selectFromResult: ({ data: d }) => ({ data: d }),
     },
   );
+  const [loadOlder, { isFetching: loadingOlder }] = useLazyGetHistoryQuery();
+  // Pages beyond the polled first one, and whether the last of them was full.
+  const [older, setOlder] = useState<Commit[]>([]);
+  const [olderMore, setOlderMore] = useState(false);
+  // A new commit shifts every offset, so older pages fetched before it would leave a gap.
+  const head = data?.commits[0]?.hash;
+  useEffect(() => {
+    setOlder([]);
+    setOlderMore(false);
+  }, [head]);
+  const hasMore = older.length > 0 ? olderMore : !!data?.hasMore;
   const [restore, { isLoading: restoring }] = useRestoreMutation();
   const toasts = useToastNotifications();
   const [, setQuery] = useState("");
@@ -78,12 +104,12 @@ const HistoryList = () => {
     if (!data) {
       return [];
     }
-    return data.commits.map((c) => ({
+    return [...data.commits, ...older].map((c) => ({
       ...c,
       _local: !!data.localHead && c.hash === data.localHead,
       _remote: !!data.remoteHead && c.hash === data.remoteHead,
     }));
-  }, [data]);
+  }, [data, older]);
 
   const pagination = useMemo(
     () => ({
@@ -112,6 +138,15 @@ const HistoryList = () => {
     [],
   );
 
+  const showOlder = () =>
+    loadOlder({ skip: (data?.commits.length ?? 0) + older.length, limit: PAGE })
+      .unwrap()
+      .then((r) => {
+        setOlder((o) => [...o, ...r.commits]);
+        setOlderMore(r.hasMore);
+      })
+      .catch(errorToast(toasts, "Could not load older commits"));
+
   const doRestore = () => {
     if (!confirm) {
       return;
@@ -135,7 +170,7 @@ const HistoryList = () => {
           </p>
         </div>
       </div>
-      {/* Show more grows the list without limit, which pushed the whole page into a scroll. */}
+      {/* Loading older commits grows the list without limit, which pushed the whole page into a scroll. */}
       <ScrollBox className="gitcfg-grid-scroll">
         <DataGrid
           id="git-config-history"
@@ -156,6 +191,17 @@ const HistoryList = () => {
           noResultsText="No commits yet."
         />
       </ScrollBox>
+      {hasMore ? (
+        <div className="gitcfg-actions">
+          <Button
+            colorClass="secondary"
+            disabled={loadingOlder}
+            onClick={showOlder}
+          >
+            {loadingOlder ? "Loading…" : "Load older commits"}
+          </Button>
+        </div>
+      ) : null}
       <Modal
         open={!!confirm}
         type="confirm"

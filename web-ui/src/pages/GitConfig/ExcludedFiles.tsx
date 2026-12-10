@@ -1,10 +1,11 @@
 import React from "react";
-import { Button, Loading, useToastNotifications } from "../../webui";
+import { Button, Loading, Modal, useToastNotifications } from "../../webui";
 import { SelectInput, TextArea, TextInput } from "./fields";
 import {
   TreeEntry,
   useGetTreeQuery,
   useGetIgnoreQuery,
+  useGetStatusQuery,
   useSaveIgnoreMutation,
   useSearchTreeQuery,
 } from "./GitConfig.service";
@@ -313,7 +314,7 @@ const Legend = () => (
  * names: the data directory's contents change with every Ignition release, and a list would be
  * wrong within a version.
  */
-const Help = () => {
+const Help = ({ combined }: { combined: boolean }) => {
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef<HTMLSpanElement>(null);
 
@@ -366,8 +367,21 @@ const Help = () => {
               gateway would break it.
             </li>
             <li>
-              <strong>The project folders</strong> — each project has its own
-              repository, set up on the Projects tab.
+              {combined ? (
+                <>
+                  <strong>Per-gateway project properties</strong> — in the
+                  Combined layout the projects are in this repository under{" "}
+                  <code>projects/</code>, so they are versioned here and a rule
+                  under <code>projects/</code> applies to them. Each
+                  project&rsquo;s <code>global-props/data.bin</code> is left out
+                  by an ordinary line: tick it to share it.
+                </>
+              ) : (
+                <>
+                  <strong>The project folders</strong> — each project has its
+                  own repository, set up on the Projects tab.
+                </>
+              )}
             </li>
           </ul>
           <p>
@@ -392,6 +406,11 @@ const ExcludedFiles = () => {
   const [typed, setTyped] = React.useState("");
   const [query, setQuery] = React.useState("");
   const { data: ignore } = useGetIgnoreQuery();
+  const { data: status } = useGetStatusQuery();
+  // The text the draft started from: if the gateway's file moves on under an unsaved edit,
+  // saving would overwrite that change with stale text.
+  const [draftBase, setDraftBase] = React.useState<string | null>(null);
+  const [confirmSwitch, setConfirmSwitch] = React.useState(false);
   const { data: root } = useGetTreeQuery(TREE_ROOT);
   const [save, { isLoading: saving }] = useSaveIgnoreMutation();
   const toasts = useToastNotifications();
@@ -455,6 +474,7 @@ const ExcludedFiles = () => {
       .then((res) => {
         setPending(new Map());
         setDraft(null);
+        setDraftBase(null);
         const n = res && res.untracked ? res.untracked : 0;
         toasts.notifySuccess(
           n > 0
@@ -466,6 +486,22 @@ const ExcludedFiles = () => {
       })
       .catch(errorToast(toasts, "Could not save exclusions"));
   };
+
+  // Pending ticks and a raw draft are each only meaningful in their own view, so leaving one
+  // drops it: the caller confirms first when there is something unsaved.
+  const switchView = () => {
+    setSource(!source);
+    setDraft(null);
+    setDraftBase(null);
+    setPending(new Map());
+  };
+
+  const staleDraft =
+    source &&
+    draft !== null &&
+    draftBase !== null &&
+    !!ignore &&
+    ignore.text !== draftBase;
 
   const folders = (root ? root.entries : []).filter((e) => e.directory);
   const searching = query.length >= MIN_QUERY;
@@ -495,17 +531,13 @@ const ExcludedFiles = () => {
           <div className="gitcfg-page-desc">
             Ticking a path versions it in the config repository; unticking it
             adds a line to <code>.gitignore</code>.
-            <Help />
+            <Help combined={status?.layout === "combined"} />
           </div>
         </div>
         <div className="gitcfg-actions">
           <Button
             colorClass="secondary"
-            onClick={() => {
-              setSource(!source);
-              setDraft(null);
-              setPending(new Map());
-            }}
+            onClick={() => (dirty ? setConfirmSwitch(true) : switchView())}
           >
             {source ? "Tree" : "Edit .gitignore"}
           </Button>
@@ -521,15 +553,40 @@ const ExcludedFiles = () => {
 
       {source ? (
         ignore ? (
-          <TextArea
-            label="Raw .gitignore"
-            className="gitcfg-ignore-source"
-            rows={24}
-            value={draft !== null ? draft : ignore.text}
-            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-              setDraft(e.target.value)
-            }
-          />
+          <>
+            {staleDraft ? (
+              <p className="gitcfg-hint">
+                The gateway&apos;s .gitignore changed since you started editing;
+                saving replaces that change with your text.{" "}
+                <Button
+                  colorClass="secondary"
+                  onClick={() => {
+                    setDraft(null);
+                    setDraftBase(null);
+                  }}
+                >
+                  Discard my edit and reload
+                </Button>
+              </p>
+            ) : null}
+            <TextArea
+              label="Raw .gitignore"
+              className="gitcfg-ignore-source"
+              rows={24}
+              value={draft !== null ? draft : ignore.text}
+              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => {
+                const text = e.target.value;
+                if (draft === null) setDraftBase(ignore.text);
+                // Back to the file's own text is no edit: follow the gateway again.
+                if (text === ignore.text) {
+                  setDraft(null);
+                  setDraftBase(null);
+                } else {
+                  setDraft(text);
+                }
+              }}
+            />
+          </>
         ) : (
           <Loading isLoading={true} />
         )
@@ -596,6 +653,24 @@ const ExcludedFiles = () => {
           <Legend />
         </Ctx.Provider>
       )}
+      <Modal
+        open={confirmSwitch}
+        type="confirm"
+        title="Discard unsaved changes"
+        modalConfig={{
+          confirmationText: source
+            ? "The edit to the raw .gitignore is not saved. Switching to the tree discards it."
+            : "The ticks you changed are not saved. Switching to the raw .gitignore discards them.",
+          primaryText: "Discard",
+          secondaryText: "Keep editing",
+          warningGeneral: true,
+        }}
+        onClose={() => setConfirmSwitch(false)}
+        onConfirm={() => {
+          setConfirmSwitch(false);
+          switchView();
+        }}
+      />
     </div>
   );
 };

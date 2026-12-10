@@ -8,12 +8,10 @@ import com.inductiveautomation.ignition.common.BundleUtil;
 import com.inductiveautomation.ignition.common.Dataset;
 import com.inductiveautomation.ignition.common.ConcurrencySessionInfo;
 import com.inductiveautomation.ignition.common.licensing.LicenseState;
-import com.inductiveautomation.ignition.common.resourcecollection.ChangeOperation;
 
 import com.inductiveautomation.ignition.designer.gui.StatusBar;
 import com.inductiveautomation.ignition.designer.model.DesignerContext;
 import com.inductiveautomation.ignition.designer.model.AbstractDesignerModuleHook;
-import com.inductiveautomation.ignition.designer.model.SaveContext;
 
 import com.jidesoft.docking.DockContext;
 import com.jidesoft.docking.DockableFrame;
@@ -26,8 +24,11 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class DesignerHook extends AbstractDesignerModuleHook {
+    private static final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(DesignerHook.class);
     private static final String PROJECT_BROWSER_KEY = "Project Browser";
 
     public static DesignerHook instance;
@@ -36,7 +37,6 @@ public class DesignerHook extends AbstractDesignerModuleHook {
             "com.operametrix.ignition.git",
             GitScriptInterface.class
     );
-    public static List<ChangeOperation> changes = new ArrayList<>();
     public static DesignerContext context;
     public static String projectName;
     public static String userName;
@@ -44,8 +44,13 @@ public class DesignerHook extends AbstractDesignerModuleHook {
     JButton branchButton;
     Timer gitUserTimer;
     /** The gateway's repository layout as last seen; re-read on the status poll. */
-    private String layout;
+    private volatile String layout;
     private JLabel layoutNotice;
+    /** One status poll at a time: a slow gateway must not pile them up. */
+    private final AtomicBoolean polling = new AtomicBoolean();
+    /** Set while this Designer switches branch itself; see {@link #localSwitch}. */
+    private volatile boolean switchingHere;
+    private final AtomicInteger switchGeneration = new AtomicInteger();
 
     CommitPanel commitPanel;
     DockableFrame commitFrame;
@@ -68,21 +73,50 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         Optional<ConcurrencySessionInfo> sessionInfo = context.getResourceEditManager().getCurrentSessionInfo();
         userName = sessionInfo.map(ConcurrencySessionInfo::username).orElse("");
 
-        try {
-            layout = rpc.getRepositoryLayout();
-        } catch (Exception e) {
-            layout = null;
-        }
-        boolean registered = rpc.isProjectRegistered(projectName);
-        if (registered) {
-            rpc.setupLocalRepo(projectName, userName);
-            initStatusBar();
-            initCommitPanel();
-            initHistoryPanel();
-        } else {
-            initStatusBarUnregistered();
-        }
+        // The gateway is asked on a worker, and the status bar and panels built on the EDT once it
+        // answers, so a slow gateway does not hold up the Designer opening.
+        new Thread(() -> {
+            layout = readLayout();
+            boolean registered;
+            try {
+                registered = rpc.isProjectRegistered(projectName);
+                if (registered) {
+                    rpc.setupLocalRepo(projectName, userName);
+                }
+            } catch (Exception e) {
+                logger.error("Git: could not read this project's repository from the gateway", e);
+                return;
+            }
+            SwingUtilities.invokeLater(() -> {
+                if (registered) {
+                    initStatusBar();
+                    initCommitPanel();
+                    initHistoryPanel();
+                } else {
+                    initStatusBarUnregistered();
+                }
+            });
+        }, "git-startup").start();
+    }
 
+    /** Combined layout, as the status poll last read it; no RPC, so safe on the EDT. */
+    public static boolean combinedLayout() {
+        return instance != null && "combined".equals(instance.layout);
+    }
+
+    /** Sets {@code button}'s user icon once {@code valid} has been asked off the EDT. */
+    private static void setUserIconLater(JButton button, java.util.concurrent.Callable<Boolean> valid) {
+        new Thread(() -> {
+            boolean ok;
+            try {
+                ok = valid.call();
+            } catch (Exception e) {
+                return;
+            }
+            SwingUtilities.invokeLater(() -> button.setIcon(IconUtils.getIcon(ok
+                    ? "/com/operametrix/ignition/git/icons/ic_verified_user.svg"
+                    : "/com/operametrix/ignition/git/icons/ic_unregister_user.svg")));
+        }).start();
     }
 
     private void initStatusBar(){
@@ -92,16 +126,14 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         // Branch button: git icon + branch name
         branchButton = new JButton();
         branchButton.setIcon(IconUtils.getIcon("/com/operametrix/ignition/git/icons/ic_git.svg"));
-        try {
-            branchButton.setText(rpc.getCurrentBranch(projectName));
-        } catch (Exception e) {
-            branchButton.setText("unknown");
-        }
         branchButton.setFont(branchButton.getFont().deriveFont(Font.BOLD));
         branchButton.setToolTipText("Manage Branches");
         styleStatusBarButton(branchButton);
         branchButton.addActionListener(e -> GitBaseAction.handleBranchAction());
         gitStatusBar.add(branchButton);
+        // "unknown" until the gateway answers: the poll never reads it as a branch switch.
+        branchButton.setText("unknown");
+        refreshBranchLabel();
 
         // Remotes button: filled cloud icon + "Remotes" label
         JButton remotesButton = new JButton("Remotes", IconUtils.getIcon("/com/operametrix/ignition/git/icons/ic_cloud_filled.svg"));
@@ -111,9 +143,9 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         gitStatusBar.add(remotesButton);
 
         // User button: user icon + username
-        boolean userValid = rpc.isRegisteredUser(projectName, userName);
-        String userIconPath = userValid ? "/com/operametrix/ignition/git/icons/ic_verified_user.svg" : "/com/operametrix/ignition/git/icons/ic_unregister_user.svg";
-        JButton userButton = new JButton(userName, IconUtils.getIcon(userIconPath));
+        JButton userButton = new JButton(userName,
+                IconUtils.getIcon("/com/operametrix/ignition/git/icons/ic_unregister_user.svg"));
+        setUserIconLater(userButton, () -> rpc.isRegisteredUser(projectName, userName));
         userButton.setToolTipText("Manage Git Credentials");
         styleStatusBarButton(userButton);
         userButton.addActionListener(e -> GitActionManager.showCredentialsPopup(projectName, userName));
@@ -121,23 +153,40 @@ public class DesignerHook extends AbstractDesignerModuleHook {
 
         statusBar.addDisplay(gitStatusBar);
 
-        gitUserTimer = new Timer(10000, e -> {
+        // The RPCs run on a worker and only the results reach the EDT, so a slow or restarting
+        // gateway never freezes the Designer; an exception ends that poll, never the timer.
+        gitUserTimer = new Timer(10000, e -> poll(() -> {
+            int generation = switchGeneration.get();
             boolean valid = rpc.isRegisteredUser(projectName, userName);
-            String userIconPath1 = valid ? "/com/operametrix/ignition/git/icons/ic_verified_user.svg" : "/com/operametrix/ignition/git/icons/ic_unregister_user.svg";
-            userButton.setIcon(IconUtils.getIcon(userIconPath1));
-
+            String branch;
             try {
-                String branch = rpc.getCurrentBranch(projectName);
-                String shown = branchButton.getText();
-                branchButton.setText(branch);
-                if (branch != null && shown != null && !"unknown".equals(shown) && !shown.equals(branch)) {
-                    followBranchSwitch(branch);
-                }
+                branch = rpc.getCurrentBranch(projectName);
             } catch (Exception ex) {
-                branchButton.setText("unknown");
+                branch = null;
             }
-            checkLayout();
-        });
+            String now = readLayout();
+            String polledBranch = branch;
+            return () -> {
+                String userIconPath1 = valid ? "/com/operametrix/ignition/git/icons/ic_verified_user.svg" : "/com/operametrix/ignition/git/icons/ic_unregister_user.svg";
+                userButton.setIcon(IconUtils.getIcon(userIconPath1));
+                boolean layoutChanged = applyLayout(now, false);
+                // A switch made from this Designer, or one under way while this poll read the
+                // branch, is not a switch on the gateway page; nor is the branch a layout change
+                // brings with it. The label is left to the switch, which sets it when it ends.
+                if (switchingHere || generation != switchGeneration.get() || branchButton == null) {
+                    return;
+                }
+                if (polledBranch == null) {
+                    branchButton.setText("unknown");
+                    return;
+                }
+                String shown = branchButton.getText();
+                branchButton.setText(polledBranch);
+                if (!layoutChanged && shown != null && !"unknown".equals(shown) && !shown.equals(polledBranch)) {
+                    followBranchSwitch(polledBranch);
+                }
+            };
+        }));
 
         gitUserTimer.start();
     }
@@ -149,7 +198,8 @@ public class DesignerHook extends AbstractDesignerModuleHook {
      */
     private void followBranchSwitch(String branch) {
         String notice;
-        if (context.getProject().getChanges().isEmpty()) {
+        if (GitBaseAction.unsavedChanges().isEmpty()) {
+            GitBaseAction.closeAllEditorTabs();
             GitBaseAction.pullProjectFromGateway();
             refreshCommitPanel();
             refreshHistoryPanel();
@@ -178,11 +228,9 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         gitStatusBar.add(notConfiguredButton);
 
         // User button — manage credentials before init
-        boolean hasCredentials = hasUserCredentials(userName);
-        String userIconPath = hasCredentials
-                ? "/com/operametrix/ignition/git/icons/ic_verified_user.svg"
-                : "/com/operametrix/ignition/git/icons/ic_unregister_user.svg";
-        JButton userButton = new JButton(userName, IconUtils.getIcon(userIconPath));
+        JButton userButton = new JButton(userName,
+                IconUtils.getIcon("/com/operametrix/ignition/git/icons/ic_unregister_user.svg"));
+        setUserIconLater(userButton, () -> hasUserCredentials(userName));
         userButton.setToolTipText("Manage Git Credentials");
         styleStatusBarButton(userButton);
         userButton.addActionListener(e -> GitActionManager.showCredentialsPopup(projectName, userName));
@@ -191,38 +239,100 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         statusBar.addDisplay(gitStatusBar);
 
         // Poll to update user icon when credentials are added/removed
-        gitUserTimer = new Timer(10000, e -> {
+        gitUserTimer = new Timer(10000, e -> poll(() -> {
             boolean hasCreds = hasUserCredentials(userName);
-            String iconPath = hasCreds
-                    ? "/com/operametrix/ignition/git/icons/ic_verified_user.svg"
-                    : "/com/operametrix/ignition/git/icons/ic_unregister_user.svg";
-            userButton.setIcon(IconUtils.getIcon(iconPath));
-            checkLayout();
-        });
+            String now = readLayout();
+            // Whether a layout change made this project versioned is only asked when it changed.
+            boolean registered = layoutChanges(now) && rpc.isProjectRegistered(projectName);
+            return () -> {
+                String iconPath = hasCreds
+                        ? "/com/operametrix/ignition/git/icons/ic_verified_user.svg"
+                        : "/com/operametrix/ignition/git/icons/ic_unregister_user.svg";
+                userButton.setIcon(IconUtils.getIcon(iconPath));
+                applyLayout(now, registered);
+            };
+        }));
         gitUserTimer.start();
+    }
+
+    @FunctionalInterface
+    private interface PollCall {
+        /** Runs off the EDT; returns what to apply on it. */
+        Runnable run() throws Exception;
+    }
+
+    private void poll(PollCall call) {
+        if (!polling.compareAndSet(false, true)) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                SwingUtilities.invokeLater(call.run());
+            } catch (Exception ex) {
+                // The gateway is restarting or unreachable: the next poll tries again.
+            } finally {
+                polling.set(false);
+            }
+        }, "git-status-poll").start();
+    }
+
+    /**
+     * This Designer is switching branch itself (true), or has finished (false). On finishing the
+     * label is set to the new branch before the poll compares against it again.
+     */
+    public void localSwitch(boolean on) {
+        switchGeneration.incrementAndGet();
+        if (on) {
+            switchingHere = true;
+            return;
+        }
+        new Thread(() -> {
+            String branch;
+            try {
+                branch = rpc.getCurrentBranch(projectName);
+            } catch (Exception e) {
+                branch = null;
+            }
+            String shown = branch;
+            SwingUtilities.invokeLater(() -> {
+                if (branchButton != null && shown != null) {
+                    branchButton.setText(shown);
+                }
+                switchGeneration.incrementAndGet();
+                switchingHere = false;
+            });
+        }).start();
+    }
+
+    /** The gateway's repository layout, or null when it cannot be read. Call off the EDT. */
+    private String readLayout() {
+        try {
+            return rpc.getRepositoryLayout();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private boolean layoutChanges(String now) {
+        return now != null && layout != null && !now.equals(layout);
     }
 
     /**
      * An admin can switch the layout while this Designer is open. Branches, remotes and whether
      * this project is versioned all follow it, so pick it up here rather than on the next open.
+     * On the EDT, with {@code now} read by the poll; true when the layout changed.
      */
-    private void checkLayout() {
-        String now;
-        try {
-            now = rpc.getRepositoryLayout();
-        } catch (Exception e) {
-            return;
-        }
+    private boolean applyLayout(String now, boolean registered) {
         if (now == null || now.equals(layout)) {
-            return;
+            return false;
         }
         boolean first = layout == null;
         layout = now;
         if (first) {
-            return;
+            return false;
         }
         boolean combined = "combined".equals(now);
-        if (branchButton == null && rpc.isProjectRegistered(projectName)) {
+        if (branchButton == null && registered) {
             reinitializeAfterSetup();
         } else {
             refreshBranchLabel();
@@ -241,6 +351,7 @@ public class DesignerHook extends AbstractDesignerModuleHook {
             gitStatusBar.revalidate();
             gitStatusBar.repaint();
         }
+        return true;
     }
 
     private boolean hasUserCredentials(String userName) {
@@ -375,12 +486,14 @@ public class DesignerHook extends AbstractDesignerModuleHook {
 
     public void refreshBranchLabel() {
         if (branchButton == null) return;
-        try {
-            String branch = rpc.getCurrentBranch(projectName);
-            SwingUtilities.invokeLater(() -> branchButton.setText(branch));
-        } catch (Exception e) {
-            SwingUtilities.invokeLater(() -> branchButton.setText("unknown"));
-        }
+        new Thread(() -> {
+            try {
+                String branch = rpc.getCurrentBranch(projectName);
+                SwingUtilities.invokeLater(() -> branchButton.setText(branch));
+            } catch (Exception e) {
+                SwingUtilities.invokeLater(() -> branchButton.setText("unknown"));
+            }
+        }).start();
     }
 
     public void refreshCommitPanel() {
@@ -500,12 +613,6 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         }
         historyPanel = null;
         historyFrame = null;
-    }
-
-    @Override
-    public void notifyProjectSaveStart(SaveContext save) throws Exception {
-        changes = context.getProject().getChanges();
-        super.notifyProjectSaveStart(save);
     }
 
     @Override

@@ -1,5 +1,11 @@
 import React from "react";
-import { Button, Loading, Radio, useToastNotifications } from "../../webui";
+import {
+  Button,
+  Loading,
+  Modal,
+  Radio,
+  useToastNotifications,
+} from "../../webui";
 // Label-painting wrappers — the platform inputs render `label` into an invisible notch legend.
 import { SelectInput, TextArea, TextInput } from "./fields";
 import {
@@ -169,6 +175,11 @@ const Credentials = () => {
     toasts.notifySuccess("Credential saved");
   };
 
+  const [confirmDel, setConfirmDel] = React.useState<{
+    type: Kind;
+    id: number;
+    label: string;
+  } | null>(null);
   const del = (type: Kind, id: number, label: string) => {
     remove({ type, id })
       .unwrap()
@@ -423,7 +434,13 @@ const Credentials = () => {
                       colorClass="destructive"
                       // Removed from its mode with Edit › ⋮ › Remove Override.
                       disabled={elsewhere(c)}
-                      onClick={() => del(c.type, c.id, c.label)}
+                      onClick={() =>
+                        setConfirmDel({
+                          type: c.type,
+                          id: c.id,
+                          label: c.label,
+                        })
+                      }
                     >
                       Remove
                     </Button>
@@ -434,6 +451,24 @@ const Credentials = () => {
           </table>
         </ScrollBox>
       )}
+      <Modal
+        open={!!confirmDel}
+        type="confirm"
+        title="Remove credential"
+        modalConfig={{
+          confirmationText: confirmDel
+            ? `Remove ${confirmDel.label}? Projects and remotes that use it lose their credential and cannot fetch, pull or push until another is chosen.`
+            : "",
+          primaryText: "Remove",
+          secondaryText: "Cancel",
+          warningGeneral: true,
+        }}
+        onClose={() => setConfirmDel(null)}
+        onConfirm={() => {
+          if (confirmDel) del(confirmDel.type, confirmDel.id, confirmDel.label);
+          setConfirmDel(null);
+        }}
+      />
     </div>
   );
 };

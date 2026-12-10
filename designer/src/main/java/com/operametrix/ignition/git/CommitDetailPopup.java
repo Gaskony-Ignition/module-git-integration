@@ -146,11 +146,14 @@ public class CommitDetailPopup extends JDialog {
 
         // Bottom: checkout + revert buttons
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 5));
-        JButton checkoutBtn = new JButton("Checkout");
+        // Disabled with the reason when the gateway's Git policy refuses it.
+        JButton checkoutBtn = new JButton(PolicyRefusals.label("Checkout", "BRANCH_SWITCH"));
+        checkoutBtn.setEnabled(PolicyRefusals.reason("BRANCH_SWITCH") == null);
         checkoutBtn.setMnemonic(KeyEvent.VK_C);
         checkoutBtn.addActionListener(e -> onCheckoutRequested(commitHash, shortHash));
         buttonPanel.add(checkoutBtn);
-        JButton revertBtn = new JButton("Revert Commit");
+        JButton revertBtn = new JButton(PolicyRefusals.label("Revert Commit", "DESIGNER_COMMIT"));
+        revertBtn.setEnabled(PolicyRefusals.reason("DESIGNER_COMMIT") == null);
         revertBtn.setMnemonic(KeyEvent.VK_R);
         revertBtn.addActionListener(e -> onRevertRequested(commitHash, shortHash, message));
         buttonPanel.add(revertBtn);

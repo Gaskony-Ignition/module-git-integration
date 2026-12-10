@@ -155,7 +155,9 @@ public class BranchPopup extends JDialog {
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
                     Row selected = localBranchList.getSelectedValue();
-                    if (selected != null && !selected.name().equals(currentBranch)) {
+                    // Same rule as the menu's Checkout, which the policy disables.
+                    if (selected != null && !selected.name().equals(currentBranch)
+                            && PolicyRefusals.reason("BRANCH_SWITCH") == null) {
                         onCheckoutBranch(selected.name());
                     }
                 }
@@ -221,7 +223,8 @@ public class BranchPopup extends JDialog {
                     // Pass the full remote-tracking name "<remote>/<branch>"; the gateway resolves the
                     // remote and creates/switches the matching local branch.
                     String branch = remoteBranchList.getSelectedValue();
-                    if (branch != null && !branch.equals(currentBranch)) {
+                    if (branch != null && !branch.equals(currentBranch)
+                            && PolicyRefusals.reason("BRANCH_SWITCH") == null) {
                         onCheckoutBranch(branch);
                     }
                 }

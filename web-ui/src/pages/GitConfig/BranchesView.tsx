@@ -158,6 +158,8 @@ const BranchesView = ({
   const [helpOpen, setHelpOpen] = React.useState(false);
   // The Git policy can turn branch switching off; the buttons stay, disabled, with the reason.
   const switchRefused = status?.policy?.refused?.BRANCH_SWITCH;
+  // Merging a remote branch in is a pull, so the policy that refuses Pull refuses it.
+  const pullRefused = status?.policy?.refused?.["delivery:pull"];
   const toasts = useToastNotifications();
   const { data: remote } = useGetRemoteQuery();
   const { data: projects } = useGetProjectsQuery(undefined, {
@@ -413,7 +415,8 @@ const BranchesView = ({
                 />
                 <Button
                   colorClass="secondary"
-                  disabled={updating || !sourceChoice}
+                  disabled={updating || !sourceChoice || !!pullRefused}
+                  title={pullRefused || undefined}
                   onClick={doUpdate}
                 >
                   {updating ? "Merging…" : "Merge this branch in"}

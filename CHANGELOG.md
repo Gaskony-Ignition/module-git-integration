@@ -3,6 +3,58 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.9.2] - 2026-12-10
+
+### Security
+- A Designer fetch, pull or push naming something that is not a configured remote (a URL, say) is
+  refused. JGit opened an unknown remote name as a URL, so in the Combined layout the gateway's
+  credential could be sent to a host a Designer user chose, and in Separate a user's own credential
+  could reach a host outside the allowed hosts.
+- A credential's id is never reused after it is deleted, and a remote's credential is looked up as
+  its user's own, so a reference left by a deleted credential no longer resolves to someone else's.
+- The Credentials tab lists only the signed-in user's own credentials.
+
+### Fixed
+- Pull on the Versioning page merges into the checked-out branch. When that branch's push target had
+  another name (after Join or a Branch change) it switched to a branch of that name, leaving unpushed
+  commits behind.
+- Restore commits pending config changes first, so a held or not-yet-committed change is kept in
+  history instead of being overwritten.
+- Force push from the Designer is a force with lease: it refuses when the remote branch moved since
+  this repository last fetched, instead of overwriting a colleague's commits.
+- Pull from the Designer in the Combined layout follows Pull only fast-forwards and protected branches,
+  as the Versioning page's Pull does.
+- Match remote is allowed where Sync — replace is (it was gated as Sync — pull). docs/MODES.md says
+  which delivery each manual action needs.
+- Switching branch in the Separate layout applied another branch's auto-stash when one name was the
+  start of the other (dev and dev2).
+- An auto-commit is folded only into the auto-committer's own last commit, never into an explicit one
+  such as "Git policy changed".
+- A failed Designer commit in the Separate layout no longer leaves its files staged for the next one;
+  an amend with no files no longer fails.
+- Update from remote refuses to move a branch that has commits not on the remote, not only the
+  checked-out one.
+- Reading another mode's remote definition no longer repoints origin or renames a branch, and the
+  Projects list no longer drops a project's runner delivery while a runner release is replacing it.
+  Runner record edits no longer overwrite each other.
+- Fetch, Match remote and the branch follow fetch outside the repository lock, so a slow remote no
+  longer holds up auto-commits and every Designer.
+- A theme snapshot re-imports the project, so the Designer sees it.
+- Designer: remote calls run off the UI thread (status timer, checkout, revert, branches, popups); the
+  status timer survives an error; the project is reloaded on the UI thread and after a failed pull that
+  followed a branch switch; a gateway-side branch switch with unsaved edits closes the tabs; the
+  commit message is kept when a commit fails; a failed discard says so; editing a remote's URL keeps
+  its credential, and a refused remote change attaches none; actions the policy refuses are disabled;
+  no false "switched on the gateway" notice.
+- Versioning page: project credentials are matched by type and id (SSH keys and HTTPS credentials
+  number separately); the raw .gitignore editor warns when the file changed under an unsaved edit;
+  Delete versioning and Remove remote report failures; older history can be loaded; Remove credential
+  and Remove override ask first; stale lists after checkout, layout and delivery changes; Merge this
+  branch in is disabled when Pull is refused; Combined help text in Git ignore.
+
+### Removed
+- Unused code: the Designer's old commit popup and the page's unused resource copy and delete calls.
+
 ## [4.9.1] - 2026-12-10
 
 ### Security

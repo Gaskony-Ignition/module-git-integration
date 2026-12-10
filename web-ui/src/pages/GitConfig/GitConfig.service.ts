@@ -273,6 +273,8 @@ export interface ProjectStatus {
   credentialIssue?: string | null;
   // The signed-in user's credential on this project's remote, to show in the drawer.
   credentialId?: number;
+  // Which id sequence credentialId belongs to; the two are separate.
+  credentialType?: "https" | "ssh";
 }
 export type Delivery =
   "off" | "runner-release" | "runner-repo" | "sync-pull" | "sync-replace";
@@ -495,11 +497,11 @@ export const gitConfigApi = baseApi.injectEndpoints({
       }),
       // Saving the remote writes (and the gateway commits) the config-remote/credential
       // resources, so refresh the history table too — not just the remote indicator.
-      invalidatesTags: ["definition", "remote", "history"],
+      invalidatesTags: ["definition", "remote", "history", "projects"],
     }),
     removeRemote: builder.mutation<unknown, void>({
       query: () => ({ url: `${BASE}/remote-remove`, method: "POST", body: {} }),
-      invalidatesTags: ["remote", "history"],
+      invalidatesTags: ["remote", "history", "projects"],
     }),
     testRemote: builder.mutation<unknown, RemoteSecretReq>({
       query: (body) => ({ url: `${BASE}/remote-test`, method: "POST", body }),
@@ -509,7 +511,14 @@ export const gitConfigApi = baseApi.injectEndpoints({
       void
     >({
       query: () => ({ url: `${BASE}/config-fetch`, method: "POST", body: {} }),
-      invalidatesTags: ["remote", "history", "branches", "prs", "status"],
+      invalidatesTags: [
+        "remote",
+        "history",
+        "branches",
+        "prs",
+        "status",
+        "projects",
+      ],
     }),
     updateFromBranch: builder.mutation<
       { ok: boolean; kind: string; message: string; files: string[] },
@@ -520,7 +529,16 @@ export const gitConfigApi = baseApi.injectEndpoints({
         method: "POST",
         body,
       }),
-      invalidatesTags: ["remote", "history", "branches", "status", "events"],
+      invalidatesTags: [
+        "remote",
+        "history",
+        "branches",
+        "status",
+        "events",
+        "ignore",
+        "tree",
+        "projects",
+      ],
     }),
     deleteBranch: builder.mutation<
       { ok: boolean; kind?: string | null; count: number; message: string },
@@ -553,7 +571,17 @@ export const gitConfigApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_r, _e, arg) =>
         arg.confirm
-          ? ["remote", "history", "branches", "prs", "status", "events"]
+          ? [
+              "remote",
+              "history",
+              "branches",
+              "prs",
+              "status",
+              "events",
+              "ignore",
+              "tree",
+              "projects",
+            ]
           : [],
     }),
     getIgnoredChanges: builder.query<IgnoredChangesResp, void>({
@@ -595,20 +623,46 @@ export const gitConfigApi = baseApi.injectEndpoints({
         "prs",
         "status",
         "events",
+        "ignore",
+        "tree",
+        "projects",
       ],
     }),
     abortMerge: builder.mutation<{ ok: boolean }, void>({
       query: () => ({ url: `${BASE}/abort-merge`, method: "POST", body: {} }),
-      invalidatesTags: ["remote", "history", "branches", "status", "events"],
+      invalidatesTags: [
+        "remote",
+        "history",
+        "branches",
+        "status",
+        "events",
+        "projects",
+      ],
     }),
     joinConfig: builder.mutation<{ commit: string }, void>({
       query: () => ({ url: `${BASE}/config-join`, method: "POST", body: {} }),
-      invalidatesTags: ["remote", "history", "branches", "status", "events"],
+      invalidatesTags: [
+        "remote",
+        "history",
+        "branches",
+        "status",
+        "events",
+        "ignore",
+        "tree",
+        "projects",
+      ],
     }),
     push: builder.mutation<{ from: string; to: string }, void>({
       query: () => ({ url: `${BASE}/push`, method: "POST", body: {} }),
       // History and branches too: a push flips commits from local to remote and moves the ahead counts.
-      invalidatesTags: ["remote", "history", "branches", "prs", "status"],
+      invalidatesTags: [
+        "remote",
+        "history",
+        "branches",
+        "prs",
+        "status",
+        "projects",
+      ],
     }),
     // The provider secret the config remote's credential names (WRITE only, so a mutation).
     getSecretRef: builder.mutation<
@@ -647,7 +701,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
         method: "POST",
         body,
       }),
-      invalidatesTags: ["credentials"],
+      invalidatesTags: ["credentials", "prs"],
     }),
     checkCredential: builder.mutation<
       unknown,
@@ -682,7 +736,16 @@ export const gitConfigApi = baseApi.injectEndpoints({
         method: "POST",
         body: config ? { repo: "config", branch } : { project, branch },
       }),
-      invalidatesTags: ["branches", "projects", "history", "status", "events"],
+      invalidatesTags: [
+        "branches",
+        "projects",
+        "history",
+        "status",
+        "events",
+        "ignore",
+        "tree",
+        "remote",
+      ],
     }),
     getProjects: builder.query<ProjectsResp, void>({
       query: () => `${BASE}/projects`,
@@ -740,7 +803,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
     }),
     restore: builder.mutation<unknown, { hash: string }>({
       query: (body) => ({ url: `${BASE}/restore`, method: "POST", body }),
-      invalidatesTags: ["status", "history"],
+      invalidatesTags: ["status", "history", "ignore", "tree"],
     }),
     init: builder.mutation<unknown, void>({
       query: () => ({ url: `${BASE}/init`, method: "POST", body: {} }),
@@ -754,7 +817,14 @@ export const gitConfigApi = baseApi.injectEndpoints({
         method: "POST",
         body: {},
       }),
-      invalidatesTags: ["status", "history", "remote"],
+      invalidatesTags: [
+        "status",
+        "history",
+        "remote",
+        "ignore",
+        "tree",
+        "projects",
+      ],
     }),
     saveConfigDelivery: builder.mutation<
       unknown,
@@ -765,7 +835,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
         method: "POST",
         body,
       }),
-      invalidatesTags: ["remote"],
+      invalidatesTags: ["remote", "branches"],
     }),
     // Switch the repository layout; refused (nothing changed) while anything is uncommitted.
     saveLayout: builder.mutation<
@@ -786,6 +856,8 @@ export const gitConfigApi = baseApi.injectEndpoints({
         "projects",
         "tree",
         "events",
+        "ignore",
+        "branches",
       ],
     }),
     configSyncNow: builder.mutation<SyncNowResult, void>({
@@ -794,7 +866,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
         method: "POST",
         body: {},
       }),
-      invalidatesTags: ["status", "history", "remote", "events"],
+      invalidatesTags: ["status", "history", "remote", "events", "projects"],
     }),
     getTree: builder.query<TreeResp, string>({
       query: (path) => `${BASE}/tree?path=${encodeURIComponent(path || "")}`,
@@ -850,7 +922,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
         body,
       }),
       // "projects" too: a runner delivery shows as inactive while the runner is off.
-      invalidatesTags: ["definition", "runner", "projects"],
+      invalidatesTags: ["definition", "projects"],
     }),
     peekProject: builder.mutation<
       { branches: string[]; defaultBranch: string; suggestedName: string },
@@ -908,7 +980,6 @@ export const gitConfigApi = baseApi.injectEndpoints({
         "remote",
         "credentials",
         "projects",
-        "runner",
         "history",
         "definition",
       ],
@@ -931,7 +1002,6 @@ export const gitConfigApi = baseApi.injectEndpoints({
         "remote",
         "credentials",
         "projects",
-        "runner",
         "history",
         "definition",
       ],
@@ -945,28 +1015,6 @@ export const gitConfigApi = baseApi.injectEndpoints({
         `/data/api/v1/resources/find/${type}/${encodeURIComponent(
           name,
         )}?collection=${encodeURIComponent(collection)}`,
-    }),
-    copyResource: builder.mutation<
-      unknown,
-      {
-        type: string;
-        name: string;
-        signature: string;
-        from: string;
-        to: string;
-      }
-    >({
-      query: (a) => ({
-        url:
-          `/data/api/v1/resources/copy?resourceType=${encodeURIComponent(
-            a.type,
-          )}&signature=${a.signature}&fromName=${encodeURIComponent(a.name)}` +
-          `&fromCollection=${encodeURIComponent(
-            a.from,
-          )}&toCollection=${encodeURIComponent(a.to)}`,
-        method: "POST",
-      }),
-      invalidatesTags: ["projects", "definition"],
     }),
     moveResource: builder.mutation<
       unknown,
@@ -987,18 +1035,6 @@ export const gitConfigApi = baseApi.injectEndpoints({
             a.from,
           )}&toCollection=${encodeURIComponent(a.to)}`,
         method: "POST",
-      }),
-      invalidatesTags: ["projects", "definition"],
-    }),
-    deleteResource: builder.mutation<
-      unknown,
-      { type: string; name: string; signature: string; collection: string }
-    >({
-      query: (a) => ({
-        url: `/data/api/v1/resources/${a.type}/${encodeURIComponent(a.name)}/${
-          a.signature
-        }?confirm=false&collection=${encodeURIComponent(a.collection)}`,
-        method: "DELETE",
       }),
       invalidatesTags: ["projects", "definition"],
     }),
@@ -1054,6 +1090,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
 export const {
   useGetStatusQuery,
   useGetHistoryQuery,
+  useLazyGetHistoryQuery,
   useGetCommitFilesQuery,
   useLazyGetFileDiffQuery,
   useGetRemoteQuery,
@@ -1097,9 +1134,7 @@ export const {
   useModeOverrideMutation,
   useOverrideAuditMutation,
   useFindResourceMutation,
-  useCopyResourceMutation,
   useMoveResourceMutation,
-  useDeleteResourceMutation,
   useRenameMasterMutation,
   useGetDefinitionQuery,
   useGetAuditQuery,

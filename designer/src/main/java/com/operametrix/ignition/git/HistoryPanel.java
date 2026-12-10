@@ -113,12 +113,15 @@ public class HistoryPanel extends JPanel {
                     if (row >= 0 && row < nodes.size()) {
                         historyTable.setRowSelectionInterval(row, row);
                         JPopupMenu menu = new JPopupMenu();
-                        JMenuItem checkoutItem = new JMenuItem("Checkout Commit");
+                        // Disabled with the reason when the gateway's Git policy refuses it.
+                        JMenuItem checkoutItem = new JMenuItem(PolicyRefusals.label("Checkout Commit", "BRANCH_SWITCH"));
+                        checkoutItem.setEnabled(PolicyRefusals.reason("BRANCH_SWITCH") == null);
                         checkoutItem.addActionListener(ev -> {
                             if (onCheckoutRequested != null) onCheckoutRequested.accept(nodes.get(row));
                         });
                         menu.add(checkoutItem);
-                        JMenuItem revertItem = new JMenuItem("Revert Commit");
+                        JMenuItem revertItem = new JMenuItem(PolicyRefusals.label("Revert Commit", "DESIGNER_COMMIT"));
+                        revertItem.setEnabled(PolicyRefusals.reason("DESIGNER_COMMIT") == null);
                         revertItem.addActionListener(ev -> {
                             if (onRevertRequested != null) onRevertRequested.accept(nodes.get(row));
                         });
@@ -148,8 +151,12 @@ public class HistoryPanel extends JPanel {
         // Bottom: Load More + status
         JPanel bottomPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 2));
         loadMoreButton = new JButton("Load More");
+        // Disabled until the page arrives: a second click read the same offset and appended it twice.
         loadMoreButton.addActionListener(e -> {
-            if (onLoadMore != null) onLoadMore.run();
+            if (onLoadMore != null) {
+                loadMoreButton.setEnabled(false);
+                onLoadMore.run();
+            }
         });
         bottomPanel.add(loadMoreButton);
 
@@ -207,7 +214,13 @@ public class HistoryPanel extends JPanel {
             configureColumns();
 
             statusLabel.setText(nodes.size() + " commits");
+            loadMoreButton.setEnabled(true);
         });
+    }
+
+    /** Loading the next page failed: Load More can be tried again. Safe to call from any thread. */
+    public void loadMoreFailed() {
+        SwingUtilities.invokeLater(() -> loadMoreButton.setEnabled(true));
     }
 
     public int getCurrentOffset() {

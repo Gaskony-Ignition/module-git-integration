@@ -73,6 +73,10 @@ public class GitUserSshKeyRecord {
         return id;
     }
 
+    public String getIgnitionUser() {
+        return ignitionUser;
+    }
+
     public void setIgnitionUser(String ignitionUser) {
         this.ignitionUser = ignitionUser;
     }
@@ -165,6 +169,9 @@ public class GitUserSshKeyRecord {
                             .mapToLong(Config::id)
                             .max()
                             .orElse(0L) + 1L;
+                    // Never reuse a deleted credential's id: a remote still pointing at it would
+                    // authenticate with whoever's credential got the id next.
+                    id = Math.max(id, System.currentTimeMillis());
                 }
                 Config c = new Config(id, ignitionUser, keyName, sshKey, sshKeySecret);
                 String name = String.valueOf(id);
