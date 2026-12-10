@@ -18,7 +18,6 @@ import {
   useGetProjectsQuery,
   useGetRemoteQuery,
   useGetStatusQuery,
-  useSetProtectedBranchesMutation,
   useUpdateFromBranchMutation,
 } from "./GitConfig.service";
 import { HelpButton, SelectInput } from "./fields";
@@ -108,45 +107,19 @@ interface Props {
 
 // Read-only commit graph and branch list for one repository, plus a switch for admins. The lanes
 // come from the gateway, so this only draws.
-// Branches the gateway never auto-commits onto: changes made there stay pending until the user
-// switches to a branch of their own. Empty for a repository whose default branch is not protected.
+// Says so when the checked-out branch is one the host protects: nothing to set, the gateway asks.
 const ProtectedBranches = () => {
   const { data: remote } = useGetRemoteQuery();
-  const [save, { isLoading }] = useSetProtectedBranchesMutation();
-  const toasts = useToastNotifications();
-  const [text, setText] = React.useState<string | null>(null);
-  const shown = text ?? remote?.protectedBranches ?? "";
+  if (!remote?.autoCommitHeld) {
+    return null;
+  }
   return (
     <span
-      className="gitcfg-check"
-      title="Branches that need a pull request. The gateway does not auto-commit onto them: its changes stay pending until you switch to another branch, and Pull only fast-forwards them. Comma separated; leave empty if none."
+      className="gitcfg-hint"
+      title="The gateway asks the remote host, and learns from a push it refuses. It does not auto-commit onto such a branch, and Pull only fast-forwards it."
     >
-      Protected branches
-      <input
-        type="text"
-        value={shown}
-        placeholder="none"
-        onChange={(e) => setText(e.target.value)}
-      />
-      <Button
-        colorClass="secondary"
-        disabled={
-          isLoading ||
-          text === null ||
-          text === (remote?.protectedBranches ?? "")
-        }
-        onClick={() =>
-          save({ branches: shown })
-            .unwrap()
-            .then(() => {
-              setText(null);
-              toasts.notifySuccess("Saved");
-            })
-            .catch(errorToast(toasts, "Could not save"))
-        }
-      >
-        Save
-      </Button>
+      This branch is protected ({remote.protectedReason}): changes stay pending
+      until you switch to another branch.
     </span>
   );
 };

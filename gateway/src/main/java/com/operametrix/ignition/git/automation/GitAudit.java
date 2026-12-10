@@ -45,6 +45,7 @@ public final class GitAudit {
     public static final String OVERRIDE_REMOVED = "git mode override removed";
     public static final String PROJECT_ADDED = "git project added from repository";
     public static final String PULL = "git pull";
+    public static final String MATCH = "git match remote";
     public static final String JOIN = "git join remote history";
     public static final String REVERT = "git revert";
     public static final String REMOTE = "git remote change";

@@ -42,6 +42,11 @@ export interface PolicyFields {
   githubHosts: string[];
   deliveryModes: DeliveryKind[];
   allowedRemoteHosts: string[];
+  // Branches that need a pull request: no auto-commit lands on them and Pull only fast-forwards.
+  // Pull on any branch fast-forwards or says why not; never makes a merge commit.
+  pullFastForwardOnly: boolean;
+  // Seconds config stays unchanged before it is auto-committed.
+  commitQuietSeconds: number;
 }
 export interface Policy extends PolicyFields {
   // The active deployment mode, null when the gateway runs on core alone.
@@ -147,6 +152,10 @@ export interface CredentialCheck {
     error?: string | null;
   }[];
 }
+export interface IgnoredChangesResp {
+  count: number;
+  items: { resource: string; actor: string; time: string }[];
+}
 export interface MatchRemoteResp {
   ok: boolean;
   changed?: boolean;
@@ -154,6 +163,7 @@ export interface MatchRemoteResp {
   discardedChanges?: number;
   local?: string;
   remote?: string;
+  head?: string;
   ahead?: number;
   behind?: number;
   uncommitted?: number;
@@ -168,8 +178,11 @@ export interface RemoteResp {
   // Changes made but not committed yet (inside the auto-commit's quiet period, or held on a
   // protected branch), and the branches the gateway never auto-commits onto.
   pending?: number;
+  // Milliseconds until the pending changes are committed; -1 when none are waiting.
+  commitInMs?: number;
+  quietSeconds?: number;
   autoCommitHeld?: boolean;
-  protectedBranches?: string;
+  protectedReason?: string | null;
   // Commits on the fetched remote branch not here; whether it shares no history (4.4.0).
   behind?: number;
   unrelated?: boolean;
@@ -528,19 +541,11 @@ export const gitConfigApi = baseApi.injectEndpoints({
       query: (body) => ({ url: `${BASE}/branch-prune`, method: "POST", body }),
       invalidatesTags: ["branches", "remote"],
     }),
-    setProtectedBranches: builder.mutation<
-      { ok: boolean },
-      { branches: string }
-    >({
-      query: (body) => ({
-        url: `${BASE}/branch-protected`,
-        method: "POST",
-        body,
-      }),
-      invalidatesTags: ["remote", "branches"],
-    }),
     // confirm false: what Match remote would discard. true: do it.
-    matchRemote: builder.mutation<MatchRemoteResp, { confirm: boolean }>({
+    matchRemote: builder.mutation<
+      MatchRemoteResp,
+      { confirm: boolean; head?: string }
+    >({
       query: (body) => ({
         url: `${BASE}/config-match-remote`,
         method: "POST",
@@ -550,6 +555,18 @@ export const gitConfigApi = baseApi.injectEndpoints({
         arg.confirm
           ? ["remote", "history", "branches", "prs", "status", "events"]
           : [],
+    }),
+    getIgnoredChanges: builder.query<IgnoredChangesResp, void>({
+      query: () => `${BASE}/ignored-changes`,
+      providesTags: ["status"],
+    }),
+    ackIgnoredChanges: builder.mutation<{ ok: boolean }, void>({
+      query: () => ({
+        url: `${BASE}/ignored-changes-ack`,
+        method: "POST",
+        body: {},
+      }),
+      invalidatesTags: ["status"],
     }),
     getBranchPrs: builder.query<BranchPrsResp, void>({
       query: () => `${BASE}/branch-prs`,
@@ -1093,8 +1110,9 @@ export const {
   useUpdateFromBranchMutation,
   useDeleteBranchMutation,
   useSetBranchPruneMutation,
-  useSetProtectedBranchesMutation,
   useMatchRemoteMutation,
+  useGetIgnoredChangesQuery,
+  useAckIgnoredChangesMutation,
   useGetBranchPrsQuery,
   useSaveBranchPrsSettingsMutation,
   usePullConfigMutation,

@@ -12,7 +12,16 @@ import java.util.List;
 public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean branchSwitch,
                         Boolean layoutSwitch, List<String> deliveryModes,
                         List<String> allowedRemoteHosts, Boolean forcePushAllowed,
-                        Boolean allowInsecureRemotes, Boolean githubMergedOnly, List<String> githubHosts) {
+                        Boolean allowInsecureRemotes, Boolean githubMergedOnly, List<String> githubHosts,
+                        Boolean pullFastForwardOnly, Integer commitQuietSeconds) {
+
+    /** A policy saved before 4.9.0: Pull merges, the 2 s quiet period. */
+    public GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean branchSwitch, Boolean layoutSwitch,
+                     List<String> deliveryModes, List<String> allowedRemoteHosts, Boolean forcePushAllowed,
+                     Boolean allowInsecureRemotes, Boolean githubMergedOnly, List<String> githubHosts) {
+        this(pushAllowed, designerCommit, branchSwitch, layoutSwitch, deliveryModes, allowedRemoteHosts,
+                forcePushAllowed, allowInsecureRemotes, githubMergedOnly, githubHosts, null, null);
+    }
 
     /** A policy saved before 4.4.0: GitHub-merged-only reads as off. */
     public GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean branchSwitch, Boolean layoutSwitch,
@@ -83,6 +92,20 @@ public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean bra
         return githubMergedOnly != null && githubMergedOnly;
     }
 
+    /** Pull on any branch refuses a merge: it fast-forwards or says why not. Off unless set. */
+    public boolean fastForwardOnly() {
+        return pullFastForwardOnly != null && pullFastForwardOnly;
+    }
+
+    public static final int DEFAULT_QUIET_SECONDS = 2;
+    public static final int MAX_QUIET_SECONDS = 600;
+
+    /** How long the gateway's config must stay unchanged before it is auto-committed. */
+    public int quietSeconds() {
+        int s = commitQuietSeconds == null ? DEFAULT_QUIET_SECONDS : commitQuietSeconds;
+        return Math.max(1, Math.min(MAX_QUIET_SECONDS, s));
+    }
+
     public List<String> deliveries() {
         return deliveryModes == null ? DELIVERY_MODES : deliveryModes;
     }
@@ -127,6 +150,9 @@ public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean bra
         if (insecureRemotes() && !before.insecureRemotes()) {
             out.add("insecure remotes");
         }
+        if (!fastForwardOnly() && before.fastForwardOnly()) {
+            out.add("Pull may merge");
+        }
         if (!githubMerged() && before.githubMerged()) {
             out.add("deliveries not merged on GitHub");
         }
@@ -147,7 +173,8 @@ public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean bra
                 + ", deliveries " + String.join("/", deliveries()) + ", hosts "
                 + (hosts().isEmpty() ? "any" : String.join(" ", hosts())) + ", insecure remotes "
                 + onOff(insecureRemotes()) + ", GitHub-merged only " + onOff(githubMerged())
-                + (githubMerged() ? " (" + String.join(" ", gitHubHosts()) + ")" : "");
+                + (githubMerged() ? " (" + String.join(" ", gitHubHosts()) + ")" : "")
+                + ", Pull fast-forward only " + onOff(fastForwardOnly()) + ", auto-commit after " + quietSeconds() + " s";
     }
 
     private static String onOff(boolean b) {

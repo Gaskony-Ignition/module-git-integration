@@ -49,6 +49,11 @@ const HELP: Record<string, string> = {
     "The hosts whose GitHub signature counts for the option above: github.com, or your GitHub Enterprise host.",
 };
 
+HELP.pullFastForwardOnly =
+  "Pull on any branch never makes a merge commit. It fast-forwards, or says why it cannot and offers Match remote. A branch the host protects always works this way.";
+HELP.commitQuietSeconds =
+  "How long the gateway's config must stay unchanged before it is committed, 1 to 600 seconds. Changes in a burst, such as a tag provider and the groups it generates, land in one commit. Remote sync commits pending changes first whatever this is.";
+
 const DELIVERIES: [DeliveryKind, string][] = [
   ["pull", "Sync — pull"],
   ["replace", "Sync — replace"],
@@ -67,6 +72,8 @@ const DEFAULTS: PolicyFields = {
   githubHosts: ["github.com"],
   deliveryModes: ["off", "pull", "replace", "runner"],
   allowedRemoteHosts: [],
+  pullFastForwardOnly: false,
+  commitQuietSeconds: 2,
 };
 
 const hostList = (v: unknown) =>
@@ -84,6 +91,7 @@ const toForm = (c: Partial<PolicyFields> | undefined) => {
   const form: Record<string, unknown> = { ...p };
   form.allowedRemoteHosts = p.allowedRemoteHosts.join(", ");
   form.githubHosts = p.githubHosts.join(", ");
+  form.commitQuietSeconds = String(p.commitQuietSeconds);
   DELIVERIES.forEach(([d]) => {
     form[`delivery_${d}`] = p.deliveryModes.includes(d);
   });
@@ -106,15 +114,24 @@ const fromForm = (f: Record<string, unknown>): PolicyFields => ({
   ],
   allowedRemoteHosts: hostList(f.allowedRemoteHosts),
   githubHosts: hostList(f.githubHosts),
+  pullFastForwardOnly: !!f.pullFastForwardOnly,
+  commitQuietSeconds: Math.round(Number(f.commitQuietSeconds) || 2),
 });
 
 const schema = yup.object({
   allowedRemoteHosts: yup.string().nullable(),
   githubHosts: yup.string().nullable(),
+  commitQuietSeconds: yup
+    .number()
+    .typeError("A number of seconds")
+    .min(1, "At least 1")
+    .max(600, "At most 600")
+    .nullable(),
 });
 
 const CATEGORIES = [
   { label: "Actions", id: "git-policy-actions" },
+  { label: "Branches and commits", id: "git-policy-branches" },
   { label: "Deliveries", id: "git-policy-deliveries" },
   { label: "Remotes", id: "git-policy-remotes" },
   { label: "Audit", id: "git-policy-audit" },
@@ -136,14 +153,14 @@ const PolicyForm = () => {
       />
     </span>
   );
-  const check = (key: string, text: string, field = key) => (
+  const check = (key: string, text: string, field = key, tick = "Allowed") => (
     <FormControlInput
       key={field}
       name={n + field}
       id={`git-policy-${field}`}
       label={label(key, text)}
       description={help === key ? HELP[key] : undefined}
-      input={<Checkbox defaultValue={getValues(n + field)} label="Allowed" />}
+      input={<Checkbox defaultValue={getValues(n + field)} label={tick} />}
     />
   );
   const text = (key: string, t: string, placeholder: string) => (
@@ -166,6 +183,17 @@ const PolicyForm = () => {
               every gateway that follows the branch.
             </p>
             {FLAGS.slice(0, 5).map(([k, t]) => check(k, t))}
+          </Card>
+        </section>
+        <section id="git-policy-branches">
+          <Card title="BRANCHES AND COMMITS">
+            {check(
+              "pullFastForwardOnly",
+              "Pull only fast-forwards",
+              "pullFastForwardOnly",
+              "On",
+            )}
+            {text("commitQuietSeconds", "Auto-commit after (seconds)", "2")}
           </Card>
         </section>
         <section id="git-policy-deliveries">

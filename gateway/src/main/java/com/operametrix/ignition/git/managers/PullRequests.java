@@ -197,6 +197,32 @@ public final class PullRequests {
         return r;
     }
 
+    /**
+     * Whether the host reports {@code branch} protected (GitHub's {@code protected} flag), or null when it
+     * could not be asked: no token, not GitHub, no access, or the network failed.
+     */
+    public static Boolean branchProtected(String remoteUri, String token, String apiOverride,
+                                          List<String> githubHosts, String branch) {
+        String[] repo = repoOf(remoteUri);
+        String base = repo == null ? null : apiBase(repo[0], githubHosts, apiOverride);
+        if (base == null || token == null || token.isBlank()) {
+            return null;
+        }
+        try {
+            HttpResponse<String> resp = get(base + "/repos/" + repo[1] + "/branches/"
+                    + java.net.URLEncoder.encode(branch, java.nio.charset.StandardCharsets.UTF_8)
+                            .replace("+", "%20").replace("%2F", "/"), token);
+            if (resp.statusCode() != 200) {
+                return null;
+            }
+            JsonObject b = new Gson().fromJson(resp.body(), JsonObject.class);
+            return b != null && b.has("protected") && !b.get("protected").isJsonNull()
+                    ? b.get("protected").getAsBoolean() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static String checksFor(String base, String repo, String branch, String token) {
         try {
             String ref = java.net.URLEncoder.encode(branch, java.nio.charset.StandardCharsets.UTF_8);

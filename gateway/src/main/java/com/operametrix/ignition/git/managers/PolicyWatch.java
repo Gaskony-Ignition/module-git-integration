@@ -65,7 +65,9 @@ public final class PolicyWatch {
         return "push=" + p.push() + "\nforcePush=" + p.forcePush() + "\ncommit=" + p.commit()
                 + "\nbranches=" + p.branches() + "\nlayout=" + p.layout()
                 + "\ndeliveries=" + String.join(",", p.deliveries()) + "\nhosts=" + String.join(",", p.hosts())
-                + "\ninsecure=" + p.insecureRemotes() + "\ngithubMerged=" + p.githubMerged() + "\ngithubHosts=" + String.join(",", p.gitHubHosts()) + "\n";
+                + "\ninsecure=" + p.insecureRemotes() + "\ngithubMerged=" + p.githubMerged() + "\ngithubHosts=" + String.join(",", p.gitHubHosts())
+                + "\nffOnly=" + p.fastForwardOnly()
+                + "\nquiet=" + p.quietSeconds() + "\n";
     }
 
     static GitPolicy decode(String text) {
@@ -81,6 +83,8 @@ public final class PolicyWatch {
         return new GitPolicy(Boolean.valueOf(m.get("push")), Boolean.valueOf(m.get("commit")),
                 Boolean.valueOf(m.get("branches")), Boolean.valueOf(m.get("layout")), list.apply("deliveries"),
                 list.apply("hosts"), Boolean.valueOf(m.get("forcePush")), Boolean.valueOf(m.get("insecure")),
-                Boolean.valueOf(m.get("githubMerged")), list.apply("githubHosts"));
+                Boolean.valueOf(m.get("githubMerged")), list.apply("githubHosts"),
+                Boolean.valueOf(m.get("ffOnly")),
+                m.containsKey("quiet") ? Integer.valueOf(m.get("quiet")) : null);
     }
 }

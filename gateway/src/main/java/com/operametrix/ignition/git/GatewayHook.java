@@ -15,6 +15,7 @@ import com.operametrix.ignition.git.records.GitRunnerRecord;
 import com.operametrix.ignition.git.records.ModeStore;
 import com.operametrix.ignition.git.managers.BranchHygiene;
 import com.operametrix.ignition.git.managers.PolicyGate;
+import com.operametrix.ignition.git.managers.BranchProtection;
 import com.operametrix.ignition.git.managers.PullRequests;
 import com.operametrix.ignition.git.records.GitSyncRecord;
 import com.operametrix.ignition.git.records.GitRemoteCredentialsRecord;
@@ -26,6 +27,7 @@ import com.operametrix.ignition.git.records.legacy.RetiredResourceCleanup;
 import com.operametrix.ignition.git.managers.ConfigAutoCommitter;
 import com.operametrix.ignition.git.managers.BranchGraph;
 import com.operametrix.ignition.git.managers.CompareLink;
+import com.operametrix.ignition.git.managers.IgnoredChanges;
 import com.operametrix.ignition.git.managers.BranchSwitch;
 import com.operametrix.ignition.git.managers.ConfigSync;
 import com.operametrix.ignition.git.managers.IgnitionReformat;
@@ -558,12 +560,15 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/branch-prune").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrune).mount();
+        routes.newRoute("/ignored-changes").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleIgnoredChanges).mount();
+        routes.newRoute("/ignored-changes-ack").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleIgnoredChangesAck).mount();
         routes.newRoute("/config-match-remote").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleMatchRemote).mount();
-        routes.newRoute("/branch-protected").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
-                .requirePermission(PermissionType.WRITE)
-                .handler(this::handleProtectedBranches).mount();
         routes.newRoute("/branch-prs-settings").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrsSettings).mount();
@@ -609,6 +614,36 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
+    /** Resources a person changed that Git ignore keeps out of the repository. */
+    private Object handleIgnoredChanges(RequestContext req, HttpServletResponse resp) {
+        try {
+            JsonObject o = new JsonObject();
+            JsonArray items = new JsonArray();
+            List<IgnoredChanges.Item> all = DataDirGitManager.ignoredUserChanges();
+            all.stream().limit(50).forEach(i -> {
+                JsonObject io = new JsonObject();
+                io.addProperty("resource", i.resource().replaceFirst("^config/resources/", ""));
+                io.addProperty("actor", i.actor());
+                io.addProperty("time", i.time());
+                items.add(io);
+            });
+            o.addProperty("count", all.size());
+            o.add("items", items);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    private Object handleIgnoredChangesAck(RequestContext req, HttpServletResponse resp) {
+        try {
+            DataDirGitManager.acknowledgeIgnoredChanges();
+            return ok();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
     /**
      * Match remote: {@code confirm} false returns what it would discard; true does it. Never a push,
      * so the remote is untouched.
@@ -624,6 +659,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 o.addProperty("ok", true);
                 o.addProperty("local", p.local());
                 o.addProperty("remote", p.remote());
+                o.addProperty("head", p.head());
                 o.addProperty("ahead", p.ahead());
                 o.addProperty("behind", p.behind());
                 o.addProperty("uncommitted", p.uncommitted());
@@ -634,7 +670,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 o.add("commits", commits);
                 return o.toString();
             }
-            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote();
+            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote(
+                    body.has("head") && !body.get("head").isJsonNull() ? body.get("head").getAsString() : null);
             o.addProperty("ok", true);
             o.addProperty("changed", r.changed());
             o.addProperty("discardedCommits", r.discardedCommits());
@@ -643,35 +680,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 String[] hb = DataDirGitManager.headAndBranch();
                 String msg = "Matched the remote: discarded " + r.discardedCommits() + " local commit(s) and "
                         + r.discardedChanges() + " uncommitted change(s)";
-                GitEvents.fire(GitEvent.of(GitEvent.PULL).config().user(who).branch(hb[1]).commit(r.commit())
+                GitEvents.fire(GitEvent.of(GitEvent.MATCH).config().user(who).branch(hb[1]).commit(r.commit())
                         .message(msg).files(r.files()).success());
-                GitAudit.record(GitAudit.PULL, who, null, hb[1], r.commit(), "match remote; " + msg);
+                GitAudit.record(GitAudit.MATCH, who, null, hb[1], r.commit(), msg);
             }
-            return o.toString();
-        } catch (Exception e) {
-            return error(resp, e);
-        }
-    }
-
-    /** Branches that need a pull request: no auto-commit lands on them. */
-    private Object handleProtectedBranches(RequestContext req, HttpServletResponse resp) {
-        try {
-            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
-            java.util.List<String> names = new java.util.ArrayList<>();
-            String raw = optString(body, "branches");
-            if (raw != null) {
-                for (String n : raw.split("[,\\s]+")) {
-                    if (!n.isBlank()) {
-                        if (!org.eclipse.jgit.lib.Repository.isValidRefName("refs/heads/" + n.trim())) {
-                            throw new IllegalArgumentException("'" + n.trim() + "' is not a valid branch name.");
-                        }
-                        names.add(n.trim());
-                    }
-                }
-            }
-            ConfigSync.setProtectedBranches(names);
-            JsonObject o = new JsonObject();
-            o.addProperty("ok", true);
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);
@@ -803,37 +815,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             if (remote == null) {
                 r = new PullRequests.Result("No remote is set.", "", Map.of());
             } else {
-                String uri = remote.getUri();
-                String token = "";
-                String blocked = null;
-                try {
-                    PolicyGate.checkHost(uri);
-                    if (!set.apiBase().isBlank()) {
-                        PolicyGate.checkHost(set.apiBase());
-                    }
-                } catch (PolicyGate.Refused e) {
-                    blocked = e.getMessage();
-                }
-                if (blocked == null) {
-                    // The chosen credential, else the remote's own when it is HTTPS; never an SSH key.
-                    GitUserHttpsCredentialRecord cred = null;
-                    if (set.credentialId() > 0) {
-                        cred = GitUserHttpsCredentialRecord.findById(set.credentialId());
-                    } else if (uri.toLowerCase().startsWith("http") && remote.getHttpsCredentialId() > 0) {
-                        cred = GitUserHttpsCredentialRecord.findById(remote.getHttpsCredentialId());
-                    }
-                    // The token is only sent to the API host its credential is bound to.
-                    String[] rp = PullRequests.repoOf(uri);
-                    String api = rp == null ? null : PullRequests.apiBase(rp[0],
-                            com.operametrix.ignition.git.records.GitPolicyRecord.get().gitHubHosts(), set.apiBase());
-                    String apiUrl = api != null ? api : uri;
-                    if (cred != null && (PolicyGate.credentialMismatch(cred.getHostPattern(), uri) == null
-                            || PolicyGate.credentialMismatch(cred.getHostPattern(), apiUrl) == null)) {
-                        token = cred.getPassword();
-                    }
-                }
-                r = blocked != null ? new PullRequests.Result(blocked, "", Map.of())
-                        : PullRequests.lookup(uri, token, set.provider(), set.apiBase(),
+                BranchProtection.Host h = BranchProtection.host(remote);
+                r = h.blocked() != null ? new PullRequests.Result(h.blocked(), "", Map.of())
+                        : PullRequests.lookup(h.uri(), h.token(), set.provider(), set.apiBase(),
                                 com.operametrix.ignition.git.records.GitPolicyRecord.get().gitHubHosts());
             }
             o.addProperty("error", r.error());
@@ -1502,7 +1486,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 if (gateway) {
                     // The gateway regenerates files for what the new branch brings back (tag groups for
                     // a provider); let that settle before looking for changes.
-                    ConfigAutoCommitter.hold(30_000);
+                    ConfigAutoCommitter.settle();
                     DataDirGitManager.applyConfigToRunningGateway();
                     if (!config) {
                         DataDirGitManager.applyProjects(null);
@@ -1688,7 +1672,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 // Changes the gateway made that the auto-commit has not committed yet, or is holding.
                 o.addProperty("pending", DataDirGitManager.getStatus().size());
                 o.addProperty("autoCommitHeld", DataDirGitManager.autoCommitHeld());
-                o.addProperty("protectedBranches", String.join(", ", ConfigSync.protectedBranches()));
+                o.addProperty("commitInMs", ConfigAutoCommitter.commitInMs());
+                o.addProperty("quietSeconds", GitPolicyRecord.get().quietSeconds());
+                o.addProperty("protectedReason", DataDirGitManager.protectedReason());
                 DataDirGitManager.Relation rel = DataDirGitManager.relation();
                 o.addProperty("behind", rel.behind());
                 o.addProperty("unrelated", rel.unrelated());
@@ -2420,6 +2406,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         JsonArray gh = new JsonArray();
         p.gitHubHosts().forEach(gh::add);
         o.add("githubHosts", gh);
+        o.addProperty("pullFastForwardOnly", p.fastForwardOnly());
+        o.addProperty("commitQuietSeconds", p.quietSeconds());
         JsonArray deliveries = new JsonArray();
         p.deliveries().forEach(deliveries::add);
         o.add("deliveryModes", deliveries);
@@ -2447,6 +2435,14 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         return in.stream().map(String::trim).filter(v -> !v.isEmpty()).toList();
     }
 
+    private static int quietSeconds(int s) {
+        if (s < 1 || s > GitPolicy.MAX_QUIET_SECONDS) {
+            throw new IllegalArgumentException("Auto-commit delay must be 1 to " + GitPolicy.MAX_QUIET_SECONDS
+                    + " seconds.");
+        }
+        return s;
+    }
+
     private Object handleSavePolicy(RequestContext req, HttpServletResponse resp) {
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
@@ -2464,7 +2460,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                     flag.apply("layoutSwitch"), deliveries, trimmed(stringList(body, "allowedRemoteHosts")),
                     flag.apply("forcePushAllowed"), flag.apply("allowInsecureRemotes"),
                     flag.apply("githubMergedOnly"),
-                    body.has("githubHosts") ? trimmed(stringList(body, "githubHosts")) : null);
+                    body.has("githubHosts") ? trimmed(stringList(body, "githubHosts")) : null,
+                    flag.apply("pullFastForwardOnly"),
+                    body.has("commitQuietSeconds") && !body.get("commitQuietSeconds").isJsonNull()
+                            ? quietSeconds(body.get("commitQuietSeconds").getAsInt()) : null);
             GitPolicyRecord.save(saved);
             DataDirGitManager.commitAllIfDirty("Git policy changed");
             String in = queryParam(req, "saveTo");

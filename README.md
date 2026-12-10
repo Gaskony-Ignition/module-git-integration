@@ -69,6 +69,36 @@ gateway started, with the user, including an unattended one that failed, and why
 
 ![The Logs tab](docs/images/versioning-logs.png)
 
+The header says where the gateway stands against its remote: **↑** commits to push,
+**↓** commits to pull, and how many changes are waiting to be committed ("2 pending,
+committing in 110 s"). The wait is the policy's **Auto-commit after** setting. Hover the
+numbers for what each means.
+
+![The header: ahead, behind, pending changes, Match remote and Remote sync](docs/images/versioning-sync.png)
+
+**Remote sync** commits what is still waiting, says what it will push, and never force-pushes.
+**Match remote** is for a gateway that has fallen ahead of a protected `main` and can no longer
+push: it lists the commits and uncommitted changes it would discard, asks, and resets the
+checked-out branch to the remote. It never pushes.
+
+![Match remote lists what it discards](docs/images/versioning-match-remote.png)
+
+![Remote sync says what it pushes](docs/images/versioning-remote-sync-confirm.png)
+
+The gateway does not auto-commit onto a branch the host protects (it asks GitHub, and remembers a
+branch that refused a push): its changes wait, and carry to whichever branch you switch to. On the
+Policy tab, **Branches and commits** sets whether Pull only fast-forwards and the auto-commit delay. Branches that exist only on the remote
+are listed on the Branches tab with a **Check out** button.
+
+![Fast-forward-only Pull and the auto-commit delay](docs/images/versioning-policy-branches.png)
+
+Files the gateway writes after an action, such as a tag provider's tag groups, are folded into
+that action's commit while it is unpushed. After a branch switch the module waits for the gateway
+to go quiet before it commits, so the files the switch regenerates are not taken for work. A change a person made to a resource that Git ignore keeps out of the
+repository is listed at the top of the page, so it is not lost unseen.
+
+![Changes Git ignore hides](docs/images/versioning-ignored-changes.png)
+
 ## What it does
 
 **In the Designer** — clone or initialise a project repository, manage remotes

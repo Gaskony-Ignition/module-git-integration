@@ -141,6 +141,29 @@ class PolicyGateTest {
     }
 
     @Test
+    void fastForwardAndQuietPeriodRoundTripAndLoosenOnlyWhenRelaxed() {
+        GitPolicy strict = new GitPolicy(true, true, true, true, null, null, true, false, false, null, true, 30);
+        GitPolicy back = PolicyWatch.decode(PolicyWatch.encode(strict));
+        assertThat(back.fastForwardOnly()).isTrue();
+        assertThat(back.quietSeconds()).isEqualTo(30);
+        assertThat(strict.weakerThan(back)).isEmpty();
+        GitPolicy relaxed = new GitPolicy(true, true, true, true, null, null, true, false, false, null, false, 30);
+        assertThat(relaxed.weakerThan(strict)).containsExactly("Pull may merge");
+        assertThat(strict.weakerThan(relaxed)).isEmpty();
+    }
+
+    @Test
+    void anOlderPolicyMergesOnPullAndHasTheTwoSecondQuietPeriod() {
+        GitPolicy older = new GitPolicy(true, true, true, true, null, null, true, false, false, null);
+        assertThat(older.fastForwardOnly()).isFalse();
+        assertThat(older.quietSeconds()).isEqualTo(2);
+        assertThat(new GitPolicy(true, true, true, true, null, null, true, false, false, null, null, 9999)
+                .quietSeconds()).isEqualTo(GitPolicy.MAX_QUIET_SECONDS);
+        assertThat(new GitPolicy(true, true, true, true, null, null, true, false, false, null, null, 0)
+                .quietSeconds()).isEqualTo(1);
+    }
+
+    @Test
     void githubMergedOnlyIsOffByDefaultAndTurningItOffIsLooser() {
         assertThat(GitPolicy.DEFAULT.githubMerged()).isFalse();
         GitPolicy older = new GitPolicy(true, true, true, true, null, null, true, false);
@@ -149,6 +172,6 @@ class PolicyGateTest {
         assertThat(older.weakerThan(strict)).containsExactly("deliveries not merged on GitHub");
         assertThat(strict.weakerThan(older)).isEmpty();
         assertThat(PolicyWatch.decode(PolicyWatch.encode(strict)).githubMerged()).isTrue();
-        assertThat(strict.summary()).endsWith("GitHub-merged only on (github.com)");
+        assertThat(strict.summary()).contains("GitHub-merged only on (github.com)");
     }
 }

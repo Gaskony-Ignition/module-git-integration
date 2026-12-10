@@ -1105,90 +1105,219 @@ async function modes() {
 }
 
 // A gateway that is ahead of, or behind, a protected main: Pull and Remote sync say what they do,
-// Match remote resets to the remote, auto-commit holds on a protected branch, a remote-only branch
-// can be checked out.
+// Match remote resets to the remote, auto-commit holds on a protected branch, generated files fold
+// into the commit they belong to, a switch settles before commits, a remote-only branch can be
+// checked out, and a person's change to an ignored resource is reported.
 async function sync() {
   phase = 'sync';
   const CW = `colleague-${Date.now()}`;
-  await api('POST', '/branch-protected', { branches: '' });
   const heads = () => ({ local: cgit('.', 'rev-parse HEAD'), remote: bareRev('dev', 'gateway', 'refs/heads/main') });
+  const setPolicy = (o) => api('POST', '/policy', { pullFastForwardOnly: false, commitQuietSeconds: 2, ...o });
+  const holidayNow = async (date) => {
+    const name = `regtest-${Date.now()}-${++holiday}`;
+    const r = await plat('POST', '/resources/ignition/holiday', [{ name, enabled: true, config: { date, repeatAnnually: true } }]);
+    if (!ok(r)) throw new Error('holiday create ' + r.status);
+    return name;
+  };
+  const rem = async () => (await api('GET', '/remote')).json;
+  const waitHead = async (before, ms = 40000) => until(async () => { const t = await topCommit(); return t && t.hash !== before.hash ? t : null; }, ms);
+  await setPolicy({});
+  // The host refuses direct pushes to main while the flag file says "on", as a protected branch does.
+  const FLAG = `${D}/dev/protect-main`;
+  const hook = (on) => rsh(`H=${D}/dev/gateway.git/hooks/pre-receive
+cat > $H <<'EOF'
+#!/bin/sh
+while read o n ref; do
+  if [ "$ref" = refs/heads/main ] && [ "$(cat ${FLAG})" = on ]; then echo "GH006: Protected branch update failed for $ref" >&2; exit 1; fi
+done
+exit 0
+EOF
+chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
+  // What the gateway remembers of a refused push: written directly, where the push itself is not the point.
+  const learned = (on) => { try { dexec(`if [ -d ${DATA}/.git ]; then echo '${on ? `{"main": ${Date.now()}}` : '{}'}' > ${DATA}/.git/git-module-protected.json; fi`); } catch (e) { /* not initialised yet */ } };
+  const asColleague = (script) => { rsh(`echo off > ${FLAG}`); const r = remoteCommit('dev', 'gateway', script); rsh(`echo on > ${FLAG}`); return r; };
+  hook(false);
+  learned(false);
+
   await check('remote set, first push', async () => {
     await api('POST', '/init', {});
     const r = await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
     // A kept gateway has earlier runs' commits on both sides: start level with the remote.
     await api('POST', '/config-fetch', {});
     await api('POST', '/config-match-remote', { confirm: true });
+    // The remote's policy (versioned) may still protect main from an earlier run.
+    await setPolicy({});
+    await sleep(4000);
     const c = await configChange();
-    const f = await api('POST', '/config-fetch', {});
     const pr = await api('POST', '/push', {});
     const h = heads();
-    return pass(ok(r) && ok(pr) && h.local === h.remote, `remote ${r.status} push ${pr.status} ${pr.text.slice(0, 100)} ${h.local.slice(0, 7)}/${h.remote.slice(0, 7)} ${c.commit.hash.slice(0, 7)} fetch ${f.status}`);
+    return pass(ok(r) && ok(pr) && h.local === h.remote, `remote ${r.status} push ${pr.status} ${pr.text.slice(0, 100)} ${h.local.slice(0, 7)}/${h.remote.slice(0, 7)} ${c.commit.hash.slice(0, 7)}`);
   });
   await check('ahead: Pull says nothing to pull and offers Remote sync or Match remote', async () => {
     await configChange();
     const p = await api('POST', '/config-pull', {});
-    const rem = (await api('GET', '/remote')).json;
-    return pass(p.status === 409 && /ahead of origin\/main/.test(p.text) && /Match remote/.test(p.text) && rem.ahead === 1 && rem.behind === 0,
-      `${p.status} ${p.text.slice(0, 220)} ahead=${rem.ahead} behind=${rem.behind}`);
+    const r = await rem();
+    return pass(p.status === 409 && /ahead of origin\/main/.test(p.text) && /Match remote/.test(p.text) && r.ahead === 1 && r.behind === 0,
+      `${p.status} ${p.text.slice(0, 220)} ahead=${r.ahead} behind=${r.behind}`);
   });
   await check('Match remote lists what it discards, then makes local equal the remote', async () => {
     const pv = await api('POST', '/config-match-remote', { confirm: false });
     const before = heads();
-    const stillAhead = (await api('GET', '/remote')).json.ahead;
+    const stillAhead = (await rem()).ahead;
     const m = await api('POST', '/config-match-remote', { confirm: true });
     const after = heads();
-    const rem = (await api('GET', '/remote')).json;
+    const r = await rem();
     return pass(ok(pv) && pv.json.ahead === 1 && (pv.json.commits || []).length === 1 && pv.json.sameContents === false && stillAhead === 1
-      && ok(m) && m.json.changed && m.json.discardedCommits === 1 && after.local === after.remote && before.remote === after.remote && rem.ahead === 0,
-      `preview ${pv.text.slice(0, 200)} match ${m.text.slice(0, 120)} ${after.local.slice(0, 7)}/${after.remote.slice(0, 7)} ahead=${rem.ahead}`);
+      && ok(m) && m.json.changed && m.json.discardedCommits === 1 && after.local === after.remote && before.remote === after.remote && r.ahead === 0,
+      `preview ${pv.text.slice(0, 200)} match ${m.text.slice(0, 120)} ${after.local.slice(0, 7)}/${after.remote.slice(0, 7)} ahead=${r.ahead}`);
+  });
+  await check('a change shows as pending at once, with the seconds until it is committed, and the delay is the policy\'s', async () => {
+    const sv = await setPolicy({ commitQuietSeconds: 8 });
+    await sleep(500);
+    const top = await topCommit();
+    await holidayNow('2026-12-24T00:00:00Z');
+    await sleep(1500);
+    const r = await rem();
+    const early = await topCommit();
+    const c = await waitHead(top, 30000);
+    const st = (await api('GET', '/status')).json.policy;
+    await setPolicy({});
+    return pass(ok(sv) && r.pending >= 1 && r.quietSeconds === 8 && r.commitInMs > 0 && r.commitInMs <= 8000 && early.hash === top.hash && c
+      && st.commitQuietSeconds === 8, `pending=${r.pending} in=${r.commitInMs} quiet=${r.quietSeconds} waited=${!!c} policy=${st.commitQuietSeconds}`);
   });
   await check('Remote sync commits a change still inside the quiet period, then pushes it', async () => {
-    const name = `regtest-${Date.now()}-${++holiday}`;
-    const mk = await plat('POST', '/resources/ignition/holiday', [{ name, enabled: true, config: { date: '2026-12-26T00:00:00Z', repeatAnnually: true } }]);
+    await api('POST', '/push', {});
+    await holidayNow('2026-12-26T00:00:00Z');
     const pr = await api('POST', '/push', {});
     const h = heads();
-    const rem = (await api('GET', '/remote')).json;
-    return pass(ok(mk) && ok(pr) && h.local === h.remote && rem.pending === 0 && rem.ahead === 0,
-      `push ${pr.status} ${pr.text.slice(0, 100)} ${h.local.slice(0, 7)}/${h.remote.slice(0, 7)} pending=${rem.pending}`);
+    const r = await rem();
+    return pass(ok(pr) && h.local === h.remote && r.pending === 0 && r.ahead === 0,
+      `push ${pr.status} ${pr.text.slice(0, 100)} ${h.local.slice(0, 7)}/${h.remote.slice(0, 7)} pending=${r.pending}`);
   });
-  await check('protected branch: changes stay pending, Pull fast-forwards over them', async () => {
-    const sv = await api('POST', '/branch-protected', { branches: 'main' });
+  await check('protected branch: a push the host refuses is remembered, changes stay pending, Pull fast-forwards over them', async () => {
+    hook(true);
+    await api('POST', '/push', {});
+    const c0 = await topCommit();
+    await holidayNow('2026-12-27T00:00:00Z');
+    const made = await waitHead(c0, 30000);
+    const refused = await api('POST', '/push', {});
+    // The refused commit leaves this gateway ahead; level with the remote, then change something.
+    await api('POST', '/config-match-remote', { confirm: true });
     const top = await topCommit();
-    const name = `regtest-${Date.now()}-${++holiday}`;
-    await plat('POST', '/resources/ignition/holiday', [{ name, enabled: true, config: { date: '2026-12-27T00:00:00Z', repeatAnnually: true } }]);
-    await sleep(8000);
-    const rem = (await api('GET', '/remote')).json;
+    await holidayNow('2026-12-27T00:00:00Z');
+    await sleep(20000);
+    const r = await rem();
     const still = await topCommit();
-    remoteCommit('dev', 'gateway', 'mkdir -p config; echo hi > config/remote-note.txt; git add -A; git commit -qm "remote change"');
+    asColleague('mkdir -p config; echo hi > config/remote-note.txt; git add -A; git commit -qm "remote change"');
     await api('POST', '/config-fetch', {});
     const pull = await api('POST', '/config-pull', {});
-    const rem2 = (await api('GET', '/remote')).json;
-    return pass(ok(sv) && rem.pending >= 1 && rem.autoCommitHeld && still.hash === top.hash && rem.protectedBranches === 'main'
-      && ok(pull) && rem2.behind === 0 && rem2.pending >= 1,
-      `save ${sv.status} pending=${rem.pending} held=${rem.autoCommitHeld} same=${still.hash === top.hash} pull ${pull.status} ${pull.text.slice(0, 160)} pending after=${rem2.pending}`);
+    const r2 = await rem();
+    return pass(made && refused.status >= 400 && r.autoCommitHeld && /refused/.test(r.protectedReason || '') && r.pending >= 1 && still.hash === top.hash
+      && ok(pull) && r2.behind === 0 && r2.pending >= 1,
+      `committed=${!!made} push ${refused.status} ${refused.text.slice(0, 120)} pending=${r.pending} held=${r.autoCommitHeld} why=${r.protectedReason} same=${still.hash === top.hash} pull ${pull.status} ${pull.text.slice(0, 160)} pending after=${r2.pending}`);
   });
-  await check('protected branch: diverged Pull refuses and points to Match remote; unprotecting commits the pending changes', async () => {
-    // Pending changes are discarded by the match below, so commit them first by unprotecting.
-    await api('POST', '/branch-protected', { branches: '' });
-    const c = await until(async () => ((await api('GET', '/remote')).json.pending === 0 ? true : null), 30000);
-    await api('POST', '/branch-protected', { branches: 'main' });
+  await check('protected branch: pending changes carry to another branch and are committed there; a diverged Pull is refused', async () => {
+    const BR = `work-${Date.now()}`;
+    cgit('.', `branch ${BR}`);
+    const co = await api('POST', '/branch-checkout', { repo: 'config', branch: BR });
+    const top = await topCommit();
+    const c = await waitHead(top, 90000);
+    const back = await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+    // Diverge main: a local commit (while it is not protected), then a remote one, then protected again.
+    learned(false);
+    hook(false);
+    await holidayNow('2026-12-28T00:00:00Z');
+    // Right after a switch the auto-commit waits for config to settle, so give it time.
+    const local = await waitHead(await topCommit(), 60000);
     remoteCommit('dev', 'gateway', 'echo two >> config/remote-note.txt; git add -A; git commit -qm "remote change 2"');
     await api('POST', '/config-fetch', {});
+    learned(true);
     const pull = await api('POST', '/config-pull', {});
-    const rem = (await api('GET', '/remote')).json;
-    await api('POST', '/branch-protected', { branches: '' });
-    return pass(c && ok(pull) === false && (pull.text.includes('only fast-forwards') || rem.behind === 0) || ok(pull),
-      `committed=${c} pull ${pull.status} ${pull.text.slice(0, 200)} ahead=${rem.ahead} behind=${rem.behind}`);
+    const r = await rem();
+    learned(false);
+    return pass(ok(co) && c && local && ok(back) && pull.status === 409 && /only fast-forwards/.test(pull.text) && /Match remote/.test(pull.text) && r.ahead >= 1 && r.behind >= 1,
+      `checkout ${co.status} committedOnBranch=${!!c} back ${back.status} pull ${pull.status} ${pull.text.slice(0, 260)} ahead=${r.ahead} behind=${r.behind}`);
+  });
+  await check('Policy "Pull only fast-forwards" applies to any branch', async () => {
+    learned(false);
+    hook(false);
+    const m = await api('POST', '/config-match-remote', { confirm: true });
+    await setPolicy({});
+    await holidayNow('2026-12-29T00:00:00Z');
+    await sleep(6000);
+    await setPolicy({ pullFastForwardOnly: true });
+    remoteCommit('dev', 'gateway', 'echo three >> config/remote-note.txt; git add -A; git commit -qm "remote change 3"');
+    await api('POST', '/config-fetch', {});
+    const pull = await api('POST', '/config-pull', {});
+    await setPolicy({});
+    const m2 = await api('POST', '/config-match-remote', { confirm: true });
+    return pass(ok(m) && pull.status === 409 && /Git policy/.test(pull.text) && ok(m2), `match ${m.status} pull ${pull.status} ${pull.text.slice(0, 220)} match2 ${m2.status}`);
+  });
+  await check('generated files for a resource just committed are folded into that commit, never one already pushed', async () => {
+    await setPolicy({});
+    await sleep(4000);
+    await api('POST', '/push', {});
+    const prov = `Fold${Date.now() % 100000}`;
+    const before = await topCommit();
+    const mk = await plat('POST', '/resources/ignition/tag-provider', [{ name: prov, enabled: true, config: { profile: { allowBackfill: false, enableTagReferenceStore: true, type: 'STANDARD' },
+      settings: { defaultDatasourceName: null, editPermissions: { securityLevels: [], type: 'AllOf' }, readOnly: false, readPermissions: { securityLevels: [], type: 'AllOf' }, valuePersistence: 'Database', writePermissions: { securityLevels: [], type: 'AllOf' } } } }]);
+    const first = await waitHead(before, 40000);
+    const countBefore = +cgit('.', 'rev-list --count HEAD');
+    // A file the gateway writes later, with no change event, for the same provider.
+    const dirp = `${DATA}/config/resources/core/ignition/tag-group/${prov}/Late`;
+    dexec(`mkdir -p '${dirp}' && printf '{}' > '${dirp}/config.json' && printf '{"scope":"A","version":1,"files":["config.json"],"attributes":{}}' > '${dirp}/resource.json' && chown -R 2003:2003 '${DATA}/config/resources/core/ignition/tag-group/${prov}'`);
+    const folded = await until(async () => cgit('.', `show --stat --format=%s HEAD`).includes(`tag-group/${prov}/Late`) ? true : null, 50000);
+    const countAfter = +cgit('.', 'rev-list --count HEAD');
+    // Pushed: a further late file is a separate commit.
+    await api('POST', '/push', {});
+    const dir2 = `${DATA}/config/resources/core/ignition/tag-group/${prov}/Later`;
+    dexec(`mkdir -p '${dir2}' && printf '{}' > '${dir2}/config.json' && printf '{"scope":"A","version":1,"files":["config.json"],"attributes":{}}' > '${dir2}/resource.json' && chown -R 2003:2003 '${dir2}'`);
+    const sep = await until(async () => +cgit('.', 'rev-list --count HEAD') > countAfter ? true : null, 50000);
+    await plat('DELETE', `/resources/ignition/tag-provider/${(await plat('GET', `/resources/list/ignition/tag-provider`)).json.items.find((i) => i.name === prov).signature}?confirm=false`);
+    return pass(ok(mk) && first && folded && countAfter === countBefore && sep && +cgit('.', 'rev-list --count HEAD') === countAfter + 1,
+      `create ${mk.status} first=${first && first.hash.slice(0, 7)} folded=${!!folded} commits ${countBefore}->${countAfter} separateAfterPush=${!!sep}`);
+  });
+  await check('after a branch switch the auto-commit waits for config to be quiet', async () => {
+    await api('POST', '/push', {});
+    const BR = `settle-${Date.now()}`;
+    cgit('.', `branch ${BR}`);
+    const co = await api('POST', '/branch-checkout', { repo: 'config', branch: BR });
+    const top = await topCommit();
+    const t0 = Date.now();
+    await holidayNow('2026-12-30T00:00:00Z');
+    await sleep(7000);
+    const early = await topCommit();
+    const c = await waitHead(top, 60000);
+    const waited = (Date.now() - t0) / 1000;
+    await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+    await sleep(2000);
+    return pass(ok(co) && early.hash === top.hash && c && waited >= 10, `checkout ${co.status} early=${early.hash === top.hash} committed after ${waited}s`);
   });
   await check('a branch only on the remote is listed and can be checked out', async () => {
     remoteCommit('dev', 'gateway', `git checkout -q -b ${CW}; mkdir -p config; echo c > config/colleague.txt; git add -A; git commit -qm "colleague work"`, `git push -q origin ${CW}`);
     await api('POST', '/config-fetch', {});
     const g = (await api('GET', '/branch-graph?repo=config')).json;
-    const remoteOnly = (g.refs || []).some((r) => r.type === 'remote' && r.name === `origin/${CW}`) && !(g.branches || []).some((b) => b.name === `${CW}`);
+    const remoteOnly = (g.refs || []).some((r) => r.type === 'remote' && r.name === `origin/${CW}`) && !(g.branches || []).some((b) => b.name === CW);
     const co = await api('POST', '/branch-checkout', { repo: 'config', branch: `origin/${CW}` });
     const g2 = (await api('GET', '/branch-graph?repo=config')).json;
     const back = await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
-    return pass(remoteOnly && ok(co) && g2.branch === `${CW}` && ok(back), `${co.status} ${co.text.slice(0, 160)} branch=${g2.branch}`);
+    return pass(remoteOnly && ok(co) && g2.branch === CW && ok(back), `${co.status} ${co.text.slice(0, 160)} branch=${g2.branch}`);
+  });
+  await check('a person\'s change to an ignored resource is reported, and dismissed until changed again', async () => {
+    const name = await holidayNow('2026-12-31T00:00:00Z');
+    await waitHead(await topCommit(), 1); // let the auto-commit land
+    await sleep(6000);
+    const ex = await api('POST', '/ignore', { exclude: [`config/resources/core/ignition/holiday/${name}`], include: [] });
+    await sleep(1000);
+    // The cache is 20 s.
+    const listed = await until(async () => {
+      const r = (await api('GET', '/ignored-changes')).json;
+      return (r.items || []).find((i) => i.resource.endsWith(`holiday/${name}`)) || null;
+    }, 30000, 5000);
+    const ack = await api('POST', '/ignored-changes-ack', {});
+    const gone = !((await api('GET', '/ignored-changes')).json.items || []).some((i) => i.resource.endsWith(`holiday/${name}`));
+    await api('POST', '/ignore', { exclude: [], include: [`config/resources/core/ignition/holiday/${name}`] });
+    return pass(ok(ex) && listed && listed.actor === 'admin' && ok(ack) && gone, `exclude ${ex.status} listed=${JSON.stringify(listed)} ack ${ack.status} gone=${gone}`);
   });
 }
 

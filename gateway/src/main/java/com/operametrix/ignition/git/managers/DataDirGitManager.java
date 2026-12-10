@@ -20,6 +20,8 @@ import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.RefUpdate;
 import org.eclipse.jgit.lib.Repository;
+import com.operametrix.ignition.git.records.GitPolicy;
+import com.operametrix.ignition.git.records.GitPolicyRecord;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.transport.PushResult;
@@ -406,22 +408,193 @@ public class DataDirGitManager {
         }
     }
 
+    private static final String IGNORED_SEEN = "git-module-ignored-seen.json";
+    private static volatile List<IgnoredChanges.Item> ignoredCache = List.of();
+    private static volatile long ignoredCacheAt;
+
+    private static java.util.Map<String, String> ignoredSeen() {
+        Path f = dataDir().resolve(".git").resolve(IGNORED_SEEN);
+        try {
+            if (Files.exists(f)) {
+                java.util.Map<String, String> m = new com.google.gson.Gson().fromJson(Files.readString(f),
+                        new com.google.gson.reflect.TypeToken<java.util.Map<String, String>>() { }.getType());
+                return m == null ? new java.util.HashMap<>() : m;
+            }
+        } catch (Exception e) {
+            logger.debug("Could not read the acknowledged ignored changes", e);
+        }
+        return new java.util.HashMap<>();
+    }
+
     /**
-     * True while the checked-out branch is one the Git policy lists as protected: the auto-committer
-     * leaves changes pending there, for the user to carry onto a branch of their own.
+     * Resources a person changed that Git ignore keeps out of the repository, newest first, minus
+     * the ones acknowledged. Cached for 20 s: it reads every resource.json.
+     */
+    public static List<IgnoredChanges.Item> ignoredUserChanges() {
+        if (!isInitialized()) {
+            return List.of();
+        }
+        long now = System.currentTimeMillis();
+        if (now - ignoredCacheAt < 20_000) {
+            return ignoredCache;
+        }
+        try {
+            List<FastIgnoreRule> rules = ignoreRules();
+            ignoredCache = IgnoredChanges.scan(dataDir(), p -> unversioned(rules, p), ignoredSeen());
+        } catch (Exception e) {
+            logger.debug("Could not look for ignored changes", e);
+            ignoredCache = List.of();
+        }
+        ignoredCacheAt = now;
+        return ignoredCache;
+    }
+
+    /** Hides what is listed now until one of those resources is changed again. */
+    public static void acknowledgeIgnoredChanges() {
+        ignoredCacheAt = 0;
+        java.util.Map<String, String> seen = ignoredSeen();
+        for (IgnoredChanges.Item i : ignoredUserChanges()) {
+            seen.put(i.resource(), i.time());
+        }
+        try {
+            Files.writeString(dataDir().resolve(".git").resolve(IGNORED_SEEN), new com.google.gson.Gson().toJson(seen));
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        ignoredCacheAt = 0;
+    }
+
+    /** How long after an auto-commit a related change is folded into it rather than committed alone. */
+    static final long FOLD_WINDOW_MS = 90_000;
+
+    /**
+     * {@code module/name} of the resource a config path belongs to, or null above resource level.
+     * A tag provider and the tag groups and definitions the gateway generates for it share it.
+     */
+    static String resourceKey(String path) {
+        String[] p = path.split("/");
+        return p.length >= 7 && p[0].equals("config") && p[1].equals("resources") ? p[3] + "/" + p[5] : null;
+    }
+
+    /**
+     * HEAD when this change belongs in it: an auto-commit by the gateway, under
+     * {@link #FOLD_WINDOW_MS} old, not on any remote, and the change touches a resource HEAD touched.
+     * That is the gateway generating files for something it just committed (a tag provider's tag
+     * groups); a pushed commit is never rewritten.
+     */
+    static RevCommit foldTarget(Repository repo, List<String> changed, long nowMs, String author)
+            throws java.io.IOException {
+        ObjectId head = repo.resolve(Constants.HEAD);
+        if (head == null) {
+            return null;
+        }
+        try (RevWalk walk = new RevWalk(repo)) {
+            RevCommit last = walk.parseCommit(head);
+            if (last.getParentCount() != 1 || !author.equals(last.getAuthorIdent().getName())
+                    || nowMs - last.getCommitTime() * 1000L > FOLD_WINDOW_MS) {
+                return null;
+            }
+            for (org.eclipse.jgit.lib.Ref ref : repo.getRefDatabase().getRefsByPrefix(Constants.R_REMOTES)) {
+                if (ref.getObjectId() != null && walk.isMergedInto(last, walk.parseCommit(ref.getObjectId()))) {
+                    return null;
+                }
+            }
+            Set<String> mine = new HashSet<>();
+            for (ConfigChange c : committedChanges(repo, last)) {
+                String k = resourceKey(c.path());
+                if (k != null) {
+                    mine.add(k);
+                }
+            }
+            for (String path : changed) {
+                String k = resourceKey(path);
+                if (k != null && mine.contains(k)) {
+                    return last;
+                }
+            }
+            return null;
+        }
+    }
+
+    /** What {@code commit} changed against its parent, as the page's change types. */
+    static List<ConfigChange> committedChanges(Repository repo, RevCommit commit) {
+        List<ConfigChange> out = new ArrayList<>();
+        try (org.eclipse.jgit.lib.ObjectReader reader = repo.newObjectReader(); Git git = new Git(repo);
+             RevWalk walk = new RevWalk(repo)) {
+            org.eclipse.jgit.treewalk.CanonicalTreeParser oldTree = new org.eclipse.jgit.treewalk.CanonicalTreeParser();
+            org.eclipse.jgit.treewalk.CanonicalTreeParser newTree = new org.eclipse.jgit.treewalk.CanonicalTreeParser();
+            oldTree.reset(reader, walk.parseCommit(commit.getParent(0)).getTree());
+            newTree.reset(reader, commit.getTree());
+            for (var e : git.diff().setOldTree(oldTree).setNewTree(newTree).call()) {
+                boolean del = e.getChangeType() == org.eclipse.jgit.diff.DiffEntry.ChangeType.DELETE;
+                out.add(new ConfigChange(del ? e.getOldPath() : e.getNewPath(), del ? "DELETED"
+                        : e.getChangeType() == org.eclipse.jgit.diff.DiffEntry.ChangeType.ADD ? "ADDED" : "MODIFIED"));
+            }
+        } catch (Exception e) {
+            logger.debug("Could not list the files of the last commit", e);
+        }
+        return out;
+    }
+
+    /**
+     * The auto-committer's commit: everything dirty, in one commit, or folded into the gateway's own
+     * last unpushed commit when it is the same resource (see {@link #foldTarget}). {@code message}
+     * is given every file the commit will hold.
+     */
+    public static boolean autoCommit(java.util.function.Function<List<ConfigChange>, String> message) {
+        synchronized (DATA_DIR_LOCK) {
+            if (!isInitialized() || getStatus().isEmpty()) {
+                return false;
+            }
+            List<ConfigChange> status = getStatus();
+            List<String> changed = status.stream().map(ConfigChange::path).toList();
+            try (Git git = GitManager.getGit(dataDir())) {
+                RevCommit fold = foldTarget(git.getRepository(), changed, System.currentTimeMillis(), gatewayAuthor());
+                List<ConfigChange> all = status;
+                if (fold != null) {
+                    java.util.Map<String, ConfigChange> merged = new java.util.LinkedHashMap<>();
+                    committedChanges(git.getRepository(), fold).forEach(c -> merged.put(c.path(), c));
+                    status.forEach(c -> merged.put(c.path(), c));
+                    all = new ArrayList<>(merged.values());
+                }
+                var commit = commitConfig(git, changed, message.apply(all), gatewayAuthor(), GitManager.combined(),
+                        fold != null);
+                if (commit == null) {
+                    logger.info("Config changes not committed: " + midOperation(git.getRepository()));
+                    return false;
+                }
+                GitEvents.fire(GitEvent.of(GitEvent.AUTOCOMMIT).config()
+                        .user(gatewayAuthor()).commit(commit.getName())
+                        .message((fold != null ? "Folded into the previous commit: " : "") + message.apply(all))
+                        .files(all.stream().map(ConfigChange::path).toList()).success());
+            } catch (Exception e) {
+                logger.error("Error committing data-dir config", e);
+                GitEvents.fire(GitEvent.of(GitEvent.AUTOCOMMIT).config()
+                        .user(gatewayAuthor()).files(changed).failure(GitEvents.reason(e)));
+                throw new RuntimeException(e);
+            }
+            return true;
+        }
+    }
+
+    /**
+     * True while the checked-out branch is one the host will not take a direct push to
+     * ({@link BranchProtection}): config changes are left pending there, for the user to carry onto
+     * a branch of their own.
      */
     public static boolean autoCommitHeld() {
+        return protectedReason() != null;
+    }
+
+    /** Why the checked-out branch is held, or null. */
+    public static String protectedReason() {
         if (!isInitialized()) {
-            return false;
-        }
-        List<String> held = ConfigSync.protectedBranches();
-        if (held.isEmpty()) {
-            return false;
+            return null;
         }
         try (Git git = GitManager.getGit(dataDir())) {
-            return held.contains(git.getRepository().getBranch());
+            return BranchProtection.why(git.getRepository().getBranch());
         } catch (Exception e) {
-            return false;
+            return null;
         }
     }
 
@@ -430,9 +603,16 @@ public class DataDirGitManager {
      * gateway (its system name), or no-op on a clean tree (avoids empty commits when a change
      * batch was already covered, e.g. the scan after a restore). Committing does not change
      * on-disk config, so the running gateway is already consistent — no {@code requestScan()}
-     * here. Returns whether a commit was made.
+     * here. Returns whether a commit was made. On a branch the host protects nothing is committed
+     * (the changes stay pending for the user to carry to another branch); {@link #commitAll} is
+     * for the operations that must commit regardless.
      */
     public static boolean commitAllIfDirty(String message) {
+        return !autoCommitHeld() && commitAll(message);
+    }
+
+    /** As {@link #commitAllIfDirty}, but also on a protected branch: an explicit join or layout switch. */
+    public static boolean commitAll(String message) {
         synchronized (DATA_DIR_LOCK) {
             if (!isInitialized() || getStatus().isEmpty()) {
                 return false;
@@ -533,10 +713,18 @@ public class DataDirGitManager {
      */
     static org.eclipse.jgit.revwalk.RevCommit commitConfig(Git git, List<String> changed, String message,
                                                          String author, boolean combined) throws Exception {
+        return commitConfig(git, changed, message, author, combined, false);
+    }
+
+    /** {@code amend}: replaces HEAD (see {@link #foldTarget}), keeping its author. */
+    static org.eclipse.jgit.revwalk.RevCommit commitConfig(Git git, List<String> changed, String message,
+                                                         String author, boolean combined, boolean amend)
+            throws Exception {
         if (midOperation(git.getRepository()) != null) {
             return null;
         }
-        CommitCommand cc = git.commit().setMessage(PolicyGate.trailer(message)).setAuthor(author, "");
+        CommitCommand cc = git.commit().setMessage(PolicyGate.trailer(message)).setAuthor(author, "")
+                .setAmend(amend);
         Set<String> conflicting = git.status().call().getConflicting();
         if (combined) {
             // The same repository holds every project; stage exactly the config changes,
@@ -837,9 +1025,7 @@ public class DataDirGitManager {
         try {
             // A change inside the auto-commit's quiet period is not a commit yet, and a push now
             // would report "up to date" while it waits.
-            if (!autoCommitHeld()) {
-                commitAllIfDirty("Config changes before remote sync");
-            }
+            commitAllIfDirty("Config changes before remote sync");
             target = doPush(remote);
             GitEvents.fire(GitEvent.of(GitEvent.PUSH).config()
                     .user(gatewayAuthor()).branch(target[1]).remote(remote.getUri())
@@ -873,6 +1059,7 @@ public class DataDirGitManager {
                         RemoteRefUpdate.Status st = update.getStatus();
                         if (st != RemoteRefUpdate.Status.OK
                                 && st != RemoteRefUpdate.Status.UP_TO_DATE) {
+                            BranchProtection.pushRefused(target, update.getMessage());
                             if (st == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
                                 throw new RuntimeException("Push rejected: the remote branch '"
                                         + target + "' has commits this gateway doesn't "
@@ -886,6 +1073,7 @@ public class DataDirGitManager {
                         }
                     }
                 }
+                BranchProtection.pushed(target);
                 // Advance the local remote-tracking ref so the history can mark which commits are
                 // on the remote (our refspec doesn't update it automatically).
                 Repository repo = git.getRepository();
@@ -1335,7 +1523,7 @@ public class DataDirGitManager {
             refuseMidOperation();
             ConfigAutoCommitter.hold(30_000);
             try (Git git = GitManager.getGit(dataDir())) {
-                commitAllIfDirty("Config changes before joining the remote history");
+                commitAll("Config changes before joining the remote history");
                 Repository repo = git.getRepository();
                 String branch = pushBranch(repo, remote);
                 FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
@@ -1593,7 +1781,7 @@ public class DataDirGitManager {
     }
 
     /** What Match remote would do to the checked-out branch; {@code commits} are subjects, newest first. */
-    public record MatchPreview(String local, String remote, int ahead, int behind, List<String> commits,
+    public record MatchPreview(String local, String remote, String head, int ahead, int behind, List<String> commits,
                                int uncommitted, boolean sameContents, int differingFiles) {}
 
     /** Fetches the push branch and reports what Match remote would discard; changes nothing local. */
@@ -1635,7 +1823,7 @@ public class DataDirGitManager {
                 int behind = head == null ? 0 : commitsNotIn(repo, tip, head);
                 int uncommitted = (int) IgnitionReformat.realChanges(repo, git.status().call()).stream()
                         .filter(p -> !isNestedRepo(p)).count();
-                return new MatchPreview(local, ORIGIN + "/" + branch, ahead, behind, subjects, uncommitted, same,
+                return new MatchPreview(local, ORIGIN + "/" + branch, head == null ? "" : head.getName(), ahead, behind, subjects, uncommitted, same,
                         same ? 0 : changedBetween(repo, head, tip).size());
             } catch (RuntimeException e) {
                 throw e;
@@ -1645,8 +1833,13 @@ public class DataDirGitManager {
         }
     }
 
-    /** Match remote: the checked-out branch becomes the remote's {@code pushTo} branch, exactly. */
-    public static ReplaceResult matchRemote() {
+    /**
+     * Match remote: the checked-out branch becomes the remote's {@code pushTo} branch, exactly.
+     *
+     * @param previewedHead the HEAD the preview listed; refused if a commit has landed since, so
+     *                      nothing is discarded that the user was not shown
+     */
+    public static ReplaceResult matchRemote(String previewedHead) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
@@ -1659,6 +1852,14 @@ public class DataDirGitManager {
             try (Git git = GitManager.getGit(dataDir())) {
                 local = git.getRepository().getBranch();
                 branch = pushBranch(git.getRepository(), remote);
+                ObjectId head = git.getRepository().resolve(Constants.HEAD);
+                if (previewedHead != null && !previewedHead.isBlank()
+                        && (head == null || !head.getName().equals(previewedHead))) {
+                    throw new RuntimeException("The branch changed since the list was shown (a commit was made). "
+                            + "Open Match remote again to see what it would discard now.");
+                }
+            } catch (RuntimeException e) {
+                throw e;
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
@@ -1757,7 +1958,8 @@ public class DataDirGitManager {
                         walk.reset();
                         walk.markStart(walk.parseCommit(head));
                         walk.markUninteresting(tipCommit);
-                        if (applied != null) {
+                        // Match remote lists every commit not on the remote, so it counts them all.
+                        if (applied != null && !manual) {
                             walk.markUninteresting(walk.parseCommit(applied));
                         }
                         for (RevCommit ignored : walk) {
@@ -1875,7 +2077,7 @@ public class DataDirGitManager {
             refuseMidOperation();
             ConfigAutoCommitter.hold(30_000);
             try {
-                commitAllIfDirty("Config changes before switching the repository layout");
+                commitAll("Config changes before switching the repository layout");
                 org.eclipse.jgit.lib.PersonIdent author = new org.eclipse.jgit.lib.PersonIdent(gatewayAuthor(), "");
                 String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date());
                 LayoutSwitch.Result r = target == RepoLocator.Layout.COMBINED
@@ -1961,7 +2163,9 @@ public class DataDirGitManager {
                 Set<String> edits = new HashSet<>(IgnitionReformat.realChanges(repo, status));
                 // On a protected branch pending config is the user's to carry elsewhere; a
                 // fast-forward leaves it alone, or git refuses it if the same file changed.
-                boolean ffOnly = !delivery && ConfigSync.protectedBranches().contains(branch);
+                GitPolicy policy = GitPolicyRecord.get();
+                boolean protectedBranch = BranchProtection.isProtected(branch);
+                boolean ffOnly = !delivery && (policy.fastForwardOnly() || protectedBranch);
                 if (ffOnly) {
                     edits.removeIf(p -> p.startsWith("config/"));
                 }
@@ -2017,8 +2221,10 @@ public class DataDirGitManager {
                             }
                             if (ffOnly && local != null && !walk.isMergedInto(walk.parseCommit(local), walk.parseCommit(tip))) {
                                 int n = commitsNotIn(repo, local, tip);
-                                return new PullResult(false, "", List.of(), "'" + branch + "' is protected, so Pull"
-                                        + " only fast-forwards, and this gateway has " + n + " commit"
+                                return new PullResult(false, "", List.of(), "Pull only fast-forwards"
+                                        + (protectedBranch
+                                                ? " ('" + branch + "' is a protected branch)" : " (Git policy)")
+                                        + ", and this gateway has " + n + " commit"
                                         + (n == 1 ? "" : "s") + " " + ORIGIN + "/" + branch + " does not. Match remote"
                                         + " makes this branch the same as the remote, discarding them.");
                             }

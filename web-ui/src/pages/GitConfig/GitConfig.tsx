@@ -13,6 +13,7 @@ import {
 } from "./GitConfig.service";
 import { errorToast } from "./errors";
 import RemoteSync from "./RemoteSync";
+import IgnoredChangesNotice from "./IgnoredChangesNotice";
 import HistoryList from "./HistoryList";
 import Projects from "./Projects";
 import Credentials from "./Credentials";
@@ -143,6 +144,7 @@ const GitConfig = () => {
             <strong>{data.policy?.mode || "core"}</strong>
           </p>
         ) : null}
+        {initialized ? <IgnoredChangesNotice /> : null}
         <div className="gitcfg-tabs" role="tablist">
           {TABS.map(([key, label]) => (
             <button

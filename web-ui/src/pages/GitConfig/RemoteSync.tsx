@@ -23,10 +23,15 @@ import ConfigDrawer from "./ConfigDrawer";
 // secondary when up to date. Syncing is strictly manual. The remote query polls so the unsynced
 // count stays current as config auto-commits happen.
 const RemoteSync = ({ initialized }: { initialized: boolean }) => {
+  const [fastPoll, setFastPoll] = useState(false);
   const { data: remote } = useGetRemoteQuery(undefined, {
     skip: !initialized,
-    pollingInterval: 15000,
+    // Quicker while a change waits to be committed, so the countdown and the count stay true.
+    pollingInterval: fastPoll ? 3000 : 15000,
   });
+  React.useEffect(() => {
+    setFastPoll((remote?.pending ?? 0) > 0);
+  }, [remote?.pending]);
   const [push, { isLoading: pushing }] = usePushMutation();
   const { data: status } = useGetStatusQuery();
   const layoutCombined = status?.layout === "combined";
@@ -56,7 +61,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
   const behind = remote?.behind ?? 0;
   const pending = remote?.pending ?? 0;
 
-  const pushSummary = `Pushes ${remote?.pushFrom ?? "this branch"} to origin/${remote?.pushTo ?? "the remote branch"}: ${ahead} commit${ahead === 1 ? "" : "s"}${pending > 0 ? `, after committing ${pending} pending change${pending === 1 ? "" : "s"}` : ""}.${behind > 0 ? ` The remote has ${behind} commit${behind === 1 ? "" : "s"} this gateway does not, so the push will be refused: Pull first.` : ""} It never force-pushes${remote?.autoCommitHeld ? ", and this branch is protected, so a host that requires pull requests will refuse it" : ""}.`;
+  const pushSummary = `Pushes ${remote?.pushFrom ?? "this branch"} to origin/${remote?.pushTo ?? "the remote branch"}: ${ahead} commit${ahead === 1 ? "" : "s"}${pending > 0 ? `, after committing ${pending} pending change${pending === 1 ? "" : "s"}` : ""}.${behind > 0 ? ` The remote has ${behind} commit${behind === 1 ? "" : "s"} this gateway does not, so the push will be refused: Pull first.` : ""} It never force-pushes${remote?.autoCommitHeld ? ", and the host protects this branch, so it may refuse the push" : ""}.`;
 
   const headerActions = initialized ? (
     <div className="gitcfg-header-actions">
@@ -82,11 +87,17 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
           {unsynced || behind > 0 || pending > 0 ? (
             <span
               className="gitcfg-sync-status gitcfg-sync-off"
-              title={`↑ commits on this gateway's ${remote?.pushFrom ?? "branch"} that are not on ${remote?.pushTo ? `origin/${remote.pushTo}` : "the remote"}. ↓ commits on the remote this gateway does not have. Pending: changes the gateway has made that are not committed yet.${remote?.autoCommitHeld ? " This branch is protected, so they stay pending until you switch to another branch." : " They are committed a few seconds after the change, and Remote sync commits them first."}`}
+              title={`↑ commits on this gateway's ${remote?.pushFrom ?? "branch"} that are not on ${remote?.pushTo ? `origin/${remote.pushTo}` : "the remote"}. ↓ commits on the remote this gateway does not have. Pending: changes the gateway has made that are not committed yet.${remote?.autoCommitHeld ? " The host protects this branch, so they stay pending until you switch to another branch." : " They are committed ${remote?.quietSeconds ?? 2} s after the last change (Policy), and Remote sync commits them first."}`}
             >
               ↑{ahead} ↓{behind}
               {pending > 0
-                ? ` · ${pending} pending${remote?.autoCommitHeld ? " (held: protected branch)" : ", committing"}`
+                ? ` · ${pending} pending${
+                    remote?.autoCommitHeld
+                      ? " (held: protected branch)"
+                      : (remote?.commitInMs ?? -1) >= 0
+                        ? `, committing in ${Math.ceil((remote?.commitInMs ?? 0) / 1000)} s`
+                        : ", committing"
+                  }`
                 : ""}
             </span>
           ) : (
@@ -265,7 +276,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
         title="Match remote"
         modalConfig={{
           confirmationText: (
-            <div className="gitcfg">
+            <div className="gitcfg gitcfg-modal-text">
               {matchPreview?.sameContents
                 ? `${matchPreview.local} has the same files as ${matchPreview.remote}; only the history differs. Matching moves it onto the remote's history.`
                 : `${matchPreview?.local} will be reset to ${matchPreview?.remote}: ${matchPreview?.differingFiles ?? 0} file(s) change.`}
@@ -311,7 +322,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
         onClose={() => setMatchPreview(null)}
         onConfirm={() => {
           setMatchPreview(null);
-          matchRemote({ confirm: true })
+          matchRemote({ confirm: true, head: matchPreview?.head })
             .unwrap()
             .then((r) =>
               toasts.notifySuccess(
@@ -349,7 +360,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
         title="Join remote history"
         modalConfig={{
           confirmationText: (
-            <div className="gitcfg">
+            <div className="gitcfg gitcfg-modal-text">
               {`The remote branch ${
                 remote?.pushTo ?? ""
               } started from another gateway, so it shares no history with this one and push and pull refuse it. Joining moves this gateway's branch onto the remote's latest commit and records this gateway's config, exactly as it is now, as one commit on top. Nothing on this gateway changes; the next push sends that commit. Refused if the remote's layout does not match.`}

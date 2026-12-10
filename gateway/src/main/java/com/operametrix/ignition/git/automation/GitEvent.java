@@ -16,6 +16,8 @@ public record GitEvent(String type, String outcome, String scope, String project
     public static final String COMMIT = "commit";
     public static final String PUSH = "push";
     public static final String PULL = "pull";
+    /** Match remote: the branch reset to the remote's, discarding local commits. */
+    public static final String MATCH = "match";
     public static final String AUTOCOMMIT = "autocommit";
     public static final String SYNC = "sync";
     public static final String RELEASE = "release";

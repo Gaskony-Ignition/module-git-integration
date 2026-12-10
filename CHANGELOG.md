@@ -9,11 +9,18 @@ upstream's; everything below is this fork.
 - **Match remote** (Versioning page header): makes the checked-out branch the same as the remote's,
   for a gateway that is ahead of a protected `main` and cannot push. It lists the commits and
   uncommitted changes it would discard (or says the files are identical and only the history
-  differs) and asks first. It never pushes.
-- **Protected branches** (Branches tab): branches that need a pull request. The gateway does not
-  auto-commit onto them; its changes stay pending until you switch to another branch (they carry
-  across, and are committed there). Pull only fast-forwards them, and says why when it cannot.
-  Empty by default, so nothing changes until it is set.
+  differs) and asks first. It refuses if a commit lands between the list and the confirmation, and
+  it never pushes. It has its own entry in the Logs tab and the audit profile.
+- **Protected branches are asked of the host, not set.** The gateway reads GitHub's `protected`
+  flag for the checked-out branch (with the credential chosen under Pull request status) and
+  remembers, on this gateway only, a branch the host refused a push to. On such a branch it does not
+  auto-commit: changes stay pending (the header says "held: protected branch") until you switch to
+  another branch, where they carry across and are committed. Pull only fast-forwards it, and says why
+  when it cannot. Nothing is configured, and nothing in the versioned policy can change it.
+- **Pull only fast-forwards** (Policy tab): the same Pull rule on every branch. A merge commit made
+  on the gateway can never reach a protected remote.
+- **Auto-commit after (seconds)** (Policy tab, 1 to 600, default 2): the quiet period is now
+  configurable. While it runs, the header lists the change as pending with "committing in N s".
 - Branches that exist only on the remote are listed with a **Check out** button, which makes a
   local tracking branch. The "Update from" menu is now "Merge into <branch> from", and its help says
   it is a merge, not a switch.
@@ -21,18 +28,23 @@ upstream's; everything below is this fork.
   and that it never force-pushes.
 - The header shows ahead and behind separately (↑ ↓) with a tooltip, and the number of changes the
   gateway has made that are not committed yet.
+- **Changes Git ignore hides**: a notice on the Versioning page lists resources that a person
+  changed (from the resource's own last-modified-by record) but that Git ignore keeps out of the
+  repository. Dismiss hides an entry until that resource changes again.
 
 ### Changed
-- Remote sync commits changes still inside the auto-commit's quiet period before pushing, so it no
-  longer reports "Up to date" while a change waits.
+- On a branch the host protects, every other automatic commit (remote and override saves, policy and
+  `.gitignore` changes, a Designer's pull) leaves changes pending too, not just the auto-commit.
+- Remote sync commits changes still inside the quiet period before pushing, so it no longer reports
+  "Up to date" while a change waits.
 - Pull, when this gateway is ahead of the remote, says "Nothing to pull: this gateway is 3 commits
   ahead of origin/main. Remote sync pushes them, or Match remote discards them."
-- After a branch switch the auto-commit waits 30 s (was 10 s) for the gateway to regenerate its
-  files before looking for changes.
-
-### Not done
-- Folding generated files (tag groups) into the commit of the action that caused them, and the
-  warning about changes to resource types Git ignore hides, are not in this release.
+- Files the gateway writes after the action that caused them (a tag provider's tag groups and type
+  definitions) are folded into that action's commit, when it is the gateway's own commit, under
+  90 s old and not yet pushed. After a push they become their own commit. A 15 s sweep also picks up
+  files written with no change event, so they no longer wait for the next edit.
+- After a branch switch the auto-commit waits until config has been quiet for 10 s (at most 120 s)
+  before looking for changes, so the gateway regenerating its files is not committed as work.
 
 ## [4.8.0] - 2026-12-10
 

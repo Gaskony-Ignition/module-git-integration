@@ -34,8 +34,47 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
 
     private static final Logger logger = LoggerFactory.getLogger(ConfigAutoCommitter.class);
 
-    /** Follow-up resources of one logical operation arrive within well under this window. */
-    private static final long QUIESCE_MS = 2000;
+    /**
+     * How long config must stay unchanged before it is committed: the Git policy's setting (2 s
+     * unless changed). Follow-up resources of one logical operation arrive within well under it.
+     */
+    private static long quiesceMs() {
+        try {
+            return com.operametrix.ignition.git.records.GitPolicyRecord.get().quietSeconds() * 1000L;
+        } catch (RuntimeException e) {
+            return com.operametrix.ignition.git.records.GitPolicy.DEFAULT_QUIET_SECONDS * 1000L;
+        }
+    }
+
+    /** Files the gateway writes with no change event (a tag provider's groups) are found by this sweep. */
+    private static final long SWEEP_MS = 15_000;
+
+    /** After a branch switch or reset: how long config must be quiet, and the longest to wait for that. */
+    private static final long SETTLE_QUIET_MS = 10_000;
+    private static final long SETTLE_MAX_MS = 120_000;
+
+    /** Epoch millis of the pending auto-commit, or 0 when none is scheduled; shown on the page. */
+    private static volatile long nextCommitAt;
+
+    /** Epoch millis of the last config change event, and until when a settle is waiting for quiet. */
+    private static volatile long lastEvent;
+    private static volatile long settleUntil;
+
+    /** Milliseconds until the pending auto-commit, or -1 when none is waiting. */
+    public static long commitInMs() {
+        long at = nextCommitAt;
+        return at == 0 ? -1 : Math.max(0, at - System.currentTimeMillis());
+    }
+
+    /**
+     * After the gateway applied another branch's files: wait until config has been still for 10 s
+     * (the scan has finished and what it regenerates has been written), at most 2 minutes, before
+     * looking for changes, so they are committed together and not as a stream.
+     */
+    public static void settle() {
+        lastEvent = System.currentTimeMillis();
+        settleUntil = lastEvent + SETTLE_MAX_MS;
+    }
 
     /** How soon to try again while the repository is mid-merge and cannot take a commit. */
     private static final long RETRY_MS = 30_000;
@@ -86,6 +125,22 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
      */
     public void commitLeftovers() {
         schedule(STARTUP_SWEEP_MS);
+        executor.scheduleWithFixedDelay(this::sweep, SWEEP_MS, SWEEP_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private void sweep() {
+        try {
+            boolean idle;
+            synchronized (scheduleLock) {
+                idle = scheduled == null;
+            }
+            if (idle && DataDirGitManager.isInitialized() && !DataDirGitManager.autoCommitHeld()
+                    && !DataDirGitManager.getStatus().isEmpty()) {
+                schedule(quiesceMs());
+            }
+        } catch (RuntimeException e) {
+            logger.debug("Config sweep failed", e);
+        }
     }
 
     public void shutdown() {
@@ -98,7 +153,8 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
         if (LOCAL_COLLECTION.equals(event.getName()) || !DataDirGitManager.isInitialized()) {
             return;
         }
-        schedule(QUIESCE_MS);
+        lastEvent = System.currentTimeMillis();
+        schedule(quiesceMs());
     }
 
     private void schedule(long delayMs) {
@@ -107,18 +163,26 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
                 scheduled.cancel(false);
             }
             scheduled = executor.schedule(this::flush, delayMs, TimeUnit.MILLISECONDS);
+            nextCommitAt = System.currentTimeMillis() + delayMs;
         }
     }
 
     private void flush() {
         synchronized (scheduleLock) {
             scheduled = null;
+            nextCommitAt = 0;
         }
         long wait = holdUntil - System.currentTimeMillis();
         if (wait > 0) {
             schedule(wait + 250);
             return;
         }
+        long now = System.currentTimeMillis();
+        if (settleUntil > now && now - lastEvent < SETTLE_QUIET_MS) {
+            schedule(SETTLE_QUIET_MS - (now - lastEvent) + 250);
+            return;
+        }
+        settleUntil = 0;
         try {
             if (!DataDirGitManager.isInitialized()) {
                 return;
@@ -131,7 +195,7 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
             if (status.isEmpty()) {
                 return;
             }
-            if (!DataDirGitManager.commitAllIfDirty(buildMessage(status))) {
+            if (!DataDirGitManager.autoCommit(ConfigAutoCommitter::buildMessage)) {
                 // Not committed with changes pending: a merge or revert is open in the repository.
                 schedule(RETRY_MS);
             }

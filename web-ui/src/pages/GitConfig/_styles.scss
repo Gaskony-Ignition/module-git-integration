@@ -987,6 +987,18 @@ ul.gitcfg-hint {
     padding: 0 var(--gitcfg-space-3);
   }
 
+  // The pane is two fifths of the page, so a row's buttons stack instead of widening the table.
+  .gitcfg-branch-list .gitcfg-table-act {
+    > * {
+      display: block;
+      margin-left: auto;
+    }
+
+    > * + * {
+      margin-top: var(--gitcfg-space-1);
+    }
+  }
+
   // The drawer has less height than the page.
   &.is-compact {
     flex-direction: column;
@@ -1080,6 +1092,7 @@ button.gitcfg-ref {
 
   > * {
     margin-right: var(--gitcfg-space-1);
+    white-space: nowrap;
   }
 }
 
@@ -1184,5 +1197,31 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
   summary {
     cursor: pointer;
     color: var(--neutral-70);
+  }
+}
+
+.gitcfg .gitcfg-ignored-notice {
+  margin: var(--gitcfg-space-2) 0;
+  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+  border: 1px solid var(--warning-dark);
+  border-radius: var(--gitcfg-radius, 4px);
+
+  summary {
+    cursor: pointer;
+    color: var(--warning-dark);
+  }
+
+  ul {
+    margin: var(--gitcfg-space-2) 0;
+    max-height: 9em;
+    overflow: auto;
+  }
+}
+
+.gitcfg-modal-text {
+  text-align: left;
+
+  ul {
+    padding-left: var(--gitcfg-space-4, 1.25rem);
   }
 }
