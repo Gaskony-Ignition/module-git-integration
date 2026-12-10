@@ -304,34 +304,44 @@ public class RemotesPopup extends JDialog {
     }
 
     private void populateCredentialDropdown(boolean isHttps) {
+        dropdownIsHttps = fillCredentials(credentialDropdown, credentialIds, dropdownIsHttps, isHttps,
+                savedSshKeys, savedHttpsCreds);
+    }
+
+    /**
+     * Lists the saved credentials of one kind in {@code dropdown}, their ids in {@code ids}.
+     * Static so it can be tested without building the dialog; returns the kind now listed.
+     */
+    static Boolean fillCredentials(JComboBox<String> dropdown, List<Long> ids, Boolean listedHttps,
+                                   boolean isHttps, Dataset sshKeys, Dataset httpsCreds) {
         // Rebuilt on every keystroke in the URL: keep the user's pick rather than jump to the first.
-        int was = credentialDropdown.getSelectedIndex();
-        long keep = Boolean.valueOf(isHttps).equals(dropdownIsHttps) && was >= 0 && was < credentialIds.size()
-                ? credentialIds.get(was) : 0;
-        dropdownIsHttps = isHttps;
-        credentialDropdown.removeAllItems();
-        credentialIds.clear();
+        int was = dropdown.getSelectedIndex();
+        long keep = Boolean.valueOf(isHttps).equals(listedHttps) && was >= 0 && was < ids.size()
+                ? ids.get(was) : 0;
+        dropdown.removeAllItems();
+        ids.clear();
 
-        if (isHttps && savedHttpsCreds != null) {
-            for (int i = 0; i < savedHttpsCreds.getRowCount(); i++) {
-                String host = (String) savedHttpsCreds.getValueAt(i, "hostPattern");
-                String user = (String) savedHttpsCreds.getValueAt(i, "userName");
-                credentialDropdown.addItem(host + " (" + user + ")");
-                credentialIds.add(((Number) savedHttpsCreds.getValueAt(i, "id")).longValue());
+        if (isHttps && httpsCreds != null) {
+            for (int i = 0; i < httpsCreds.getRowCount(); i++) {
+                String host = (String) httpsCreds.getValueAt(i, "hostPattern");
+                String user = (String) httpsCreds.getValueAt(i, "userName");
+                dropdown.addItem(host + " (" + user + ")");
+                ids.add(((Number) httpsCreds.getValueAt(i, "id")).longValue());
             }
-        } else if (!isHttps && savedSshKeys != null) {
-            for (int i = 0; i < savedSshKeys.getRowCount(); i++) {
-                String keyName = (String) savedSshKeys.getValueAt(i, "keyName");
-                credentialDropdown.addItem(keyName);
-                credentialIds.add(((Number) savedSshKeys.getValueAt(i, "id")).longValue());
+        } else if (!isHttps && sshKeys != null) {
+            for (int i = 0; i < sshKeys.getRowCount(); i++) {
+                String keyName = (String) sshKeys.getValueAt(i, "keyName");
+                dropdown.addItem(keyName);
+                ids.add(((Number) sshKeys.getValueAt(i, "id")).longValue());
             }
         }
 
-        if (credentialIds.isEmpty()) {
-            credentialDropdown.addItem("(no credentials configured)");
-        } else if (credentialIds.indexOf(keep) >= 0) {
-            credentialDropdown.setSelectedIndex(credentialIds.indexOf(keep));
+        if (ids.isEmpty()) {
+            dropdown.addItem("(no credentials configured)");
+        } else if (ids.indexOf(keep) >= 0) {
+            dropdown.setSelectedIndex(ids.indexOf(keep));
         }
+        return isHttps;
     }
 
     /**
@@ -425,11 +435,21 @@ public class RemotesPopup extends JDialog {
 
         boolean saved = formIsEdit ? onEditRemote(name, url) : onAddRemote(name, url);
 
-        // Associate the selected credential via FK, only with a remote the gateway accepted
-        if (saved && selectedCredId > 0) {
-            onSavedCredentialSelected(name, isHttps ? 0 : selectedCredId,
-                    isHttps ? selectedCredId : 0);
+        long[] attach = credentialToAttach(saved, isHttps, selectedCredId);
+        if (attach != null) {
+            onSavedCredentialSelected(name, attach[0], attach[1]);
         }
+    }
+
+    /**
+     * The (SSH key id, HTTPS credential id) to associate after Save, or null for none: only with a
+     * remote the gateway accepted. Static so it can be tested without building the dialog.
+     */
+    static long[] credentialToAttach(boolean saved, boolean isHttps, long selectedCredId) {
+        if (!saved || selectedCredId <= 0) {
+            return null;
+        }
+        return isHttps ? new long[] {0, selectedCredId} : new long[] {selectedCredId, 0};
     }
 
     private void handleRemove() {

@@ -1,7 +1,33 @@
 # Testing
 
-`./gradlew test` covers the pure logic (branches, layout, Git ignore, policy, URLs, paths).
-Everything that needs a running gateway is in the regression suite.
+`./gradlew test` covers the pure logic (branches, layout, Git ignore, policy, URLs, paths) and the
+Designer's panels and actions. Everything that needs a running gateway is in the regression suite.
+
+## Designer unit tests
+
+```bash
+./gradlew :designer:test -x :web-ui:build
+```
+
+They run headless against a Mockito `GitScriptInterface`, with no gateway or display.
+`DesignerFixture` sets `DesignerHook.rpc` and `context` (one project, one open editor tab, a frame
+that answers `getWorkspace` and `updateProject` the way the Designer's does) and records every RPC
+with the thread it ran on: each test class fails if any RPC ran on the EDT or any dialog was shown
+off it. `JOptionPane`, `ErrorUtil` and the progress dialog are Mockito static and construction mocks
+registered on the EDT (they are per-thread, so the fixture keeps that EDT alive).
+
+They cover the actions (commit, push and force push, pull and its open-merge, unsaved-edit and
+gone-branch paths, fetch, checkout, checkout commit, create, delete and revert), the policy
+refusals that disable or refuse them, the Commit and History panels' wiring (commit kept on
+failure and disabled while running, discard refused or failed, snapshots, amend, Load More), the
+status poll (an exception, a switch on the gateway with and without unsaved edits, the local-switch
+guard, a layout change), the change badges and their roll-up, the branch rows and the Remotes
+form's credential list.
+
+A Swing dialog cannot be built headless, so the popups themselves are not covered: their
+callbacks in `GitActionManager` (Remotes add/edit/remove, credentials, merge conflicts, the branch
+popup), more than one remote, and anything drawn on screen. The Designer smoke test below covers
+those.
 
 ## Regression suite
 
@@ -35,6 +61,6 @@ The rig slot and the servers are always released. `--keep` leaves both up, and
 `rig pass` at run time; the server passwords are made per run and kept in
 `~/.cache/rig/gitreg-<name>/` (0700) until the run ends.
 
-Not scripted: the Designer (commit, push, pull, branch popup, revert author, and the audit rows
+Not scripted: the Designer against a real gateway (commit, push, pull, branch popup, revert author, and the audit rows
 its push, pull, checkout, revert, remote and credential changes write) — smoke it by hand with the
 `ignition:designer-drive` skill in both layouts.

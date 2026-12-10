@@ -50,7 +50,13 @@ public final class PolicyRefusals {
         return r == null ? label : label + " (" + r + ")";
     }
 
+    /**
+     * Runs {@code r} now and on every change. Now, too: a control built after the policy was read
+     * (the panels rebuilt after setup or a layout change) would otherwise show enabled until the
+     * policy next changed. Call on the EDT.
+     */
     public static void onChange(Runnable r) {
         LISTENERS.add(r);
+        r.run();
     }
 }

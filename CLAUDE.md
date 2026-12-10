@@ -21,7 +21,8 @@ Clear `build/moduleContent` first, or old jars ship too. Prettier violations fai
 
 Tests: `./gradlew test` covers the pure branch, layout, Git ignore, policy and
 origin logic (`gateway/src/test`); the gateway side is `test/regression/run.sh`
-(docs/TESTING.md); the Designer is checked by hand in both layouts.
+(docs/TESTING.md); `./gradlew :designer:test` covers the Designer's panels and actions
+headless against a mocked RPC. Popups and dialogs need the real Designer (docs/TESTING.md).
 
 ## Architecture
 

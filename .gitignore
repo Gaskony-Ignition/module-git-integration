@@ -51,3 +51,6 @@ gradle.properties
 
 # VS Code
 .vscode/
+
+# Eclipse/VS Code Java metadata
+.settings/

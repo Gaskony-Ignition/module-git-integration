@@ -1,0 +1,253 @@
+package com.operametrix.ignition.git.managers;
+
+import com.operametrix.ignition.git.CommitPanel;
+import com.operametrix.ignition.git.DesignerFixture;
+import com.operametrix.ignition.git.DesignerHook;
+import com.operametrix.ignition.git.DiffViewerPopup;
+import com.operametrix.ignition.git.Edt;
+import com.operametrix.ignition.git.HistoryPanel;
+import com.operametrix.ignition.git.StartedHook;
+import com.inductiveautomation.ignition.common.Dataset;
+import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedConstruction;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+import static com.operametrix.ignition.git.DesignerFixture.PROJECT;
+import static com.operametrix.ignition.git.DesignerFixture.USER;
+import static com.operametrix.ignition.git.DesignerFixture.ds;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+
+/**
+ * How GitActionManager wires the Commit and History panels to the gateway, and the actions it
+ * starts without a popup: every RPC off the EDT, and the panel told how each one ended.
+ */
+class GitActionManagerTest {
+
+    private DesignerFixture fx;
+    private DesignerHook hook;
+    private final CommitPanel commitPanel = mock(CommitPanel.class);
+    private final HistoryPanel historyPanel = mock(HistoryPanel.class);
+
+    @BeforeEach
+    void setUp() {
+        fx = new DesignerFixture();
+        hook = mock(DesignerHook.class);
+        DesignerHook.instance = hook;
+        GitActionManager.wireCommitPanel(commitPanel, PROJECT, USER);
+        GitActionManager.wireHistoryPanel(historyPanel, PROJECT, USER);
+    }
+
+    @AfterEach
+    void tearDown() {
+        fx.close();
+        assertThat(fx.rpcOnEdt).as("RPCs made on the EDT").isEmpty();
+        assertThat(fx.dialogsOffEdt).as("dialogs shown off the EDT").isEmpty();
+    }
+
+    private CommitPanel.CommitRequestHandler commitHandler() {
+        ArgumentCaptor<CommitPanel.CommitRequestHandler> c = ArgumentCaptor.forClass(CommitPanel.CommitRequestHandler.class);
+        verify(commitPanel).setOnCommitRequested(c.capture());
+        return c.getValue();
+    }
+
+    @SuppressWarnings("unchecked")
+    private Consumer<List<String>> discardHandler() {
+        ArgumentCaptor<Consumer<List<String>>> c = ArgumentCaptor.forClass(Consumer.class);
+        verify(commitPanel).setOnDiscardRequested(c.capture());
+        return c.getValue();
+    }
+
+    // ---------------------------------------------------------------- commit
+
+    @Test
+    void commitFromThePanelRunsOffTheEdtAndReportsSuccess() {
+        Edt.run(() -> commitHandler().accept(List.of("views/A"), "msg", false));
+        verify(commitPanel, timeout(10_000)).commitFinished(true);
+        verify(fx.rpc).commit(PROJECT, USER, List.of("views/A"), "msg", false);
+    }
+
+    @Test
+    void failedCommitTellsThePanelItFailed() {
+        doThrow(new RuntimeException("rejected by hook")).when(fx.rpc)
+                .commit(anyString(), anyString(), any(), anyString(), anyBoolean());
+        Edt.run(() -> commitHandler().accept(List.of("views/A"), "msg", true));
+        verify(commitPanel, timeout(10_000)).commitFinished(false);
+        Edt.await("the error", () -> !fx.dialogsSaying("rejected by hook").isEmpty());
+    }
+
+    @Test
+    void amendFillsInTheLastCommitMessageReadOffTheEdt() {
+        doReturn(ds(new String[] {"message"}, new Object[] {"last message"}))
+                .when(fx.rpc).getCommitHistory(PROJECT, 0, 1);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Consumer<Boolean>> c = ArgumentCaptor.forClass(Consumer.class);
+        verify(commitPanel).setOnAmendToggled(c.capture());
+        Edt.run(() -> c.getValue().accept(true));
+        verify(commitPanel, timeout(10_000)).setCommitMessage("last message");
+        Edt.run(() -> c.getValue().accept(false));
+        verify(commitPanel).setCommitMessage("");
+    }
+
+    // ---------------------------------------------------------------- discard
+
+    @Test
+    void discardTheGatewayRefusesIsReportedAndNothingIsReloaded() {
+        doReturn(false).when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        Edt.await("the error", () -> !fx.dialogs.isEmpty());
+        assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showMessageDialog",
+                "Failed to discard changes. The gateway log has the reason."));
+        verify(fx.frame, never()).updateProject();
+    }
+
+    @Test
+    void discardThatThrowsIsReported() {
+        doThrow(new RuntimeException("locked")).when(fx.rpc).discardChanges(anyString(), any());
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        Edt.await("the error", () -> !fx.dialogsSaying("Failed to discard changes: locked").isEmpty());
+        verify(fx.frame, never()).updateProject();
+    }
+
+    @Test
+    void discardDropsOnlyThatResourcesDesignerEditsAndReloads() {
+        ResourcePath a = DesignerFixture.path("views/A");
+        ResourcePath b = DesignerFixture.path("views/B");
+        fx.unsaved(a);
+        fx.unsaved(b);
+        doReturn(true).when(fx.rpc).discardChanges(PROJECT, List.of(a.toString()));
+        Edt.run(() -> discardHandler().accept(List.of(a.toString())));
+        verify(fx.frame, timeout(10_000)).updateProject();
+        verify(fx.project).discardChanges(a);
+        verify(fx.project, never()).discardChanges(b);
+        verify(hook, timeout(10_000)).refreshCommitPanel();
+    }
+
+    // ---------------------------------------------------------------- snapshots
+
+    @Test
+    void snapshotRunsOffTheEdtThenReloadsKeepingUnsavedEdits() {
+        fx.unsaved(DesignerFixture.path("views/Unsaved"));
+        ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
+        verify(commitPanel).setOnSnapshotThemesRequested(c.capture());
+        Edt.run(() -> c.getValue().run());
+        verify(hook, timeout(10_000)).refreshCommitPanel();
+        verify(fx.rpc).snapshotThemes(PROJECT);
+        verify(fx.frame).updateProject();
+        verify(fx.project, never()).discardChanges(any());
+    }
+
+    @Test
+    void failedSnapshotSaysWhichAndWhy() {
+        doThrow(new RuntimeException("no tag provider")).when(fx.rpc).snapshotTags(PROJECT);
+        ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
+        verify(commitPanel).setOnSnapshotTagsRequested(c.capture());
+        Edt.run(() -> c.getValue().run());
+        Edt.await("the error", () -> !fx.dialogsSaying("Failed to snapshot tags: no tag provider").isEmpty());
+        verify(fx.frame, never()).updateProject();
+    }
+
+    // ---------------------------------------------------------------- history
+
+    @Test
+    void loadMoreReadsTheNextPageOffTheEdtAndAppendsIt() {
+        Dataset page = ds(new String[] {"hash"}, new Object[] {"h51"});
+        doReturn(50).when(historyPanel).getCurrentOffset();
+        doReturn(page).when(fx.rpc).getCommitHistory(PROJECT, 50, HistoryPanel.PAGE_SIZE);
+        ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
+        verify(historyPanel).setOnLoadMore(c.capture());
+        Edt.run(() -> c.getValue().run());
+        verify(historyPanel, timeout(10_000)).setData(page, true);
+        verify(historyPanel, never()).loadMoreFailed();
+    }
+
+    @Test
+    void failedLoadMoreLetsItBeTriedAgain() {
+        doThrow(new RuntimeException("down")).when(fx.rpc).getCommitHistory(anyString(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.anyInt());
+        ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
+        verify(historyPanel).setOnLoadMore(c.capture());
+        Edt.run(() -> c.getValue().run());
+        verify(historyPanel, timeout(10_000)).loadMoreFailed();
+        verify(historyPanel, never()).setData(any(), anyBoolean());
+    }
+
+    @Test
+    void pushWithOneRemotePushesToItWithoutAPopup() throws Exception {
+        doReturn(ds(new String[] {"name", "url"}, new Object[] {"upstream", "https://example.com/r.git"}))
+                .when(fx.rpc).listRemotes(PROJECT);
+        doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
+        ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
+        verify(historyPanel).setOnPushRequested(c.capture());
+        Edt.run(() -> c.getValue().run());
+        verify(hook, timeout(10_000)).refreshHistoryPanel();
+        verify(fx.rpc).push(PROJECT, USER, "upstream", false, false, false);
+    }
+
+    @Test
+    void fetchWhenRemotesCannotBeReadFallsBackToOrigin() throws Exception {
+        doThrow(new Exception("down")).when(fx.rpc).listRemotes(PROJECT);
+        doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
+        ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
+        verify(historyPanel).setOnFetchRequested(c.capture());
+        Edt.run(() -> c.getValue().run());
+        verify(hook, timeout(10_000)).refreshHistoryPanel();
+        verify(fx.rpc).fetch(PROJECT, USER, "origin");
+    }
+
+    // ---------------------------------------------------------------- diffs and remotes
+
+    @Test
+    void diffIsReadOffTheEdtAndShown() throws Exception {
+        doReturn(List.of("old", "new")).when(fx.rpc).getResourceDiff(PROJECT, "views/A");
+        AtomicReference<MockedConstruction<DiffViewerPopup>> viewers = new AtomicReference<>();
+        AtomicReference<List<Object>> args = new AtomicReference<>();
+        Edt.run(() -> viewers.set(mockConstruction(DiffViewerPopup.class,
+                (m, ctx) -> args.set(new java.util.ArrayList<Object>(ctx.arguments())))));
+        try {
+            ArgumentCaptor<java.util.function.BiConsumer<String, String>> c = ArgumentCaptor.forClass(java.util.function.BiConsumer.class);
+            verify(commitPanel).setOnDiffRequested(c.capture());
+            Edt.run(() -> c.getValue().accept("views/A", "Modified"));
+            assertThat(args.get()).startsWith((Object) "views/A", "old", "new");
+        } finally {
+            Edt.run(() -> viewers.get().close());
+        }
+    }
+
+    @Test
+    void diffThatFailsSaysSo() {
+        doThrow(new RuntimeException("too large")).when(fx.rpc).getResourceDiff(PROJECT, "views/A");
+        Edt.run(() -> GitActionManager.showDiffViewer(PROJECT, "views/A", "Modified"));
+        assertThat(fx.dialogsSaying("Failed to load diff: too large")).hasSize(1);
+    }
+
+    @Test
+    void remotesInTheCombinedLayoutAreShownReadOnly() throws Exception {
+        doReturn("combined").when(fx.rpc).getRepositoryLayout();
+        doReturn("main").when(fx.rpc).getCurrentBranch(PROJECT);
+        doReturn(ds(new String[] {"name", "url"}, new Object[] {"origin", "https://example.com/gw.git"}))
+                .when(fx.rpc).listRemotes(PROJECT);
+        try (StartedHook started = new StartedHook(fx)) {
+            Edt.await("the combined layout", DesignerHook::combinedLayout);
+            Edt.run(() -> GitActionManager.showRemotesPopup(PROJECT, USER));
+            assertThat(fx.dialogsSaying("one repository, with one remote")).hasSize(1);
+            assertThat(fx.dialogsSaying("origin   https://example.com/gw.git")).hasSize(1);
+        }
+    }
+}

@@ -288,7 +288,7 @@ public class GitBaseAction {
         StringBuilder out = new StringBuilder();
         int col = 0;
         for (String word : text.split(" ")) {
-            if (col > 0 && col + word.length() > width) {
+            if (col > 0 && col + 1 + word.length() > width) {
                 out.append('\n');
                 col = 0;
             } else if (col > 0) {
