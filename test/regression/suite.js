@@ -1120,6 +1120,11 @@ async function sync() {
     return name;
   };
   const rem = async () => (await api('GET', '/remote')).json;
+  // Match remote as the page does it: list, then confirm with the list's head.
+  const matchRemote = async () => {
+    const pv = await api('POST', '/config-match-remote', { confirm: false });
+    return api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+  };
   const waitHead = async (before, ms = 40000) => until(async () => { const t = await topCommit(); return t && t.hash !== before.hash ? t : null; }, ms);
   await setPolicy({});
   // The host refuses direct pushes to main while the flag file says "on", as a protected branch does.
@@ -1144,7 +1149,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const r = await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
     // A kept gateway has earlier runs' commits on both sides: start level with the remote.
     await api('POST', '/config-fetch', {});
-    await api('POST', '/config-match-remote', { confirm: true });
+    await matchRemote();
     // The remote's policy (versioned) may still protect main from an earlier run.
     await setPolicy({});
     await sleep(4000);
@@ -1164,12 +1169,22 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const pv = await api('POST', '/config-match-remote', { confirm: false });
     const before = heads();
     const stillAhead = (await rem()).ahead;
-    const m = await api('POST', '/config-match-remote', { confirm: true });
+    const noHead = await api('POST', '/config-match-remote', { confirm: true });
+    const m = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
     const after = heads();
     const r = await rem();
-    return pass(ok(pv) && pv.json.ahead === 1 && (pv.json.commits || []).length === 1 && pv.json.sameContents === false && stillAhead === 1
+    return pass(ok(pv) && noHead.status >= 400 && pv.json.ahead === 1 && (pv.json.commits || []).length === 1 && pv.json.sameContents === false && stillAhead === 1
       && ok(m) && m.json.changed && m.json.discardedCommits === 1 && after.local === after.remote && before.remote === after.remote && r.ahead === 0,
       `preview ${pv.text.slice(0, 200)} match ${m.text.slice(0, 120)} ${after.local.slice(0, 7)}/${after.remote.slice(0, 7)} ahead=${r.ahead}`);
+  });
+  await check('Match remote refuses when a commit landed after its list was shown', async () => {
+    await configChange();
+    const pv = await api('POST', '/config-match-remote', { confirm: false });
+    await holidayNow('2026-12-23T00:00:00Z');
+    await waitHead(await topCommit(), 40000);
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    const again = await matchRemote();
+    return pass(late.status >= 400 && /changed since|again/i.test(late.text) && ok(again), `late ${late.status} ${late.text.slice(0, 160)} again ${again.status}`);
   });
   await check('a change shows as pending at once, with the seconds until it is committed, and the delay is the policy\'s', async () => {
     const sv = await setPolicy({ commitQuietSeconds: 8 });
@@ -1202,7 +1217,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const made = await waitHead(c0, 30000);
     const refused = await api('POST', '/push', {});
     // The refused commit leaves this gateway ahead; level with the remote, then change something.
-    await api('POST', '/config-match-remote', { confirm: true });
+    await matchRemote();
     const top = await topCommit();
     await holidayNow('2026-12-27T00:00:00Z');
     await sleep(20000);
@@ -1241,7 +1256,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
   await check('Policy "Pull only fast-forwards" applies to any branch', async () => {
     learned(false);
     hook(false);
-    const m = await api('POST', '/config-match-remote', { confirm: true });
+    const m = await matchRemote();
     await setPolicy({});
     await holidayNow('2026-12-29T00:00:00Z');
     await sleep(6000);
@@ -1250,7 +1265,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     await api('POST', '/config-fetch', {});
     const pull = await api('POST', '/config-pull', {});
     await setPolicy({});
-    const m2 = await api('POST', '/config-match-remote', { confirm: true });
+    const m2 = await matchRemote();
     return pass(ok(m) && pull.status === 409 && /Git policy/.test(pull.text) && ok(m2), `match ${m.status} pull ${pull.status} ${pull.text.slice(0, 220)} match2 ${m2.status}`);
   });
   await check('generated files for a resource just committed are folded into that commit, never one already pushed', async () => {

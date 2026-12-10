@@ -565,7 +565,8 @@ public class DataDirGitManager {
                 }
                 GitEvents.fire(GitEvent.of(GitEvent.AUTOCOMMIT).config()
                         .user(gatewayAuthor()).commit(commit.getName())
-                        .message((fold != null ? "Folded into the previous commit: " : "") + message.apply(all))
+                        .message((fold != null ? "Folded into " + fold.abbreviate(7).name() + " (amended, now "
+                                + commit.abbreviate(7).name() + "): " : "") + message.apply(all))
                         .files(all.stream().map(ConfigChange::path).toList()).success());
             } catch (Exception e) {
                 logger.error("Error committing data-dir config", e);
@@ -1059,7 +1060,7 @@ public class DataDirGitManager {
                         RemoteRefUpdate.Status st = update.getStatus();
                         if (st != RemoteRefUpdate.Status.OK
                                 && st != RemoteRefUpdate.Status.UP_TO_DATE) {
-                            BranchProtection.pushRefused(target, update.getMessage());
+                            BranchProtection.pushRefused(target, update.getMessage() + " " + result.getMessages());
                             if (st == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
                                 throw new RuntimeException("Push rejected: the remote branch '"
                                         + target + "' has commits this gateway doesn't "
@@ -1823,8 +1824,10 @@ public class DataDirGitManager {
                 int behind = head == null ? 0 : commitsNotIn(repo, tip, head);
                 int uncommitted = (int) IgnitionReformat.realChanges(repo, git.status().call()).stream()
                         .filter(p -> !isNestedRepo(p)).count();
-                return new MatchPreview(local, ORIGIN + "/" + branch, head == null ? "" : head.getName(), ahead, behind, subjects, uncommitted, same,
-                        same ? 0 : changedBetween(repo, head, tip).size());
+                MatchPreview shown = new MatchPreview(local, ORIGIN + "/" + branch, head == null ? "" : head.getName(),
+                        ahead, behind, subjects, uncommitted, same, same ? 0 : changedBetween(repo, head, tip).size());
+                lastPreview = shown;
+                return shown;
             } catch (RuntimeException e) {
                 throw e;
             } catch (Exception e) {
@@ -1852,20 +1855,20 @@ public class DataDirGitManager {
             try (Git git = GitManager.getGit(dataDir())) {
                 local = git.getRepository().getBranch();
                 branch = pushBranch(git.getRepository(), remote);
-                ObjectId head = git.getRepository().resolve(Constants.HEAD);
-                if (previewedHead != null && !previewedHead.isBlank()
-                        && (head == null || !head.getName().equals(previewedHead))) {
-                    throw new RuntimeException("The branch changed since the list was shown (a commit was made). "
-                            + "Open Match remote again to see what it would discard now.");
-                }
             } catch (RuntimeException e) {
                 throw e;
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
         }
-        return replaceFromBranch(local, branch, true);
+        MatchPreview shown = lastPreview;
+        if (shown == null || !shown.head().equals(previewedHead)) {
+            throw new RuntimeException("Open Match remote again to see what it would discard.");
+        }
+        return replaceFromBranch(local, branch, true, previewedHead, shown.uncommitted());
     }
+
+    private static volatile MatchPreview lastPreview;
 
     /** Outcome of one {@link #replaceFromBranch} run. {@code commit} is empty when nothing was done. */
     public record ReplaceResult(boolean changed, String commit, int discardedCommits,
@@ -1905,6 +1908,15 @@ public class DataDirGitManager {
      * gateway that is ahead with an identical tree is still reset.
      */
     public static ReplaceResult replaceFromBranch(String localName, String branch, boolean manual) {
+        return replaceFromBranch(localName, branch, manual, null, -1);
+    }
+
+    /**
+     * @param previewedHead        Match remote only: the HEAD its list was made from; refused if it moved
+     * @param previewedUncommitted Match remote only: the uncommitted changes it listed; refused if it grew
+     */
+    static ReplaceResult replaceFromBranch(String localName, String branch, boolean manual,
+                                           String previewedHead, int previewedUncommitted) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote is configured to follow.");
@@ -1934,6 +1946,15 @@ public class DataDirGitManager {
                     throw new RuntimeException(layout);
                 }
                 ObjectId head = repo.resolve(Constants.HEAD);
+                if (previewedHead != null && (head == null || !head.getName().equals(previewedHead))) {
+                    throw new RuntimeException("The branch changed since the list was shown (a commit was made). "
+                            + "Open Match remote again to see what it would discard now.");
+                }
+                if (previewedUncommitted >= 0 && IgnitionReformat.realChanges(repo, git.status().call()).stream()
+                        .filter(p -> !isNestedRepo(p)).count() != previewedUncommitted) {
+                    throw new RuntimeException("The uncommitted changes differ from the list that was shown. "
+                            + "Open Match remote again to see what it would discard now.");
+                }
                 ObjectId applied = repo.resolve(SYNCED_REF);
                 if (!manual && !tip.equals(applied)) {
                     String notMerged = GitHubMerged.refusal(repo, tip, remote.getUri());

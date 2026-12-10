@@ -27,10 +27,10 @@ public final class BranchProtection {
     private static final String LEARNED_FILE = "git-module-protected.json";
     private static final long HOST_TTL_MS = 60_000;
     private static final long LEARNED_MS = 7L * 24 * 3600 * 1000;
-    // GitHub: "protected branch hook declined", GH006, GH013. A bare hook refusal also counts: either
-    // way the host will not take this gateway's push to that branch.
-    private static final Pattern REFUSAL = Pattern.compile(
-            "(?i)protected branch|GH006|GH013|rule violation|hook declined");
+    // GitHub: "protected branch hook declined", GH006, GH013. A bare "hook declined" is not enough: a
+    // size limit or secret scan says that too, and would park this gateway's changes for a week.
+    private static final Pattern REFUSAL = Pattern.compile("(?i)protected branch|GH006|GH013|rule violation");
+    private static final long FIRST_ASK_WAIT_MS = 3_000;
 
     private record Seen(long at, boolean value) {}
 
@@ -71,7 +71,7 @@ public final class BranchProtection {
             // someone pointed elsewhere just because the remote is on github.com. GitHub's API host is
             // api.github.com, the same site as the credential's github.com.
             String apiSite = api == null ? null : "https://api.github.com".equals(api) ? "https://github.com" : api;
-            if (cred != null && apiSite != null && PolicyGate.credentialMismatch(cred.getHostPattern(), apiSite) == null) {
+            if (cred != null && apiSite != null && PolicyGate.credentialMismatch(cred.getHostPattern() == null ? "" : cred.getHostPattern(), apiSite) == null) {
                 return new Host(uri, cred.getPassword(), null);
             }
             return new Host(uri, "", null);
@@ -93,8 +93,13 @@ public final class BranchProtection {
             return "the host refused a push to it";
         }
         Seen s = hostSays.get(branch);
-        if (s == null || System.currentTimeMillis() - s.at() > HOST_TTL_MS) {
-            ask(branch);
+        if (s == null) {
+            // Never asked: an auto-commit straight after a restart must not land on a protected
+            // branch, so wait a moment for the host's answer this once.
+            ask(branch, true);
+            s = hostSays.get(branch);
+        } else if (System.currentTimeMillis() - s.at() > HOST_TTL_MS) {
+            ask(branch, false);
         }
         return s != null && s.value() ? "the host reports it protected" : null;
     }
@@ -103,11 +108,12 @@ public final class BranchProtection {
         return why(branch) != null;
     }
 
-    private static void ask(String branch) {
+    private static void ask(String branch, boolean wait) {
         if (asking.putIfAbsent(branch, true) != null) {
             return;
         }
-        pool.submit(() -> {
+        java.util.concurrent.Future<?> f = pool.submit(() -> {
+            boolean answered = false;
             try {
                 GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
                 if (remote != null && "github".equals(ConfigSync.prLookup().provider())) {
@@ -117,15 +123,28 @@ public final class BranchProtection {
                                 ConfigSync.prLookup().apiBase(), GitPolicyRecord.get().gitHubHosts(), branch);
                         if (v != null) {
                             hostSays.put(branch, new Seen(System.currentTimeMillis(), v));
+                            answered = true;
                         }
                     }
                 }
             } catch (Exception e) {
                 logger.debug("Could not ask the host whether {} is protected", branch, e);
             } finally {
+                // Not answered (no token, no access, offline): not protected as far as known, and not
+                // asked again for a minute.
+                if (!answered) {
+                    hostSays.putIfAbsent(branch, new Seen(System.currentTimeMillis(), false));
+                }
                 asking.remove(branch);
             }
         });
+        if (wait) {
+            try {
+                f.get(FIRST_ASK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (Exception e) {
+                logger.debug("The host did not answer in time for {}", branch);
+            }
+        }
     }
 
     static boolean isRefusal(String message) {

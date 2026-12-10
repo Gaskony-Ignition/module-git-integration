@@ -3,6 +3,30 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.9.1] - 2026-12-10
+
+### Security
+- The pull request token is sent only to the API host its credential is bound to. Before, a
+  credential bound to the remote's host (github.com) also went to any API base URL a user with
+  write access typed in, and a credential saved with no host was sent anywhere.
+- Pull request links from the API are used only if they are http(s).
+
+### Fixed
+- A branch the host protects is looked up before the first auto-commit after a restart (it waits up
+  to 3 s once), so that commit no longer lands on it.
+- A refused push is remembered as protection only when the host says so (protected branch, GH006,
+  GH013, rule violation). A refusal by a size limit or secret scan no longer holds the gateway's
+  changes for a week.
+- Match remote checks, inside the same lock as the reset, that nothing was committed or changed since
+  its list was shown; the confirmation must carry the list's head.
+- A folded auto-commit's Logs row names the commit it was folded into and the amended one.
+- Build-time dependencies terser 5.51.4 and minimatch 11.0.12 (Dependabot alerts).
+
+### Note
+- The v4.7.0 tag was moved to 15db638, the commit holding that code; its `version.properties` reads
+  4.8.0. The v4.7.0 `.modl` was built from an uncommitted tree, so rebuilding the tag will not give the
+  same file.
+
 ## [4.9.0] - 2026-12-10
 
 ### Added

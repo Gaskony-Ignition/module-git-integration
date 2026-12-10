@@ -670,8 +670,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 o.add("commits", commits);
                 return o.toString();
             }
-            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote(
-                    body.has("head") && !body.get("head").isJsonNull() ? body.get("head").getAsString() : null);
+            if (!body.has("head") || body.get("head").isJsonNull() || body.get("head").getAsString().isBlank()) {
+                throw new IllegalArgumentException("Match remote needs the head from its list: open it again.");
+            }
+            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote(body.get("head").getAsString());
             o.addProperty("ok", true);
             o.addProperty("changed", r.changed());
             o.addProperty("discardedCommits", r.discardedCommits());

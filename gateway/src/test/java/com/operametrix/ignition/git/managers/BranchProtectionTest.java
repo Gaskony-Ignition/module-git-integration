@@ -11,7 +11,6 @@ class BranchProtectionTest {
         assertThat(BranchProtection.isRefusal("protected branch hook declined")).isTrue();
         assertThat(BranchProtection.isRefusal("GH006: Protected branch update failed for refs/heads/main")).isTrue();
         assertThat(BranchProtection.isRefusal("GH013: Repository rule violations found")).isTrue();
-        assertThat(BranchProtection.isRefusal("pre-receive hook declined")).isTrue();
     }
 
     @Test
@@ -20,5 +19,6 @@ class BranchProtectionTest {
         assertThat(BranchProtection.isRefusal("")).isFalse();
         assertThat(BranchProtection.isRefusal("non-fast-forward")).isFalse();
         assertThat(BranchProtection.isRefusal("failed to lock")).isFalse();
+        assertThat(BranchProtection.isRefusal("pre-receive hook declined")).isFalse();
     }
 }

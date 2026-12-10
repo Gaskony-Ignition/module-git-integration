@@ -104,11 +104,16 @@ public final class PullRequests {
             if (have != null && !("open".equals(state) && !"open".equals(have.state()))) {
                 continue;
             }
-            out.put(ref, new Pr(p.get("number").getAsInt(), p.get("html_url").getAsString(),
+            out.put(ref, new Pr(p.get("number").getAsInt(), webUrl(p.get("html_url").getAsString()),
                     p.get("title").getAsString(), state, p.has("draft") && p.get("draft").getAsBoolean(),
                     p.getAsJsonObject("base").get("ref").getAsString(), "none"));
         }
         return out;
+    }
+
+    /** A link the page may open: http(s) only, whatever the API sent. */
+    static String webUrl(String url) {
+        return url != null && url.toLowerCase(Locale.ROOT).matches("https?://.*") ? url : "";
     }
 
     /** Folds check runs and commit statuses into one word. */
