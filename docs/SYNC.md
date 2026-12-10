@@ -30,3 +30,7 @@ repository is listed at the top of the page, so it is not lost unseen.
 
 ![Changes Git ignore hides](images/versioning-ignored-changes.png)
 
+
+Protection is looked up, not configured. When the host cannot be asked (no token, no access, offline) a
+branch counts as unprotected for a minute before it is asked again, so an auto-commit can still land on a
+protected branch then. A push the host refuses for protection is remembered on this gateway for seven days.
