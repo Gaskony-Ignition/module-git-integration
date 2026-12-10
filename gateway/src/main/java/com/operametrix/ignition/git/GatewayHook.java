@@ -25,6 +25,7 @@ import com.operametrix.ignition.git.records.legacy.GitLegacyImporter;
 import com.operametrix.ignition.git.records.legacy.RetiredResourceCleanup;
 import com.operametrix.ignition.git.managers.ConfigAutoCommitter;
 import com.operametrix.ignition.git.managers.BranchGraph;
+import com.operametrix.ignition.git.managers.CompareLink;
 import com.operametrix.ignition.git.managers.BranchSwitch;
 import com.operametrix.ignition.git.managers.ConfigSync;
 import com.operametrix.ignition.git.managers.IgnitionReformat;
@@ -353,7 +354,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 .handler(this::handleCsrf).mount();
 
         routes.newRoute("/history").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
-                .requirePermission(PermissionType.READ)
+                .requirePermission(PermissionType.READ).nocache()
                 .handler(this::handleHistory).mount();
 
         routes.newRoute("/commit-files").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
@@ -747,7 +748,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                         cred = GitUserHttpsCredentialRecord.findById(remote.getHttpsCredentialId());
                     }
                     // The token is only sent to the API host its credential is bound to.
-                    String apiUrl = set.apiBase().isBlank() ? uri : set.apiBase();
+                    String[] rp = PullRequests.repoOf(uri);
+                    String api = rp == null ? null : PullRequests.apiBase(rp[0],
+                            com.operametrix.ignition.git.records.GitPolicyRecord.get().gitHubHosts(), set.apiBase());
+                    String apiUrl = api != null ? api : uri;
                     if (cred != null && (PolicyGate.credentialMismatch(cred.getHostPattern(), uri) == null
                             || PolicyGate.credentialMismatch(cred.getHostPattern(), apiUrl) == null)) {
                         token = cred.getPassword();
@@ -1079,6 +1083,31 @@ public class GatewayHook extends AbstractGatewayModuleHook {
      * The commit graph for one repository: {@code ?project=<name>} (in Combined, the gateway
      * repository with commits outside {@code projects/<name>/} flagged) or {@code ?repo=config}.
      */
+    /**
+     * The host's open-a-pull-request page for the checked-out branch, only once it is pushed and
+     * is not the default branch; null otherwise (nothing to open).
+     */
+    private static CompareLink.Link compareLink(org.eclipse.jgit.lib.Repository repo, String branch, String defaultBase)
+            throws java.io.IOException {
+        if (branch == null || defaultBase == null || !defaultBase.startsWith("origin/")) {
+            return null;
+        }
+        String base = defaultBase.substring("origin/".length());
+        org.eclipse.jgit.lib.Ref pushed = repo.exactRef("refs/remotes/origin/" + branch);
+        org.eclipse.jgit.lib.Ref baseRef = repo.exactRef("refs/remotes/" + defaultBase);
+        String uri = repo.getConfig().getString("remote", "origin", "url");
+        if (branch.equals(base) || pushed == null || baseRef == null || uri == null) {
+            return null;
+        }
+        List<String> subjects = CompareLink.subjects(repo, pushed.getObjectId(), baseRef.getObjectId());
+        if (subjects.isEmpty()) {
+            return null;
+        }
+        return CompareLink.build(uri, com.operametrix.ignition.git.records.GitPolicyRecord.get().gitHubHosts(), base,
+                branch, subjects.get(0),
+                CompareLink.bodyOf(subjects));
+    }
+
     private Object handleBranchGraph(RequestContext req, HttpServletResponse resp) {
         try {
             String project = req.getParameter("project");
@@ -1116,9 +1145,11 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
             BranchGraph.Result r;
             String defaultBase;
+            CompareLink.Link compare = null;
             try (org.eclipse.jgit.api.Git git = GitManager.getGit(root)) {
                 r = BranchGraph.build(git, limit, prefix, guarded);
                 defaultBase = BranchHygiene.defaultBase(git.getRepository());
+                compare = compareLink(git.getRepository(), r.branch(), defaultBase);
             }
             JsonObject o = new JsonObject();
             o.addProperty("layout", combined ? "combined" : "separate");
@@ -1130,6 +1161,13 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             o.addProperty("filtered", prefix != null);
             o.addProperty("pruneMergedOnFetch", ConfigSync.pruneMergedOnFetch());
             o.addProperty("defaultBase", defaultBase);
+            if (compare != null) {
+                JsonObject co = new JsonObject();
+                co.addProperty("url", compare.url());
+                co.addProperty("host", compare.host());
+                co.addProperty("reason", compare.reason());
+                o.add("compare", co);
+            }
             JsonArray commits = new JsonArray();
             for (BranchGraph.Commit c : r.commits()) {
                 JsonObject co = new JsonObject();
@@ -1517,6 +1555,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             JsonObject o = new JsonObject();
             GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
             o.addProperty("configured", remote != null);
+            o.addProperty("pruneMergedOnFetch", ConfigSync.pruneMergedOnFetch());
             if (remote != null) {
                 o.addProperty("uri", remote.getUri());
                 o.addProperty("branch", remote.getBranch());

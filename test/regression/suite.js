@@ -701,6 +701,8 @@ async function sep3() {
   });
   await check('Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch', async () => {
     await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+    const byDefault = (await api('GET', '/branch-graph?repo=config')).json.pruneMergedOnFetch;
+    await api('POST', '/branch-prune', { on: false });
     const unpushed = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x' });
     const forced = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x', force: true });
     remoteCommit('dev', 'gateway', 'git checkout -qb done-1 && echo d > config/regtest-d.md && git add -A && git commit -qm "done 1"', 'git push -q origin done-1');
@@ -718,7 +720,7 @@ async function sep3() {
     const f1 = await api('POST', '/config-fetch', {});
     const after = (await api('GET', '/branch-graph?repo=config')).json;
     await api('POST', '/branch-prune', { on: false });
-    return pass(unpushed.json.ok === false && unpushed.json.kind === 'unpushed' && forced.json.ok === true
+    return pass(byDefault === true && unpushed.json.ok === false && unpushed.json.kind === 'unpushed' && forced.json.ok === true
       && done && done.mergedInto === 'origin/main' && mainB && !mainB.mergedInto && g1.defaultBase === 'origin/main'
       && gone && gone.gone === true && f0.json.pruned.length === 0
       && ok(set) && f1.json.pruned.includes('done-1') && !after.branches.some((b) => b.name === 'done-1'),

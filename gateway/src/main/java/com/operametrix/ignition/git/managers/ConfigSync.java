@@ -89,18 +89,21 @@ public final class ConfigSync {
         }
     }
 
-    /** Whether Fetch also deletes local branches that are gone from the remote and merged into its default. */
+    /**
+     * Whether Fetch also deletes local branches that are gone from the remote and merged into its
+     * default. On unless someone turned it off: a merged pull request's branch is expected to go.
+     */
     public static boolean pruneMergedOnFetch() {
         if (!DataDirGitManager.isInitialized()) {
-            return false;
+            return true;
         }
         try {
             FileBasedConfig c = config();
             c.load();
-            return c.getBoolean(SECTION, "branches", "pruneMergedOnFetch", false);
+            return c.getBoolean(SECTION, "branches", "pruneMergedOnFetch", true);
         } catch (Exception e) {
             logger.warn("Could not read the prune-on-fetch setting.", e);
-            return false;
+            return true;
         }
     }
 

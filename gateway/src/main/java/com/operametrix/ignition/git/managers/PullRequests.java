@@ -43,7 +43,7 @@ public final class PullRequests {
     }
 
     /** {@code [host, "owner/repo"]} of a GitHub-style remote URL, or null when it has no owner/repo path. */
-    static String[] repoOf(String uri) {
+    public static String[] repoOf(String uri) {
         try {
             URIish u = new URIish(uri.trim());
             String host = u.getHost();
@@ -54,14 +54,24 @@ public final class PullRequests {
             path = path.replaceAll("^/+", "").replaceAll("\\.git$", "").replaceAll("/+$", "");
             String[] parts = path.split("/");
             return parts.length == 2 && !parts[0].isEmpty() && !parts[1].isEmpty()
-                    ? new String[] {host.toLowerCase(Locale.ROOT), parts[0] + "/" + parts[1]} : null;
+                    ? new String[] {canonicalHost(host), parts[0] + "/" + parts[1]} : null;
         } catch (Exception e) {
             return null;
         }
     }
 
+    /** The host's web name: GitHub's SSH-over-443 and GitLab's alternate SSH host are the same sites. */
+    public static String canonicalHost(String host) {
+        String h = host.toLowerCase(Locale.ROOT);
+        return switch (h) {
+            case "ssh.github.com" -> "github.com";
+            case "altssh.gitlab.com" -> "gitlab.com";
+            default -> h;
+        };
+    }
+
     /** The REST base for a host: api.github.com, or {@code https://host/api/v3} for a listed Enterprise host. */
-    static String apiBase(String host, List<String> githubHosts, String override) {
+    public static String apiBase(String host, List<String> githubHosts, String override) {
         if (override != null && !override.isBlank()) {
             return override.trim().replaceAll("/+$", "");
         }

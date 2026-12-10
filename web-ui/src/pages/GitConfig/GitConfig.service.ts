@@ -149,6 +149,8 @@ export interface CredentialCheck {
 }
 export interface RemoteResp {
   configured: boolean;
+  // Fetch also deletes merged local branches the remote no longer has (on unless turned off).
+  pruneMergedOnFetch?: boolean;
   // Commits on the fetched remote branch not here; whether it shares no history (4.4.0).
   behind?: number;
   unrelated?: boolean;
@@ -304,6 +306,9 @@ export interface BranchGraphResp {
   pruneMergedOnFetch?: boolean;
   // The remote's default branch as a tracking name ("origin/main"); null before the first Fetch.
   defaultBase?: string | null;
+  // The host's open-a-pull-request page for the checked-out, pushed branch; absent when there is
+  // nothing to open. url is null (with a reason) for a host that has no such link.
+  compare?: { url: string | null; host: string; reason?: string | null };
 }
 export interface PullRequestInfo {
   number: number;
@@ -472,7 +477,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
       void
     >({
       query: () => ({ url: `${BASE}/config-fetch`, method: "POST", body: {} }),
-      invalidatesTags: ["remote", "history", "branches"],
+      invalidatesTags: ["remote", "history", "branches", "prs", "status"],
     }),
     updateFromBranch: builder.mutation<
       { ok: boolean; kind: string; message: string; files: string[] },
@@ -502,7 +507,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
     }),
     setBranchPrune: builder.mutation<{ ok: boolean }, { on: boolean }>({
       query: (body) => ({ url: `${BASE}/branch-prune`, method: "POST", body }),
-      invalidatesTags: ["branches"],
+      invalidatesTags: ["branches", "remote"],
     }),
     getBranchPrs: builder.query<BranchPrsResp, void>({
       query: () => `${BASE}/branch-prs`,
@@ -524,20 +529,27 @@ export const gitConfigApi = baseApi.injectEndpoints({
       void
     >({
       query: () => ({ url: `${BASE}/config-pull`, method: "POST", body: {} }),
-      invalidatesTags: ["remote", "history", "status", "events"],
+      invalidatesTags: [
+        "remote",
+        "history",
+        "branches",
+        "prs",
+        "status",
+        "events",
+      ],
     }),
     abortMerge: builder.mutation<{ ok: boolean }, void>({
       query: () => ({ url: `${BASE}/abort-merge`, method: "POST", body: {} }),
-      invalidatesTags: ["remote", "history", "status", "events"],
+      invalidatesTags: ["remote", "history", "branches", "status", "events"],
     }),
     joinConfig: builder.mutation<{ commit: string }, void>({
       query: () => ({ url: `${BASE}/config-join`, method: "POST", body: {} }),
-      invalidatesTags: ["remote", "history", "status", "events"],
+      invalidatesTags: ["remote", "history", "branches", "status", "events"],
     }),
     push: builder.mutation<{ from: string; to: string }, void>({
       query: () => ({ url: `${BASE}/push`, method: "POST", body: {} }),
-      // History too: a push flips commits from local to remote.
-      invalidatesTags: ["remote", "history"],
+      // History and branches too: a push flips commits from local to remote and moves the ahead counts.
+      invalidatesTags: ["remote", "history", "branches", "prs", "status"],
     }),
     // The provider secret the config remote's credential names (WRITE only, so a mutation).
     getSecretRef: builder.mutation<

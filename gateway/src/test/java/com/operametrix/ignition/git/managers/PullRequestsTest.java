@@ -21,6 +21,8 @@ class PullRequestsTest {
         assertThat(PullRequests.repoOf("https://github.com/acme/site.git")).containsExactly("github.com", "acme/site");
         assertThat(PullRequests.repoOf("git@ghe.corp.example:acme/site.git")).containsExactly("ghe.corp.example", "acme/site");
         assertThat(PullRequests.repoOf("https://github.com/acme")).isNull();
+        // GitHub's SSH over port 443 is github.com, so it gets api.github.com.
+        assertThat(PullRequests.repoOf("ssh://git@ssh.github.com:443/acme/site.git")).containsExactly("github.com", "acme/site");
     }
 
     @Test

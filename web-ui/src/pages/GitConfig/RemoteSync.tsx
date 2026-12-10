@@ -4,6 +4,7 @@ import { Button, Modal, PageHeader, useToastNotifications } from "../../webui";
 import {
   useAbortMergeMutation,
   useFetchConfigMutation,
+  useSetBranchPruneMutation,
   useJoinConfigMutation,
   usePullConfigMutation,
   useGetRemoteQuery,
@@ -35,6 +36,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
   const toasts = useToastNotifications();
   const [fetchConfig, { isLoading: fetching }] = useFetchConfigMutation();
   const [pull, { isLoading: pulling }] = usePullConfigMutation();
+  const [setPrune] = useSetBranchPruneMutation();
   const [join, { isLoading: joining }] = useJoinConfigMutation();
   const [confirmJoin, setConfirmJoin] = useState(false);
   const pullRefused = status?.policy?.refused?.["delivery:pull"];
@@ -125,6 +127,21 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
           >
             {fetching ? "Fetching…" : "Fetch"}
           </Button>
+          <label
+            className="gitcfg-check"
+            title="After Fetch, deletes a local branch that is merged into the remote's default branch and no longer exists on the remote. A branch with unmerged commits is never deleted."
+          >
+            <input
+              type="checkbox"
+              checked={remote?.pruneMergedOnFetch !== false}
+              onChange={(e) =>
+                setPrune({ on: e.target.checked })
+                  .unwrap()
+                  .catch(errorToast(toasts, "Could not save"))
+              }
+            />
+            Delete merged branches
+          </label>
           {remote?.unrelated ? (
             <Button
               colorClass="primary"

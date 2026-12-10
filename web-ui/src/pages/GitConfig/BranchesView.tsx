@@ -15,15 +15,13 @@ import {
   useDeleteBranchMutation,
   useGetBranchGraphQuery,
   useGetBranchPrsQuery,
-  useGetCredentialsQuery,
   useGetProjectsQuery,
   useGetRemoteQuery,
   useGetStatusQuery,
-  useSaveBranchPrsSettingsMutation,
-  useSetBranchPruneMutation,
   useUpdateFromBranchMutation,
 } from "./GitConfig.service";
-import { HelpButton, SelectInput, TextInput } from "./fields";
+import { HelpButton, SelectInput } from "./fields";
+import { useOpenTab } from "./tabs";
 import { selectValue } from "./selectValue";
 import { errorToast } from "./errors";
 import ConfigDrawer from "./ConfigDrawer";
@@ -126,9 +124,7 @@ const BranchesView = ({
   const [checkout, { isLoading: switching }] = useCheckoutBranchMutation();
   const [deleteBranch, { isLoading: deleting }] = useDeleteBranchMutation();
   const [updateFrom, { isLoading: updating }] = useUpdateFromBranchMutation();
-  const [setPrune] = useSetBranchPruneMutation();
-  const [savePrs, { isLoading: savingPrs }] =
-    useSaveBranchPrsSettingsMutation();
+  const openTab = useOpenTab();
   const { data: status } = useGetStatusQuery();
   // Update-from, pull request state and prune act on the gateway repository only.
   const gatewayScope = !!config || status?.layout === "combined";
@@ -136,20 +132,12 @@ const BranchesView = ({
     skip: !gatewayScope,
     pollingInterval: 120000,
   });
-  const { data: credsResp } = useGetCredentialsQuery(undefined, {
-    skip: !gatewayScope,
-  });
   const [updateSource, setUpdateSource] = React.useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<string | null>(null);
   const [deleteRefusal, setDeleteRefusal] = React.useState<{
     branch: string;
     message: string;
   } | null>(null);
-  const [prsForm, setPrsForm] = React.useState<{
-    apiBase: string;
-    credentialId: string;
-  } | null>(null);
-  const [prsOpen, setPrsOpen] = React.useState(false);
   const [helpOpen, setHelpOpen] = React.useState(false);
   // The Git policy can turn branch switching off; the buttons stay, disabled, with the reason.
   const switchRefused = status?.policy?.refused?.BRANCH_SWITCH;
@@ -240,7 +228,7 @@ const BranchesView = ({
       <>
         {b.gone ? (
           <span title="The remote no longer has this branch (usually deleted after a merge).">
-            <Chip colorClass="error">gone</Chip>
+            <Chip colorClass="error">remote deleted</Chip>
           </span>
         ) : null}
         {merged ? (
@@ -255,6 +243,17 @@ const BranchesView = ({
           </span>
         ) : null}
         {pr && pr.state !== "merged" ? prChip(pr) : null}
+        {!pr &&
+        !merged &&
+        prs &&
+        !prs.error &&
+        b.upstream &&
+        !b.gone &&
+        b.name !== defaultName ? (
+          <span title="No pull request from this branch was found on the host.">
+            <Chip alt>no PR yet</Chip>
+          </span>
+        ) : null}
         {b.ahead > 0 ? <Chip alt>{`↑${b.ahead}`}</Chip> : null}
         {b.behind > 0 ? <Chip colorClass="info">{`↓${b.behind}`}</Chip> : null}
         {b.protectedReason && b.protectedReason !== "current" ? (
@@ -401,41 +400,39 @@ const BranchesView = ({
                 No other remote branch to update from. Fetch to look again.
               </span>
             )}
-            <label className="gitcfg-check">
-              <input
-                type="checkbox"
-                checked={!!g.pruneMergedOnFetch}
-                onChange={(e) =>
-                  setPrune({ on: e.target.checked })
-                    .unwrap()
-                    .catch(errorToast(toasts, "Could not save"))
-                }
-              />
-              Delete merged, gone branches on Fetch
-            </label>
+            {g.compare?.url &&
+            !(g.branch && prs?.byBranch?.[g.branch]?.state === "open") ? (
+              <span title="Opens the host's new pull request page with the title and description filled in from this branch's commits. Nothing is created until you confirm there.">
+                <Button
+                  colorClass="secondary"
+                  onClick={() =>
+                    window.open(
+                      g.compare?.url ?? "",
+                      "_blank",
+                      "noopener,noreferrer",
+                    )
+                  }
+                >
+                  Open pull request
+                </Button>
+              </span>
+            ) : null}
+            {prs?.error ? (
+              <button
+                type="button"
+                className="gitcfg-linkbtn"
+                title={prs.error}
+                onClick={() => openTab("credentials")}
+              >
+                Set up pull request status
+              </button>
+            ) : null}
             <HelpButton
               label="branch actions"
               open={helpOpen}
               onToggle={() => setHelpOpen(!helpOpen)}
             />
           </div>
-          <p className="gitcfg-hint">
-            Pull request state:{" "}
-            {prs?.error ? prs.error : prs ? `read from ${prs.repo}.` : "…"}{" "}
-            <button
-              type="button"
-              className="gitcfg-linkbtn"
-              onClick={() => {
-                setPrsOpen(!prsOpen);
-                setPrsForm({
-                  apiBase: prs?.apiBase ?? "",
-                  credentialId: String(prs?.credentialId ?? 0),
-                });
-              }}
-            >
-              {prsOpen ? "Close" : "Set up"}
-            </button>
-          </p>
           {helpOpen ? (
             <div className="gitcfg-hint">
               <p>
@@ -454,68 +451,11 @@ const BranchesView = ({
                 pull request state is set up.
               </p>
               <p>
-                <strong>Delete merged, gone branches on Fetch</strong> removes
-                local branches the remote no longer has and whose commits are
-                already in its default branch. Off by default.
-              </p>
-            </div>
-          ) : null}
-          {prsOpen && prsForm ? (
-            <div className="gitcfg-branch-tool-row gitcfg-prs-form">
-              <SelectInput
-                label="Provider"
-                value="github"
-                values={[
-                  { label: "GitHub / GitHub Enterprise", value: "github" },
-                ]}
-                onChange={() => undefined}
-              />
-              <TextInput
-                label="API base URL (blank: github.com; Enterprise: https://host/api/v3)"
-                value={prsForm.apiBase}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setPrsForm({ ...prsForm, apiBase: e.target.value })
-                }
-              />
-              <SelectInput
-                label="Token"
-                value={prsForm.credentialId}
-                values={[
-                  { label: "The remote's own HTTPS credential", value: "0" },
-                  ...(credsResp?.credentials ?? [])
-                    .filter((c) => c.type === "HTTPS")
-                    .map((c) => ({
-                      label: `${c.label}${c.host ? ` (${c.host})` : ""}`,
-                      value: String(c.id),
-                    })),
-                ]}
-                onChange={(e: unknown) =>
-                  setPrsForm({ ...prsForm, credentialId: selectValue(e) })
-                }
-              />
-              <Button
-                colorClass="primary"
-                disabled={savingPrs}
-                onClick={() =>
-                  savePrs({
-                    provider: "github",
-                    apiBase: prsForm.apiBase,
-                    credentialId: Number(prsForm.credentialId),
-                  })
-                    .unwrap()
-                    .then(() => toasts.notifySuccess("Saved"))
-                    .catch(errorToast(toasts, "Could not save"))
-                }
-              >
-                Save
-              </Button>
-              <p className="gitcfg-hint">
-                Optional; Fetch, Pull and Push never use it. Add the token on
-                the Credentials tab (HTTPS, host github.com or your server).
-                Least privilege: a fine-grained token limited to this one
-                repository, read-only for Pull requests and for Commit statuses
-                and Checks. If the organisation uses SAML SSO, the token must be
-                authorised for it.
+                <strong>Delete merged branches on Fetch</strong> (next to Fetch,
+                on unless you turn it off) removes a local branch only when the
+                remote no longer has it and its commits are already in the
+                remote&apos;s default branch. A branch with unmerged commits is
+                never deleted.
               </p>
             </div>
           ) : null}

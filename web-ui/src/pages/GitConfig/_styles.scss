@@ -935,6 +935,11 @@ ul.gitcfg-hint {
   align-items: flex-end;
   flex-wrap: wrap;
   gap: var(--gitcfg-space-3);
+
+  // The platform field carries a bottom margin; without this the controls sit 12px apart.
+  > .gitcfg-field {
+    margin-bottom: 0;
+  }
 }
 
 .gitcfg-check {
@@ -1171,4 +1176,13 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
+}
+
+.gitcfg-prs-details {
+  margin: 0 0 var(--gitcfg-space-3);
+
+  summary {
+    cursor: pointer;
+    color: var(--neutral-70);
+  }
 }

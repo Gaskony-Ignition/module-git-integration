@@ -3,6 +3,40 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.8.0] - 2026-12-10
+
+### Changed
+- **Delete merged branches on Fetch is now on by default.** It removes a local branch only when
+  the remote no longer has it and its tip is already in the remote's default branch; a branch with
+  unmerged commits is never deleted. The tick box moved next to Fetch, and the Branches help says
+  what it removes. A choice already saved (on or off) is kept. A local branch whose remote copy is
+  gone is marked **remote deleted**.
+- Pull request status setup (API base URL, token) moved from the Branches tab to the Credentials tab,
+  under **Pull request status**. The Branches tab shows only each branch's result, and a small
+  "Set up pull request status" link when it is not working.
+
+### Fixed
+- The page did not redraw after Fetch, Pull or Remote sync: the history list was cached by the
+  browser, and Pull, Push and Abort merge did not refresh the Branches tab or its pull request state.
+- `ssh.github.com` (GitHub's SSH over port 443) was read as a different host: pull request state
+  asked for an API base URL, and the Open pull request link was hidden. It now counts as github.com
+  (and `altssh.gitlab.com` as gitlab.com).
+- The "Update from" row on the Branches tab no longer has the Fetch tick box in it.
+
+## [4.7.0] - 2026-12-10
+
+### Added
+- Branches tab (gateway repository): **Open pull request**, shown when the checked-out branch is
+  pushed, is not the default branch and has commits the default branch lacks. It opens the
+  host's new pull request page in a new tab, with the title (newest commit subject) and the
+  description (one line per commit on the branch) filled in. No token, nothing stored, nothing
+  sent: the link is built from the remote URL. GitHub and GitHub Enterprise hosts listed in the
+  policy, GitLab (gitlab.com) and Bitbucket Cloud (branches only, it takes no text). Hidden for
+  any other host. Hidden too when the branch already has an open pull request, if pull request
+  state is set up.
+- Branch rows show **no PR yet** for a pushed, unmerged branch with no pull request, when pull
+  request state is set up.
+
 ## [4.6.0] - 2026-12-09
 
 ### Added

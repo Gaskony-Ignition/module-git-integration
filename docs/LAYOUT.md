@@ -24,19 +24,26 @@ the gateway repository and dims commits that leave that project. **Switch to
 this branch** changes it from the page (Fetch on the Remote tab brings in every remote branch, so one made on the remote is listed); it is refused, with the files, while
 there is uncommitted work or while a sync or delivery follows another branch.
 
+The gateway repository's Branches tab also has **Open pull request** for a pushed branch: it opens the host's
+new pull request page with the title and description prefilled from the branch's commits (GitHub, GitLab,
+Bitbucket Cloud; a GitHub Enterprise host must be listed in the policy). The page needs no token; nothing is
+created until you confirm on the host.
+
 The gateway repository's Branches tab also has **Update <branch> from**, which merges a
 chosen remote branch (the remote's default one pre-selected) into the checked-out branch, for a
 pull request whose base has moved on; **Delete** on any branch that is not checked out or
-protected (unmerged or unpushed work is refused, then offered as Delete anyway); and an option to
-delete local branches that are gone from the remote and already merged into its default branch on
-Fetch. **merged** means the tip is already in the remote's default branch; a squash or rebase
-merge shows only with pull request state set up (provider, API base URL and an HTTPS credential
-with read-only Pull requests and Commit statuses/Checks on that one repository; optional, and
-Fetch, Pull and Push never use it).
+protected (unmerged or unpushed work is refused, then offered as Delete anyway). Next to Fetch,
+**Delete merged branches** (on unless you turn it off) makes Fetch remove a local branch only when the
+remote no longer has it and its tip is already in the remote's default branch; a branch whose remote
+copy is gone but which has unmerged work is marked **remote deleted** and kept. **merged** means the
+tip is already in the remote's default branch; a squash or rebase merge shows only with pull request
+status set up, under **Pull request status** on the Credentials tab (API base URL and an HTTPS
+credential with read-only Pull requests and Commit statuses/Checks on that one repository; optional,
+and Fetch, Pull and Push never use it). `ssh.github.com` (SSH over port 443) counts as github.com.
 
 ![A project's Branches tab: commit graph and branch list](images/versioning-branches.png)
 
-![The gateway's Branches tab: Update from a remote branch, the Fetch clean-up checkbox and pull request state above the branch table](images/versioning-branches-actions.png)
+![The gateway's Branches tab: Update from a remote branch and Open pull request above the branch table](images/versioning-branches-actions.png)
 
 In Combined, a Designer checkout of a branch or commit moves config and every
 project, so it is refused, naming the files, while anything in the repository is

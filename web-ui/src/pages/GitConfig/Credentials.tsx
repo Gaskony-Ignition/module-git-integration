@@ -23,6 +23,7 @@ import Definitions, {
   useModes,
 } from "./ModeScope";
 import ScrollBox, { RowCount } from "./ScrollBox";
+import PullRequestStatus from "./PullRequestStatus";
 
 // Credentials are per Ignition user and are what a project repository authenticates with. They
 // could only be created from the Designer's setup wizard, which puts them behind the thing they
@@ -213,6 +214,7 @@ const Credentials = () => {
         </div>
       </div>
 
+      <PullRequestStatus />
       <SettingsDrawer
         open={open}
         title={editId !== null ? "Edit credential" : "Add credential"}
