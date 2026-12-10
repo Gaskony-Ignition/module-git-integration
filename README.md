@@ -33,8 +33,7 @@ The gateway's Versioning page decides what config-as-code covers. The **Git
 ignore** tree shows the whole data directory: a ticked row is versioned, an
 unticked one is greyed and says why on the right (its own `.gitignore` line, an
 inherited rule, or its parent folder). By default only `config/` is versioned.
-The tree has a search, a jump to any top-level folder, a filter that hides
-everything excluded, and Expand/Collapse.
+The tree has a search, a top-level jump, and a filter that hides excluded rows.
 
 ![The Git ignore tree on the gateway Versioning page](docs/images/excluded-files.png)
 
@@ -69,10 +68,9 @@ gateway started, with the user, including an unattended one that failed, and why
 
 ![The Logs tab](docs/images/versioning-logs.png)
 
-The header shows commits to push (**↑**), to pull (**↓**) and changes waiting to be committed. Match
-remote, protected branches and the rest of the sync behaviour are in [docs/SYNC.md](docs/SYNC.md).
+Sync state, Match remote and protected branches: [docs/SYNC.md](docs/SYNC.md).
 
-![The header: ahead, behind, pending changes, Match remote and Remote sync](docs/images/versioning-sync.png)
+![Ahead, behind, pending](docs/images/versioning-sync.png)
 
 ## What it does
 
