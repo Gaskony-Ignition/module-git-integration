@@ -6,6 +6,10 @@ upstream's; everything below is this fork.
 ## [4.9.2] - 2026-12-10
 
 ### Security
+- Switching the gateway to a branch with no history in common with its own is refused, pointing to
+  Join remote history. Such a branch (one cut from an empty repository, say) replaced the whole
+  configuration: Ignition deleted every resource it lacked, including users.json and the
+  `config/local` certificates, which switching back did not restore.
 - A Designer fetch, pull or push naming something that is not a configured remote (a URL, say) is
   refused. JGit opened an unknown remote name as a URL, so in the Combined layout the gateway's
   credential could be sent to a host a Designer user chose, and in Separate a user's own credential
@@ -15,6 +19,9 @@ upstream's; everything below is this fork.
 - The Credentials tab lists only the signed-in user's own credentials.
 
 ### Fixed
+- History's search box filters the commits (it ignored what was typed).
+- Remove remote works after Delete versioning kept the remote (it failed with "Config versioning is
+  not initialised").
 - Pull on the Versioning page merges into the checked-out branch. When that branch's push target had
   another name (after Join or a Branch change) it switched to a branch of that name, leaving unpushed
   commits behind.

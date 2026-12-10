@@ -31,9 +31,10 @@ public final class BranchSwitch {
     public static final String DIRTY = "dirty";
     public static final String FOLLOWED = "followed";
     public static final String MISSING = "missing";
+    public static final String UNRELATED = "unrelated";
 
     /**
-     * @param refused null when switched; otherwise DIRTY, FOLLOWED or MISSING
+     * @param refused null when switched; otherwise DIRTY, FOLLOWED, MISSING or UNRELATED
      * @param files   the uncommitted paths when DIRTY
      * @param branch  the local branch now checked out (when switched)
      */
@@ -73,6 +74,16 @@ public final class BranchSwitch {
                     + " back to it. Change or turn it off in " + whereToChange + " first.", List.of());
         }
 
+        // A gateway checkout of a branch with no history in common replaces every config file at
+        // once: Ignition then deletes each resource the branch lacks, with files nothing versioned
+        // (users.json, config/local certificates) that switching back does not restore. Join remote
+        // history is the way to take on another gateway's branch.
+        if (gateway && unrelated(repo, exists ? Constants.R_HEADS + local : Constants.R_REMOTES + target)) {
+            return refuse(UNRELATED, "'" + local + "' shares no history with this gateway's branch. Switching"
+                    + " would replace the whole configuration and Ignition would delete what the branch lacks."
+                    + " Use Join remote history to take on another gateway's branch.", List.of());
+        }
+
         // Config's own pending changes are committed, not refused: it auto-commits anyway.
         if (gateway && commitConfig != null) {
             commitConfig.run();
@@ -100,6 +111,21 @@ public final class BranchSwitch {
                 .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK).setStartPoint(target).call();
         return new Result(null, "Switched to '" + local + "' (new, tracking " + target + ").", List.of(),
                 local, true);
+    }
+
+    /** True when HEAD and {@code ref} both exist and have no common ancestor. */
+    private static boolean unrelated(Repository repo, String ref) throws java.io.IOException {
+        org.eclipse.jgit.lib.ObjectId head = repo.resolve(Constants.HEAD);
+        org.eclipse.jgit.lib.Ref r = repo.exactRef(ref);
+        if (head == null || r == null || r.getObjectId() == null) {
+            return false;
+        }
+        try (org.eclipse.jgit.revwalk.RevWalk walk = new org.eclipse.jgit.revwalk.RevWalk(repo)) {
+            walk.setRevFilter(org.eclipse.jgit.revwalk.filter.RevFilter.MERGE_BASE);
+            walk.markStart(walk.parseCommit(head));
+            walk.markStart(walk.parseCommit(r.getObjectId()));
+            return walk.next() == null;
+        }
     }
 
     /** "origin/x" is local "x" when origin is a remote; anything else is already a local name. */

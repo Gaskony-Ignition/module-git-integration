@@ -151,4 +151,43 @@ class BranchSwitchTest {
         assertThat(refused.files()).containsExactly("projects/Alpha/p.txt");
         assertThat(work.getRepository().getBranch()).isEqualTo("main");
     }
+
+    /** An orphan branch on the remote, as one cut from an empty repository: no config at all. */
+    private void pushOrphan(String name) throws Exception {
+        Path seed = tmp.resolve("orphan");
+        try (Git s = Git.init().setDirectory(seed.toFile()).setInitialBranch(name).call()) {
+            commit(s, seed, "README.md", "nothing here");
+            s.remoteAdd().setName("origin").setUri(new org.eclipse.jgit.transport.URIish(
+                    tmp.resolve("remote.git").toUri().toString())).call();
+            s.push().setRemote("origin").setRefSpecs(new RefSpec(name)).call();
+        }
+        work.fetch().setRemote("origin").call();
+    }
+
+    @Test
+    void theGatewayRefusesABranchWithNoHistoryInCommonAndKeepsItsFiles() throws Exception {
+        pushOrphan("empty");
+        BranchSwitch.Result r = BranchSwitch.switchTo(work, "origin/empty", null, "x", true, DIRTY, null);
+        assertThat(r.ok()).isFalse();
+        assertThat(r.refused()).isEqualTo(BranchSwitch.UNRELATED);
+        assertThat(r.message()).contains("Join remote history");
+        assertThat(work.getRepository().getBranch()).isEqualTo("main");
+        assertThat(dir().resolve("config/a.txt")).exists();
+        assertThat(work.getRepository().exactRef("refs/heads/empty")).isNull();
+    }
+
+    @Test
+    void aProjectRepositoryMaySwitchToAnUnrelatedBranch() throws Exception {
+        pushOrphan("empty");
+        BranchSwitch.Result r = BranchSwitch.switchTo(work, "origin/empty", null, "x", false, DIRTY, null);
+        assertThat(r.ok()).isTrue();
+        assertThat(work.getRepository().getBranch()).isEqualTo("empty");
+    }
+
+    @Test
+    void theGatewaySwitchesToARelatedBranch() throws Exception {
+        BranchSwitch.Result r = BranchSwitch.switchTo(work, "origin/release", null, "x", true, DIRTY, null);
+        assertThat(r.ok()).isTrue();
+        assertThat(work.getRepository().getBranch()).isEqualTo("release");
+    }
 }

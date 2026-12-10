@@ -477,6 +477,24 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(got, `branch=${branchOf()}`);
     });
 
+    await check('Branches › Check out a branch with no history in common is refused and deletes nothing', async () => {
+      // As a branch cut from an empty remote: switching the gateway to it made Ignition delete
+      // every resource and the never-versioned users.json and config/local with them.
+      const users = 'config/resources/core/ignition/user-source/default/users.json';
+      const before = { users: onDisk(users), local: onDisk('config/local'), head: head() };
+      remoteCommit('dev', 'gateway', 'git checkout -q --orphan web-orphan && git rm -rqf . && echo o > README.md && git add -A && git commit -qm "web orphan"', 'git push -q origin web-orphan');
+      await api('POST', '/config-fetch', {});
+      await open('Branches');
+      await button('Check out', row('web-orphan')).click();
+      await confirm('Switch');
+      const refused = await pg.getByText(/shares no history/).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+      const after = { users: onDisk(users), local: onDisk('config/local'), head: head(), branch: branchOf() };
+      rsh(`git -C ${D}/dev/gateway.git branch -qD web-orphan`);
+      await api('POST', '/config-fetch', {});
+      return pass(refused && before.users && before.local && after.users && after.local
+        && after.head === before.head && after.branch === 'main', `before=${JSON.stringify(before)} after=${JSON.stringify(after)} ${await toastText()}`);
+    });
+
     await check('Branches › Delete a merged branch', async () => {
       cgit('.', 'branch -f web-merged HEAD');
       await open('Branches');
