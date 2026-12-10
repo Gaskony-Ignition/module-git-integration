@@ -50,7 +50,7 @@ project and loads it (Separate layout).
 
 ![A project's drawer, Delivery tab](docs/images/versioning-project-drawer.png)
 
-**Credentials** shows, for each repository credential, when its token expires,
+**Credentials** shows, for each of your own repository credentials, when its token expires,
 what it is allowed to touch, and which projects it can read or push. The host is
 asked on save, daily and on **Check**, since a token carries none of it. A
 classic token reaches every repository its account can, and is flagged for it.
@@ -77,7 +77,8 @@ Sync state and Match remote: [docs/SYNC.md](docs/SYNC.md).
 **In the Designer** — clone or initialise a project repository, manage remotes
 and credentials, commit from a dockable panel with per-resource selection, amend
 the last commit, browse history and diffs, switch and clean up branches, and
-push or pull. A pull, checkout, revert or merge abort is refused while the
+push or pull. Force push is a force with lease: it refuses when the remote branch
+moved since the last fetch. A pull, checkout, revert or merge abort is refused while the
 Designer has unsaved edits, even one open in an editor tab, listing them; a merge left open (the Designer closed
 mid-conflict) can be finished or aborted later, from the Designer or the page's
 **Merge in progress** header.
@@ -122,9 +123,7 @@ project deliveries and credentials have the same menu. Only the policy is
 versioned, so a Prod override written on Dev travels with the branch. For a
 stricter site, **Only deliver commits merged on GitHub** makes every delivery
 refuse a branch tip that GitHub did not sign (a pull request merged on GitHub).
-Pushes, pulls, deliveries, branch and layout switches, restores, reverts, remote, policy,
-credential and override changes each write one row to the gateway's audit profile, from the
-gateway page or a Designer (with the Designer's host).
+Each essential action writes one row to the gateway's audit profile.
 [docs/MODES.md](docs/MODES.md) has the setup.
 
 ![The Policy tab: the gateway's settings page](docs/images/versioning-policy.png)
