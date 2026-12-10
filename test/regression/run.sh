@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regression suite for Git Integration on a throwaway gateway. See docs/TESTING.md.
-#   test/regression/run.sh <rig-name> [--only <phase>[,<phase>]] [--keep]
+#   test/regression/run.sh <rig-name> [--only <phase>[,<phase>]] [--keep]   (oci rig only)
 #   test/regression/run.sh --local [PORT]  [--only ...] [--keep]
 # A rig name takes rig-<name> if it exists, else schedules it. --local starts a stock
 # inductiveautomation/ignition container gitreg-local on this machine (port 8097 by default).
@@ -106,15 +106,15 @@ if [ -n "$LOCAL" ]; then
   fi
   GW_PASS=$(cat "$ST/admin")
 else
-  if ! "$RIG" pass "$NAME" >/dev/null 2>&1; then "$RIG" up "$NAME" --wait 300; fresh=1; fi
+  # oci only: the git servers run on the gateway's own host, and win's rig commands run on this
+  # machine (DOCKER_HOST), not beside its containers.
+  if ! "$RIG" pass "$NAME" >/dev/null 2>&1; then "$RIG" up "$NAME" --rig oci --wait 300; fresh=1; fi
   RIGNAME=$(cat "$HOME/.cache/rig/$NAME.rig")
   trap cleanup EXIT INT TERM
-  var=RIG_HOST_$RIGNAME
-  case $RIGNAME in xcp) RHOST=${!var:-nigel@10.60.9.164} ;; esac
-  case $RIGNAME in esxi) RHOST=${!var:-nigel@10.60.9.197} ;; esac
-  LANIP=${RHOST#*@}
-  SLOT=$("$RIG" sh --rig "$RIGNAME" "docker inspect -f '{{index .Config.Labels \"rig.slot\"}}' $CONTAINER")
-  GW_URL=http://$LANIP:810$SLOT
+  [ "$RIGNAME" = oci ] || { echo "rig-$NAME is on $RIGNAME; rig mode needs the oci rig (or use --local)" >&2; exit 2; }
+  LANIP=$("$RIG" sh --rig oci "hostname -I | awk '{print \$1}'")
+  SLOT=$("$RIG" sh --rig oci "docker inspect -f '{{index .Config.Labels \"rig.slot\"}}' $CONTAINER")
+  GW_URL=http://127.0.0.1:812$SLOT   # the ssh forward `rig up` opened
   PORT=$((9400 + SLOT * 10))
   GW_PASS=$("$RIG" pass "$NAME")
 fi

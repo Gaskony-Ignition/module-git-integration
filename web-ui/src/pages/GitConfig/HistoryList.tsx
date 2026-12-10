@@ -91,7 +91,11 @@ const HistoryList = () => {
   const hasMore = older.length > 0 ? olderMore : !!data?.hasMore;
   const [restore, { isLoading: restoring }] = useRestoreMutation();
   const toasts = useToastNotifications();
-  const [, setQuery] = useState("");
+  // The grid filters nothing itself: it hands its search box to us as "?…&search=<text>".
+  const [query, setQuery] = useState("");
+  const search = (
+    new URLSearchParams(query.replace(/^\?/, "")).get("search") ?? ""
+  ).toLowerCase();
   const [confirm, setConfirm] = useState<{
     hash: string;
     shortHash: string;
@@ -111,14 +115,28 @@ const HistoryList = () => {
     }));
   }, [data, older]);
 
+  const shown = useMemo(
+    () =>
+      search
+        ? commits.filter((c) =>
+            [c.shortHash, c.hash, c.author, c.date, c.message].some((v) =>
+              String(v ?? "")
+                .toLowerCase()
+                .includes(search),
+            ),
+          )
+        : commits,
+    [commits, search],
+  );
+
   const pagination = useMemo(
     () => ({
-      matching: commits.length,
-      total: commits.length,
-      limit: Math.max(commits.length, 1),
+      matching: shown.length,
+      total: shown.length,
+      limit: Math.max(shown.length, 1),
       offset: 0,
     }),
-    [commits],
+    [shown],
   );
 
   // Stable identities so re-renders (restore dialog, real data changes) don't reset the grid.
@@ -176,7 +194,7 @@ const HistoryList = () => {
           id="git-config-history"
           itemName="Commit"
           columnDefs={COLUMNS}
-          data={commits}
+          data={shown}
           uniqueDataKey="hash"
           globalSearch
           denseRows

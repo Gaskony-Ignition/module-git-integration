@@ -1983,7 +1983,11 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     private Object handleRemoveRemote(RequestContext req, HttpServletResponse resp) {
         try {
-            ConfigSync.save(ConfigSync.MODE_OFF, "", ConfigSync.DEFAULT_INTERVAL_SECONDS);
+            // The delivery setting lives in the repository: with none (a remote kept after Delete
+            // versioning) there is nothing to turn off, and the remote must still be removable.
+            if (DataDirGitManager.isInitialized()) {
+                ConfigSync.save(ConfigSync.MODE_OFF, "", ConfigSync.DEFAULT_INTERVAL_SECONDS);
+            }
             DataDirGitManager.removeRemote();
             DataDirGitManager.commitAllIfDirty("Remove config repository remote");
             return ok();

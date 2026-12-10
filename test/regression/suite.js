@@ -1,5 +1,6 @@
 // Git Integration regression checks, run by run.sh against one rig gateway. Phases run in order
 // (sep1 → comb → sep2 → sep3 → audit → merged → modes; ONLY=comma list picks some) and each check is one PASS/FAIL row.
+// `web` (web.js, the Versioning page in a browser) is not in that list: run it alone on a fresh gateway.
 // Env from run.sh: GW_URL GW_PASS CONTAINER LOCAL RIG_TOOL RIG_NAME RIG_RIG GIT_PORT LANIP W_PW R_PW STATE_DIR.
 const path = require('path');
 const fs = require('fs');
@@ -1336,6 +1337,9 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
   });
 }
 
+const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, CODE, api, plat, call, ok, check, pass, until, sleep, rsh, cgit,
+  dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, ctx: () => ctx, setPhase: (p) => { phase = p; } });
+
 (async () => {
   await login();
   measureSkew();
@@ -1347,11 +1351,11 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
       if (c.type === 'HTTPS' && /reader$/.test(c.label) && !credId.reader) credId.reader = c.id;
     }
   }
-  if (!E.RUNNER_TOKEN && !want.includes('sep1')) {
+  if (!E.RUNNER_TOKEN && !want.includes('sep1') && want.some((w) => w !== 'web')) {
     const t = await api('POST', '/runner', { enabled: true, generateToken: true });
     E.RUNNER_TOKEN = t.json.token;
   }
-  for (const [n, f] of [['sep1', sep1], ['comb', comb], ['sep2', sep2], ['sep3', sep3], ['audit', audit], ['merged', merged], ['modes', modes], ['sync', sync]]) {
+  for (const [n, f] of [['sep1', sep1], ['comb', comb], ['sep2', sep2], ['sep3', sep3], ['audit', audit], ['merged', merged], ['modes', modes], ['sync', sync], ['web', web]]) {
     if (want.includes(n)) {
       try { await f(); } catch (e) { rows.push({ phase: n, name: 'phase aborted', res: 'FAIL', detail: e.message.slice(0, 300) }); console.log('FAIL phase ' + n + ': ' + e.message); }
     }
