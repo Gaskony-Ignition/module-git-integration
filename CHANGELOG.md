@@ -3,6 +3,37 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.9.0] - 2026-12-10
+
+### Added
+- **Match remote** (Versioning page header): makes the checked-out branch the same as the remote's,
+  for a gateway that is ahead of a protected `main` and cannot push. It lists the commits and
+  uncommitted changes it would discard (or says the files are identical and only the history
+  differs) and asks first. It never pushes.
+- **Protected branches** (Branches tab): branches that need a pull request. The gateway does not
+  auto-commit onto them; its changes stay pending until you switch to another branch (they carry
+  across, and are committed there). Pull only fast-forwards them, and says why when it cannot.
+  Empty by default, so nothing changes until it is set.
+- Branches that exist only on the remote are listed with a **Check out** button, which makes a
+  local tracking branch. The "Update from" menu is now "Merge into <branch> from", and its help says
+  it is a merge, not a switch.
+- **Remote sync** asks first, saying what it pushes ("2 commits, after committing 1 pending change"),
+  and that it never force-pushes.
+- The header shows ahead and behind separately (↑ ↓) with a tooltip, and the number of changes the
+  gateway has made that are not committed yet.
+
+### Changed
+- Remote sync commits changes still inside the auto-commit's quiet period before pushing, so it no
+  longer reports "Up to date" while a change waits.
+- Pull, when this gateway is ahead of the remote, says "Nothing to pull: this gateway is 3 commits
+  ahead of origin/main. Remote sync pushes them, or Match remote discards them."
+- After a branch switch the auto-commit waits 30 s (was 10 s) for the gateway to regenerate its
+  files before looking for changes.
+
+### Not done
+- Folding generated files (tag groups) into the commit of the action that caused them, and the
+  warning about changes to resource types Git ignore hides, are not in this release.
+
 ## [4.8.0] - 2026-12-10
 
 ### Changed

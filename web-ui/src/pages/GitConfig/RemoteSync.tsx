@@ -2,10 +2,12 @@ import React, { useState } from "react";
 import { SettingsGw, Refresh } from "@inductiveautomation/ignition-icons";
 import { Button, Modal, PageHeader, useToastNotifications } from "../../webui";
 import {
+  MatchRemoteResp,
   useAbortMergeMutation,
   useFetchConfigMutation,
   useSetBranchPruneMutation,
   useJoinConfigMutation,
+  useMatchRemoteMutation,
   usePullConfigMutation,
   useGetRemoteQuery,
   useGetStatusQuery,
@@ -40,12 +42,21 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
   const [join, { isLoading: joining }] = useJoinConfigMutation();
   const [confirmJoin, setConfirmJoin] = useState(false);
   const pullRefused = status?.policy?.refused?.["delivery:pull"];
+  const [matchRemote, { isLoading: matching }] = useMatchRemoteMutation();
+  const [matchPreview, setMatchPreview] = useState<MatchRemoteResp | null>(
+    null,
+  );
+  const [confirmPush, setConfirmPush] = useState(false);
   const [abortMerge, { isLoading: aborting }] = useAbortMergeMutation();
   const [confirmAbort, setConfirmAbort] = useState(false);
 
   const configured = !!(remote && remote.configured);
   const ahead = remote?.ahead ?? 0;
   const unsynced = configured && ahead > 0;
+  const behind = remote?.behind ?? 0;
+  const pending = remote?.pending ?? 0;
+
+  const pushSummary = `Pushes ${remote?.pushFrom ?? "this branch"} to origin/${remote?.pushTo ?? "the remote branch"}: ${ahead} commit${ahead === 1 ? "" : "s"}${pending > 0 ? `, after committing ${pending} pending change${pending === 1 ? "" : "s"}` : ""}.${behind > 0 ? ` The remote has ${behind} commit${behind === 1 ? "" : "s"} this gateway does not, so the push will be refused: Pull first.` : ""} It never force-pushes${remote?.autoCommitHeld ? ", and this branch is protected, so a host that requires pull requests will refuse it" : ""}.`;
 
   const headerActions = initialized ? (
     <div className="gitcfg-header-actions">
@@ -68,9 +79,15 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
       ) : null}
       {configured ? (
         <>
-          {unsynced ? (
-            <span className="gitcfg-sync-status gitcfg-sync-off">
-              {ahead} change{ahead === 1 ? "" : "s"} not synced
+          {unsynced || behind > 0 || pending > 0 ? (
+            <span
+              className="gitcfg-sync-status gitcfg-sync-off"
+              title={`↑ commits on this gateway's ${remote?.pushFrom ?? "branch"} that are not on ${remote?.pushTo ? `origin/${remote.pushTo}` : "the remote"}. ↓ commits on the remote this gateway does not have. Pending: changes the gateway has made that are not committed yet.${remote?.autoCommitHeld ? " This branch is protected, so they stay pending until you switch to another branch." : " They are committed a few seconds after the change, and Remote sync commits them first."}`}
+            >
+              ↑{ahead} ↓{behind}
+              {pending > 0
+                ? ` · ${pending} pending${remote?.autoCommitHeld ? " (held: protected branch)" : ", committing"}`
+                : ""}
             </span>
           ) : (
             <span className="gitcfg-sync-status gitcfg-sync-ok">
@@ -177,18 +194,28 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
                   : "Pull"}
             </Button>
           )}
+          {!remote?.unrelated ? (
+            <Button
+              colorClass="secondary"
+              disabled={matching || !!pullRefused || !!switchRefused}
+              title="Makes this gateway's branch the same as the remote's. Shows what it discards first. Never pushes."
+              onClick={() =>
+                matchRemote({ confirm: false })
+                  .unwrap()
+                  .then(setMatchPreview)
+                  .catch(
+                    errorToast(toasts, "Could not compare with the remote"),
+                  )
+              }
+            >
+              Match remote…
+            </Button>
+          ) : null}
           <Button
             colorClass={unsynced && !pushRefused ? "primary" : "secondary"}
             startIcon={<Refresh width={18} height={18} />}
             disabled={pushing || !!pushRefused}
-            onClick={() =>
-              push()
-                .unwrap()
-                .then((r) =>
-                  toasts.notifySuccess(`Pushed ${r.from} to ${r.to}`),
-                )
-                .catch(errorToast(toasts, "Remote sync failed"))
-            }
+            onClick={() => setConfirmPush(true)}
           >
             {pushing
               ? "Syncing…"
@@ -214,6 +241,88 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
       {initialized ? (
         <ConfigDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
       ) : null}
+      <Modal
+        open={confirmPush}
+        type="confirm"
+        title="Remote sync"
+        modalConfig={{
+          confirmationText: pushSummary,
+          primaryText: ahead + pending > 0 ? "Push" : "Push anyway",
+          secondaryText: "Cancel",
+        }}
+        onClose={() => setConfirmPush(false)}
+        onConfirm={() => {
+          setConfirmPush(false);
+          push()
+            .unwrap()
+            .then((r) => toasts.notifySuccess(`Pushed ${r.from} to ${r.to}`))
+            .catch(errorToast(toasts, "Remote sync failed"));
+        }}
+      />
+      <Modal
+        open={matchPreview !== null}
+        type="confirm"
+        title="Match remote"
+        modalConfig={{
+          confirmationText: (
+            <div className="gitcfg">
+              {matchPreview?.sameContents
+                ? `${matchPreview.local} has the same files as ${matchPreview.remote}; only the history differs. Matching moves it onto the remote's history.`
+                : `${matchPreview?.local} will be reset to ${matchPreview?.remote}: ${matchPreview?.differingFiles ?? 0} file(s) change.`}
+              {matchPreview?.ahead ? (
+                <>
+                  <p className="gitcfg-join-head">
+                    {matchPreview.ahead} commit
+                    {matchPreview.ahead === 1 ? "" : "s"} on this gateway, not
+                    on the remote, are discarded:
+                  </p>
+                  <ul>
+                    {(matchPreview.commits ?? []).map((c, i) => (
+                      <li key={i}>{c}</li>
+                    ))}
+                    {matchPreview.ahead >
+                    (matchPreview.commits?.length ?? 0) ? (
+                      <li>
+                        … and{" "}
+                        {matchPreview.ahead -
+                          (matchPreview.commits?.length ?? 0)}{" "}
+                        more
+                      </li>
+                    ) : null}
+                  </ul>
+                </>
+              ) : null}
+              {matchPreview?.uncommitted ? (
+                <p className="gitcfg-join-head">
+                  {matchPreview.uncommitted} uncommitted change
+                  {matchPreview.uncommitted === 1 ? "" : "s"} are discarded too.
+                </p>
+              ) : null}
+              <p>
+                The remote is not touched. The config is re-applied to the
+                running gateway.
+              </p>
+            </div>
+          ),
+          primaryText: "Match remote",
+          secondaryText: "Cancel",
+          warningGeneral: true,
+        }}
+        onClose={() => setMatchPreview(null)}
+        onConfirm={() => {
+          setMatchPreview(null);
+          matchRemote({ confirm: true })
+            .unwrap()
+            .then((r) =>
+              toasts.notifySuccess(
+                r.changed
+                  ? `Matched the remote: ${r.discardedCommits ?? 0} commit(s) discarded`
+                  : "Already the same as the remote",
+              ),
+            )
+            .catch(errorToast(toasts, "Match remote failed"));
+        }}
+      />
       <Modal
         open={confirmAbort}
         type="confirm"

@@ -18,6 +18,7 @@ import {
   useGetProjectsQuery,
   useGetRemoteQuery,
   useGetStatusQuery,
+  useSetProtectedBranchesMutation,
   useUpdateFromBranchMutation,
 } from "./GitConfig.service";
 import { HelpButton, SelectInput } from "./fields";
@@ -107,6 +108,49 @@ interface Props {
 
 // Read-only commit graph and branch list for one repository, plus a switch for admins. The lanes
 // come from the gateway, so this only draws.
+// Branches the gateway never auto-commits onto: changes made there stay pending until the user
+// switches to a branch of their own. Empty for a repository whose default branch is not protected.
+const ProtectedBranches = () => {
+  const { data: remote } = useGetRemoteQuery();
+  const [save, { isLoading }] = useSetProtectedBranchesMutation();
+  const toasts = useToastNotifications();
+  const [text, setText] = React.useState<string | null>(null);
+  const shown = text ?? remote?.protectedBranches ?? "";
+  return (
+    <span
+      className="gitcfg-check"
+      title="Branches that need a pull request. The gateway does not auto-commit onto them: its changes stay pending until you switch to another branch, and Pull only fast-forwards them. Comma separated; leave empty if none."
+    >
+      Protected branches
+      <input
+        type="text"
+        value={shown}
+        placeholder="none"
+        onChange={(e) => setText(e.target.value)}
+      />
+      <Button
+        colorClass="secondary"
+        disabled={
+          isLoading ||
+          text === null ||
+          text === (remote?.protectedBranches ?? "")
+        }
+        onClick={() =>
+          save({ branches: shown })
+            .unwrap()
+            .then(() => {
+              setText(null);
+              toasts.notifySuccess("Saved");
+            })
+            .catch(errorToast(toasts, "Could not save"))
+        }
+      >
+        Save
+      </Button>
+    </span>
+  );
+};
+
 const BranchesView = ({
   project,
   config,
@@ -296,6 +340,13 @@ const BranchesView = ({
     .filter((r) => r.type === "remote" && !/\/HEAD$/.test(r.name))
     .map((r) => r.name.replace(/^[^/]+\//, ""))
     .filter((n) => n !== g.branch);
+  // A branch that exists only on the remote has no local row to switch from.
+  const remoteOnly = g.refs.filter(
+    (r) =>
+      r.type === "remote" &&
+      !/\/HEAD$/.test(r.name) &&
+      !localNames.has(r.name.replace(/^[^/]+\//, "")),
+  );
   const defaultName = (g.defaultBase || "").replace(/^origin\//, "");
   const sourceChoice =
     updateSource ??
@@ -379,7 +430,7 @@ const BranchesView = ({
             {remoteBranches.length ? (
               <>
                 <SelectInput
-                  label={`Update ${g.branch} from`}
+                  label={`Merge into ${g.branch} from`}
                   value={sourceChoice}
                   values={remoteBranches.map((n) => ({
                     label: `origin/${n}`,
@@ -392,7 +443,7 @@ const BranchesView = ({
                   disabled={updating || !sourceChoice}
                   onClick={doUpdate}
                 >
-                  {updating ? "Updating…" : "Update from this branch"}
+                  {updating ? "Merging…" : "Merge this branch in"}
                 </Button>
               </>
             ) : (
@@ -417,6 +468,7 @@ const BranchesView = ({
                 </Button>
               </span>
             ) : null}
+            <ProtectedBranches />
             {prs?.error ? (
               <button
                 type="button"
@@ -436,12 +488,15 @@ const BranchesView = ({
           {helpOpen ? (
             <div className="gitcfg-hint">
               <p>
-                <strong>Update from</strong> merges the last fetched copy of
-                that branch into {g.branch}: a fast-forward when {g.branch} has
-                nothing of its own, otherwise a merge commit. Refused while
-                anything is uncommitted; a conflict changes nothing and lists
-                the files. Fetch first to see the latest. Pull, by contrast,
-                only merges the remote copy of {g.branch} itself.
+                <strong>Merge into {g.branch} from</strong> is not a branch
+                switcher: it merges the last fetched copy of that branch into{" "}
+                {g.branch}. To work on a branch that exists only on the remote,
+                use its Check out button in the list. The merge is: a
+                fast-forward when {g.branch} has nothing of its own, otherwise a
+                merge commit. Refused while anything is uncommitted; a conflict
+                changes nothing and lists the files. Fetch first to see the
+                latest. Pull, by contrast, only merges the remote copy of{" "}
+                {g.branch} itself.
               </p>
               <p>
                 <strong>merged</strong> means the branch is already in the
@@ -590,6 +645,42 @@ const BranchesView = ({
                           Delete
                         </Button>
                       ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+              {remoteOnly.map((r) => {
+                const c = g.commits.find((x) => x.sha === r.sha);
+                return (
+                  <tr key={r.name}>
+                    <td>
+                      <span className="gitcfg-proj-name">
+                        {r.name.replace(/^[^/]+\//, "")}
+                      </span>
+                      <span className="gitcfg-proj-title">{r.name}</span>
+                      <span className="gitcfg-badges">
+                        <Chip alt>remote only</Chip>
+                      </span>
+                    </td>
+                    <td>
+                      <span className="gitcfg-graph-subject">
+                        {c?.subject ?? ""}
+                      </span>
+                      <span className="gitcfg-proj-title">
+                        {c ? age(c.time) : ""}
+                      </span>
+                    </td>
+                    <td className="gitcfg-table-act">
+                      <Button
+                        colorClass="secondary"
+                        disabled={switching || !!switchRefused}
+                        title="Creates a local branch that tracks it and checks it out. Nothing is merged."
+                        onClick={() => setTarget(r.name)}
+                      >
+                        {switchRefused
+                          ? "Check out (not allowed by policy)"
+                          : "Check out"}
+                      </Button>
                     </td>
                   </tr>
                 );

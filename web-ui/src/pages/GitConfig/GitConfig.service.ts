@@ -147,10 +147,29 @@ export interface CredentialCheck {
     error?: string | null;
   }[];
 }
+export interface MatchRemoteResp {
+  ok: boolean;
+  changed?: boolean;
+  discardedCommits?: number;
+  discardedChanges?: number;
+  local?: string;
+  remote?: string;
+  ahead?: number;
+  behind?: number;
+  uncommitted?: number;
+  sameContents?: boolean;
+  differingFiles?: number;
+  commits?: string[];
+}
 export interface RemoteResp {
   configured: boolean;
   // Fetch also deletes merged local branches the remote no longer has (on unless turned off).
   pruneMergedOnFetch?: boolean;
+  // Changes made but not committed yet (inside the auto-commit's quiet period, or held on a
+  // protected branch), and the branches the gateway never auto-commits onto.
+  pending?: number;
+  autoCommitHeld?: boolean;
+  protectedBranches?: string;
   // Commits on the fetched remote branch not here; whether it shares no history (4.4.0).
   behind?: number;
   unrelated?: boolean;
@@ -508,6 +527,29 @@ export const gitConfigApi = baseApi.injectEndpoints({
     setBranchPrune: builder.mutation<{ ok: boolean }, { on: boolean }>({
       query: (body) => ({ url: `${BASE}/branch-prune`, method: "POST", body }),
       invalidatesTags: ["branches", "remote"],
+    }),
+    setProtectedBranches: builder.mutation<
+      { ok: boolean },
+      { branches: string }
+    >({
+      query: (body) => ({
+        url: `${BASE}/branch-protected`,
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: ["remote", "branches"],
+    }),
+    // confirm false: what Match remote would discard. true: do it.
+    matchRemote: builder.mutation<MatchRemoteResp, { confirm: boolean }>({
+      query: (body) => ({
+        url: `${BASE}/config-match-remote`,
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: (_r, _e, arg) =>
+        arg.confirm
+          ? ["remote", "history", "branches", "prs", "status", "events"]
+          : [],
     }),
     getBranchPrs: builder.query<BranchPrsResp, void>({
       query: () => `${BASE}/branch-prs`,
@@ -1051,6 +1093,8 @@ export const {
   useUpdateFromBranchMutation,
   useDeleteBranchMutation,
   useSetBranchPruneMutation,
+  useSetProtectedBranchesMutation,
+  useMatchRemoteMutation,
   useGetBranchPrsQuery,
   useSaveBranchPrsSettingsMutation,
   usePullConfigMutation,

@@ -558,6 +558,12 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/branch-prune").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrune).mount();
+        routes.newRoute("/config-match-remote").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleMatchRemote).mount();
+        routes.newRoute("/branch-protected").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleProtectedBranches).mount();
         routes.newRoute("/branch-prs-settings").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrsSettings).mount();
@@ -597,6 +603,75 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             o.addProperty("ahead", DataDirGitManager.aheadCount());
             o.addProperty("behind", r.behind());
             o.addProperty("unrelated", r.unrelated());
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /**
+     * Match remote: {@code confirm} false returns what it would discard; true does it. Never a push,
+     * so the remote is untouched.
+     */
+    private Object handleMatchRemote(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            boolean confirm = body != null && body.has("confirm") && body.get("confirm").getAsBoolean();
+            JsonObject o = new JsonObject();
+            if (!confirm) {
+                DataDirGitManager.MatchPreview p = DataDirGitManager.matchRemotePreview();
+                o.addProperty("ok", true);
+                o.addProperty("local", p.local());
+                o.addProperty("remote", p.remote());
+                o.addProperty("ahead", p.ahead());
+                o.addProperty("behind", p.behind());
+                o.addProperty("uncommitted", p.uncommitted());
+                o.addProperty("sameContents", p.sameContents());
+                o.addProperty("differingFiles", p.differingFiles());
+                JsonArray commits = new JsonArray();
+                p.commits().forEach(commits::add);
+                o.add("commits", commits);
+                return o.toString();
+            }
+            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote();
+            o.addProperty("ok", true);
+            o.addProperty("changed", r.changed());
+            o.addProperty("discardedCommits", r.discardedCommits());
+            o.addProperty("discardedChanges", r.discardedChanges());
+            if (r.changed()) {
+                String[] hb = DataDirGitManager.headAndBranch();
+                String msg = "Matched the remote: discarded " + r.discardedCommits() + " local commit(s) and "
+                        + r.discardedChanges() + " uncommitted change(s)";
+                GitEvents.fire(GitEvent.of(GitEvent.PULL).config().user(who).branch(hb[1]).commit(r.commit())
+                        .message(msg).files(r.files()).success());
+                GitAudit.record(GitAudit.PULL, who, null, hb[1], r.commit(), "match remote; " + msg);
+            }
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Branches that need a pull request: no auto-commit lands on them. */
+    private Object handleProtectedBranches(RequestContext req, HttpServletResponse resp) {
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            java.util.List<String> names = new java.util.ArrayList<>();
+            String raw = optString(body, "branches");
+            if (raw != null) {
+                for (String n : raw.split("[,\\s]+")) {
+                    if (!n.isBlank()) {
+                        if (!org.eclipse.jgit.lib.Repository.isValidRefName("refs/heads/" + n.trim())) {
+                            throw new IllegalArgumentException("'" + n.trim() + "' is not a valid branch name.");
+                        }
+                        names.add(n.trim());
+                    }
+                }
+            }
+            ConfigSync.setProtectedBranches(names);
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);
@@ -1401,9 +1476,11 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                     DataDirGitManager.refuseMidOperation();
                 }
                 ConfigAutoCommitter.hold(30_000);
+                // Pending changes on a protected branch are carried to the new one, not committed here.
+                boolean held = gateway && DataDirGitManager.autoCommitHeld();
                 try (org.eclipse.jgit.api.Git git = GitManager.getGit(root)) {
                     r = BranchSwitch.switchTo(git, branch, followed, where, gateway, DIRTY,
-                            () -> DataDirGitManager.commitAllIfDirty(
+                            held ? null : () -> DataDirGitManager.commitAllIfDirty(
                                     "Config changes before switching branch"));
                 }
             }
@@ -1423,7 +1500,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             // Only a real switch changes files; "already on it" must not rescan.
             if (!r.message().startsWith("Already")) {
                 if (gateway) {
-                    ConfigAutoCommitter.hold(10_000);
+                    // The gateway regenerates files for what the new branch brings back (tag groups for
+                    // a provider); let that settle before looking for changes.
+                    ConfigAutoCommitter.hold(30_000);
                     DataDirGitManager.applyConfigToRunningGateway();
                     if (!config) {
                         DataDirGitManager.applyProjects(null);
@@ -1606,6 +1685,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 String renameMaster = autoRenameMaster(GitManager.getDataFolderPath(), remote.getBranch(), null);
                 // Unsynced-commit count for the header sync indicator.
                 o.addProperty("ahead", DataDirGitManager.aheadCount());
+                // Changes the gateway made that the auto-commit has not committed yet, or is holding.
+                o.addProperty("pending", DataDirGitManager.getStatus().size());
+                o.addProperty("autoCommitHeld", DataDirGitManager.autoCommitHeld());
+                o.addProperty("protectedBranches", String.join(", ", ConfigSync.protectedBranches()));
                 DataDirGitManager.Relation rel = DataDirGitManager.relation();
                 o.addProperty("behind", rel.behind());
                 o.addProperty("unrelated", rel.unrelated());

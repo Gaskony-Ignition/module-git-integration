@@ -121,6 +121,46 @@ public final class ConfigSync {
         }
     }
 
+    /**
+     * Branches that need a pull request, so the gateway never auto-commits onto them: changes made
+     * there stay pending until the user switches to a branch of their choosing. Empty by default.
+     */
+    public static java.util.List<String> protectedBranches() {
+        if (!DataDirGitManager.isInitialized()) {
+            return java.util.List.of();
+        }
+        try {
+            FileBasedConfig c = config();
+            c.load();
+            String raw = c.getString(SECTION, "branches", "protected");
+            if (raw == null || raw.isBlank()) {
+                return java.util.List.of();
+            }
+            return java.util.Arrays.stream(raw.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        } catch (Exception e) {
+            logger.warn("Could not read the protected branches.", e);
+            return java.util.List.of();
+        }
+    }
+
+    public static void setProtectedBranches(java.util.List<String> names) {
+        if (!DataDirGitManager.isInitialized()) {
+            throw new RuntimeException("Config versioning is not initialised.");
+        }
+        try {
+            StoredConfig c = config();
+            c.load();
+            if (names.isEmpty()) {
+                c.unset(SECTION, "branches", "protected");
+            } else {
+                c.setString(SECTION, "branches", "protected", String.join(",", names));
+            }
+            c.save();
+        } catch (IOException | org.eclipse.jgit.errors.ConfigInvalidException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     /** Pull request lookup: provider ("github"), API base URL ("" = the provider's default), credential id (0 = the remote's own). */
     public record PrLookup(String provider, String apiBase, long credentialId) {}
 

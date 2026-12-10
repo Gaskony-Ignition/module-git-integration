@@ -407,6 +407,25 @@ public class DataDirGitManager {
     }
 
     /**
+     * True while the checked-out branch is one the Git policy lists as protected: the auto-committer
+     * leaves changes pending there, for the user to carry onto a branch of their own.
+     */
+    public static boolean autoCommitHeld() {
+        if (!isInitialized()) {
+            return false;
+        }
+        List<String> held = ConfigSync.protectedBranches();
+        if (held.isEmpty()) {
+            return false;
+        }
+        try (Git git = GitManager.getGit(dataDir())) {
+            return held.contains(git.getRepository().getBranch());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
      * Auto-commit path ({@link ConfigAutoCommitter}): commit all dirty config authored as the
      * gateway (its system name), or no-op on a clean tree (avoids empty commits when a change
      * batch was already covered, e.g. the scan after a restore). Committing does not change
@@ -816,6 +835,11 @@ public class DataDirGitManager {
         }
         String[] target = {"", remote.getBranch()};
         try {
+            // A change inside the auto-commit's quiet period is not a commit yet, and a push now
+            // would report "up to date" while it waits.
+            if (!autoCommitHeld()) {
+                commitAllIfDirty("Config changes before remote sync");
+            }
             target = doPush(remote);
             GitEvents.fire(GitEvent.of(GitEvent.PUSH).config()
                     .user(gatewayAuthor()).branch(target[1]).remote(remote.getUri())
@@ -1568,6 +1592,80 @@ public class DataDirGitManager {
         }
     }
 
+    /** What Match remote would do to the checked-out branch; {@code commits} are subjects, newest first. */
+    public record MatchPreview(String local, String remote, int ahead, int behind, List<String> commits,
+                               int uncommitted, boolean sameContents, int differingFiles) {}
+
+    /** Fetches the push branch and reports what Match remote would discard; changes nothing local. */
+    public static MatchPreview matchRemotePreview() {
+        GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
+        if (remote == null) {
+            throw new RuntimeException("No remote configured.");
+        }
+        synchronized (DATA_DIR_LOCK) {
+            try (Git git = GitManager.getGit(dataDir())) {
+                Repository repo = git.getRepository();
+                String local = repo.getBranch();
+                String branch = pushBranch(repo, remote);
+                FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
+                        .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
+                authOrigin(git, fetch, remote);
+                fetchBranch(fetch, branch);
+                ObjectId tip = repo.resolve(trackingRef(branch));
+                ObjectId head = repo.resolve(Constants.HEAD);
+                if (tip == null) {
+                    throw new RuntimeException(PullGuard.missingBranch(branch, ORIGIN));
+                }
+                List<String> subjects = new ArrayList<>();
+                int ahead = 0;
+                boolean same = false;
+                try (RevWalk walk = new RevWalk(repo)) {
+                    if (head != null) {
+                        walk.markStart(walk.parseCommit(head));
+                        walk.markUninteresting(walk.parseCommit(tip));
+                        for (RevCommit c : walk) {
+                            ahead++;
+                            if (subjects.size() < 20) {
+                                subjects.add(c.getShortMessage());
+                            }
+                        }
+                        same = walk.parseCommit(head).getTree().equals(walk.parseCommit(tip).getTree());
+                    }
+                }
+                int behind = head == null ? 0 : commitsNotIn(repo, tip, head);
+                int uncommitted = (int) IgnitionReformat.realChanges(repo, git.status().call()).stream()
+                        .filter(p -> !isNestedRepo(p)).count();
+                return new MatchPreview(local, ORIGIN + "/" + branch, ahead, behind, subjects, uncommitted, same,
+                        same ? 0 : changedBetween(repo, head, tip).size());
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+            }
+        }
+    }
+
+    /** Match remote: the checked-out branch becomes the remote's {@code pushTo} branch, exactly. */
+    public static ReplaceResult matchRemote() {
+        GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
+        if (remote == null) {
+            throw new RuntimeException("No remote configured.");
+        }
+        PolicyGate.checkDelivery("pull");
+        String local;
+        String branch;
+        synchronized (DATA_DIR_LOCK) {
+            refuseMidOperation();
+            try (Git git = GitManager.getGit(dataDir())) {
+                local = git.getRepository().getBranch();
+                branch = pushBranch(git.getRepository(), remote);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        }
+        return replaceFromBranch(local, branch, true);
+    }
+
     /** Outcome of one {@link #replaceFromBranch} run. {@code commit} is empty when nothing was done. */
     public record ReplaceResult(boolean changed, String commit, int discardedCommits,
                                 int discardedChanges, List<String> files, boolean rolledBack,
@@ -1597,6 +1695,15 @@ public class DataDirGitManager {
      * {@link #updateFromRemote()}).
      */
     public static ReplaceResult replaceFromBranch(String branch) {
+        return replaceFromBranch(branch, branch, false);
+    }
+
+    /**
+     * {@code localName}: the local branch to point at the remote's {@code branch}. {@code manual}: a
+     * person asked (Match remote), so the "merged on GitHub" delivery check does not apply and a
+     * gateway that is ahead with an identical tree is still reset.
+     */
+    public static ReplaceResult replaceFromBranch(String localName, String branch, boolean manual) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote is configured to follow.");
@@ -1627,7 +1734,7 @@ public class DataDirGitManager {
                 }
                 ObjectId head = repo.resolve(Constants.HEAD);
                 ObjectId applied = repo.resolve(SYNCED_REF);
-                if (!tip.equals(applied)) {
+                if (!manual && !tip.equals(applied)) {
                     String notMerged = GitHubMerged.refusal(repo, tip, remote.getUri());
                     if (notMerged != null) {
                         return ReplaceResult.refused(notMerged, GitHubMerged.firstRefusal("config", tip));
@@ -1636,7 +1743,7 @@ public class DataDirGitManager {
 
                 try (RevWalk walk = new RevWalk(repo)) {
                     RevCommit tipCommit = walk.parseCommit(tip);
-                    if (tip.equals(applied) && head != null
+                    if (tip.equals(applied) && head != null && (!manual || head.equals(tip))
                             && walk.parseCommit(head).getTree().equals(tipCommit.getTree())) {
                         return new ReplaceResult(false, "", 0, 0, List.of(), false);
                     }
@@ -1665,8 +1772,9 @@ public class DataDirGitManager {
                     // Hold the auto-committer first: it must not commit the rescan's own events, or
                     // a local commit lands on top of the tip just applied.
                     ConfigAutoCommitter.hold(30_000);
-                    git.branchCreate().setName(branch).setStartPoint(tip.name()).setForce(true).call();
-                    repo.updateRef(Constants.HEAD).link("refs/heads/" + branch);
+                    git.branchCreate().setName(localName).setStartPoint(tip.name()).setForce(true).call();
+                    repo.updateRef(Constants.HEAD).link("refs/heads/" + localName);
+                    ProjectScope.setUpstream(repo, ORIGIN, branch);
                     git.reset().setMode(ResetCommand.ResetType.HARD).setRef(tip.name()).call();
                     // Combined: a project that exists only on this gateway is not the branch's to
                     // delete; it stays, and the Logs tab says so.
@@ -1850,7 +1958,13 @@ public class DataDirGitManager {
                             + busy.substring(1) + " Not pulling.");
                 }
                 Status status = git.status().call();
-                Set<String> edits = IgnitionReformat.realChanges(repo, status);
+                Set<String> edits = new HashSet<>(IgnitionReformat.realChanges(repo, status));
+                // On a protected branch pending config is the user's to carry elsewhere; a
+                // fast-forward leaves it alone, or git refuses it if the same file changed.
+                boolean ffOnly = !delivery && ConfigSync.protectedBranches().contains(branch);
+                if (ffOnly) {
+                    edits.removeIf(p -> p.startsWith("config/"));
+                }
                 if (!edits.isEmpty()) {
                     return new PullResult(false, "", new ArrayList<>(edits), "local changes present ("
                             + edits.size() + " uncommitted: " + String.join(", ", edits.stream().sorted().limit(10).toList())
@@ -1892,8 +2006,21 @@ public class DataDirGitManager {
                     if (!tip.equals(local)) {
                         try (RevWalk walk = new RevWalk(repo)) {
                             if (local != null && walk.isMergedInto(walk.parseCommit(tip), walk.parseCommit(local))) {
-                                return new PullResult(false, "", List.of(), "remote branch is behind this"
-                                        + " gateway; not applied (Sync — replace follows it)");
+                                if (delivery) {
+                                    return new PullResult(false, "", List.of(), "remote branch is behind this"
+                                            + " gateway; not applied (Sync — replace follows it)");
+                                }
+                                int n = commitsNotIn(repo, local, tip);
+                                return new PullResult(false, "", List.of(), "Nothing to pull: this gateway is "
+                                        + n + " commit" + (n == 1 ? "" : "s") + " ahead of " + ORIGIN + "/" + branch
+                                        + ". Remote sync pushes them, or Match remote discards them.");
+                            }
+                            if (ffOnly && local != null && !walk.isMergedInto(walk.parseCommit(local), walk.parseCommit(tip))) {
+                                int n = commitsNotIn(repo, local, tip);
+                                return new PullResult(false, "", List.of(), "'" + branch + "' is protected, so Pull"
+                                        + " only fast-forwards, and this gateway has " + n + " commit"
+                                        + (n == 1 ? "" : "s") + " " + ORIGIN + "/" + branch + " does not. Match remote"
+                                        + " makes this branch the same as the remote, discarding them.");
                             }
                         }
                         Set<String> untracked = new HashSet<>(git.status().call().getUntracked());
@@ -1927,6 +2054,19 @@ public class DataDirGitManager {
                 logger.error("Gateway pull failed", e);
                 throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
             }
+        }
+    }
+
+    /** Commits reachable from {@code from} but not from {@code excluding}. */
+    private static int commitsNotIn(Repository repo, ObjectId from, ObjectId excluding) throws java.io.IOException {
+        try (RevWalk walk = new RevWalk(repo)) {
+            walk.markStart(walk.parseCommit(from));
+            walk.markUninteresting(walk.parseCommit(excluding));
+            int n = 0;
+            for (RevCommit ignored : walk) {
+                n++;
+            }
+            return n;
         }
     }
 

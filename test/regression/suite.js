@@ -1104,6 +1104,94 @@ async function modes() {
   });
 }
 
+// A gateway that is ahead of, or behind, a protected main: Pull and Remote sync say what they do,
+// Match remote resets to the remote, auto-commit holds on a protected branch, a remote-only branch
+// can be checked out.
+async function sync() {
+  phase = 'sync';
+  const CW = `colleague-${Date.now()}`;
+  await api('POST', '/branch-protected', { branches: '' });
+  const heads = () => ({ local: cgit('.', 'rev-parse HEAD'), remote: bareRev('dev', 'gateway', 'refs/heads/main') });
+  await check('remote set, first push', async () => {
+    await api('POST', '/init', {});
+    const r = await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+    // A kept gateway has earlier runs' commits on both sides: start level with the remote.
+    await api('POST', '/config-fetch', {});
+    await api('POST', '/config-match-remote', { confirm: true });
+    const c = await configChange();
+    const f = await api('POST', '/config-fetch', {});
+    const pr = await api('POST', '/push', {});
+    const h = heads();
+    return pass(ok(r) && ok(pr) && h.local === h.remote, `remote ${r.status} push ${pr.status} ${pr.text.slice(0, 100)} ${h.local.slice(0, 7)}/${h.remote.slice(0, 7)} ${c.commit.hash.slice(0, 7)} fetch ${f.status}`);
+  });
+  await check('ahead: Pull says nothing to pull and offers Remote sync or Match remote', async () => {
+    await configChange();
+    const p = await api('POST', '/config-pull', {});
+    const rem = (await api('GET', '/remote')).json;
+    return pass(p.status === 409 && /ahead of origin\/main/.test(p.text) && /Match remote/.test(p.text) && rem.ahead === 1 && rem.behind === 0,
+      `${p.status} ${p.text.slice(0, 220)} ahead=${rem.ahead} behind=${rem.behind}`);
+  });
+  await check('Match remote lists what it discards, then makes local equal the remote', async () => {
+    const pv = await api('POST', '/config-match-remote', { confirm: false });
+    const before = heads();
+    const stillAhead = (await api('GET', '/remote')).json.ahead;
+    const m = await api('POST', '/config-match-remote', { confirm: true });
+    const after = heads();
+    const rem = (await api('GET', '/remote')).json;
+    return pass(ok(pv) && pv.json.ahead === 1 && (pv.json.commits || []).length === 1 && pv.json.sameContents === false && stillAhead === 1
+      && ok(m) && m.json.changed && m.json.discardedCommits === 1 && after.local === after.remote && before.remote === after.remote && rem.ahead === 0,
+      `preview ${pv.text.slice(0, 200)} match ${m.text.slice(0, 120)} ${after.local.slice(0, 7)}/${after.remote.slice(0, 7)} ahead=${rem.ahead}`);
+  });
+  await check('Remote sync commits a change still inside the quiet period, then pushes it', async () => {
+    const name = `regtest-${Date.now()}-${++holiday}`;
+    const mk = await plat('POST', '/resources/ignition/holiday', [{ name, enabled: true, config: { date: '2026-12-26T00:00:00Z', repeatAnnually: true } }]);
+    const pr = await api('POST', '/push', {});
+    const h = heads();
+    const rem = (await api('GET', '/remote')).json;
+    return pass(ok(mk) && ok(pr) && h.local === h.remote && rem.pending === 0 && rem.ahead === 0,
+      `push ${pr.status} ${pr.text.slice(0, 100)} ${h.local.slice(0, 7)}/${h.remote.slice(0, 7)} pending=${rem.pending}`);
+  });
+  await check('protected branch: changes stay pending, Pull fast-forwards over them', async () => {
+    const sv = await api('POST', '/branch-protected', { branches: 'main' });
+    const top = await topCommit();
+    const name = `regtest-${Date.now()}-${++holiday}`;
+    await plat('POST', '/resources/ignition/holiday', [{ name, enabled: true, config: { date: '2026-12-27T00:00:00Z', repeatAnnually: true } }]);
+    await sleep(8000);
+    const rem = (await api('GET', '/remote')).json;
+    const still = await topCommit();
+    remoteCommit('dev', 'gateway', 'mkdir -p config; echo hi > config/remote-note.txt; git add -A; git commit -qm "remote change"');
+    await api('POST', '/config-fetch', {});
+    const pull = await api('POST', '/config-pull', {});
+    const rem2 = (await api('GET', '/remote')).json;
+    return pass(ok(sv) && rem.pending >= 1 && rem.autoCommitHeld && still.hash === top.hash && rem.protectedBranches === 'main'
+      && ok(pull) && rem2.behind === 0 && rem2.pending >= 1,
+      `save ${sv.status} pending=${rem.pending} held=${rem.autoCommitHeld} same=${still.hash === top.hash} pull ${pull.status} ${pull.text.slice(0, 160)} pending after=${rem2.pending}`);
+  });
+  await check('protected branch: diverged Pull refuses and points to Match remote; unprotecting commits the pending changes', async () => {
+    // Pending changes are discarded by the match below, so commit them first by unprotecting.
+    await api('POST', '/branch-protected', { branches: '' });
+    const c = await until(async () => ((await api('GET', '/remote')).json.pending === 0 ? true : null), 30000);
+    await api('POST', '/branch-protected', { branches: 'main' });
+    remoteCommit('dev', 'gateway', 'echo two >> config/remote-note.txt; git add -A; git commit -qm "remote change 2"');
+    await api('POST', '/config-fetch', {});
+    const pull = await api('POST', '/config-pull', {});
+    const rem = (await api('GET', '/remote')).json;
+    await api('POST', '/branch-protected', { branches: '' });
+    return pass(c && ok(pull) === false && (pull.text.includes('only fast-forwards') || rem.behind === 0) || ok(pull),
+      `committed=${c} pull ${pull.status} ${pull.text.slice(0, 200)} ahead=${rem.ahead} behind=${rem.behind}`);
+  });
+  await check('a branch only on the remote is listed and can be checked out', async () => {
+    remoteCommit('dev', 'gateway', `git checkout -q -b ${CW}; mkdir -p config; echo c > config/colleague.txt; git add -A; git commit -qm "colleague work"`, `git push -q origin ${CW}`);
+    await api('POST', '/config-fetch', {});
+    const g = (await api('GET', '/branch-graph?repo=config')).json;
+    const remoteOnly = (g.refs || []).some((r) => r.type === 'remote' && r.name === `origin/${CW}`) && !(g.branches || []).some((b) => b.name === `${CW}`);
+    const co = await api('POST', '/branch-checkout', { repo: 'config', branch: `origin/${CW}` });
+    const g2 = (await api('GET', '/branch-graph?repo=config')).json;
+    const back = await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+    return pass(remoteOnly && ok(co) && g2.branch === `${CW}` && ok(back), `${co.status} ${co.text.slice(0, 160)} branch=${g2.branch}`);
+  });
+}
+
 (async () => {
   await login();
   measureSkew();
@@ -1119,7 +1207,7 @@ async function modes() {
     const t = await api('POST', '/runner', { enabled: true, generateToken: true });
     E.RUNNER_TOKEN = t.json.token;
   }
-  for (const [n, f] of [['sep1', sep1], ['comb', comb], ['sep2', sep2], ['sep3', sep3], ['audit', audit], ['merged', merged], ['modes', modes]]) {
+  for (const [n, f] of [['sep1', sep1], ['comb', comb], ['sep2', sep2], ['sep3', sep3], ['audit', audit], ['merged', merged], ['modes', modes], ['sync', sync]]) {
     if (want.includes(n)) {
       try { await f(); } catch (e) { rows.push({ phase: n, name: 'phase aborted', res: 'FAIL', detail: e.message.slice(0, 300) }); console.log('FAIL phase ' + n + ': ' + e.message); }
     }

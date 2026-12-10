@@ -123,6 +123,10 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
             if (!DataDirGitManager.isInitialized()) {
                 return;
             }
+            if (DataDirGitManager.autoCommitHeld()) {
+                // A protected branch: changes stay pending until a branch of the user's choosing.
+                return;
+            }
             List<DataDirGitManager.ConfigChange> status = DataDirGitManager.getStatus();
             if (status.isEmpty()) {
                 return;
