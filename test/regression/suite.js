@@ -1,6 +1,6 @@
 // Git Integration regression checks, run by run.sh against one rig gateway. Phases run in order
-// (sep1 → comb → sep2 → sep3 → audit → merged → modes; ONLY=comma list picks some) and each check is one PASS/FAIL row.
-// `web` (web.js, the Versioning page in a browser) is not in that list: run it alone on a fresh gateway.
+// (sep1 → comb → sep2 → sep3 → audit → merged → modes → sync → web; ONLY=comma list picks some) and each check is one PASS/FAIL row.
+// `web` (web.js, the Versioning page in a browser) starts by clearing the gateway's versioning, so it also runs alone: --only web.
 // Env from run.sh: GW_URL GW_PASS CONTAINER LOCAL RIG_TOOL RIG_NAME RIG_RIG GIT_PORT LANIP W_PW R_PW STATE_DIR.
 const path = require('path');
 const fs = require('fs');
@@ -1343,7 +1343,7 @@ const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, CODE, api, plat, call
 (async () => {
   await login();
   measureSkew();
-  const want = (E.ONLY || 'sep1,comb,sep2,sep3,audit,merged,modes').split(',');
+  const want = (E.ONLY || 'sep1,comb,sep2,sep3,audit,merged,modes,sync,web').split(',');
   if (!want.includes('sep1')) {
     // A re-run against a kept gateway: the credentials sep1 saved are still there.
     for (const c of (await api('GET', '/credentials')).json.credentials || []) {
