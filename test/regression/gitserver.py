@@ -61,7 +61,7 @@ class H(http.server.BaseHTTPRequestHandler):
                    GIT_HTTP_RECEIVE_PACK="1")
         if self.headers.get("Content-Encoding"):
             env["HTTP_CONTENT_ENCODING"] = self.headers["Content-Encoding"]
-        out = subprocess.run(["/usr/lib/git-core/git-http-backend"], input=body, env=env,
+        out = subprocess.run([next(p for p in ("/usr/lib/git-core/git-http-backend", "/usr/libexec/git-core/git-http-backend") if os.path.exists(p))], input=body, env=env,
                              capture_output=True).stdout
         head, _, rest = out.partition(b"\r\n\r\n")
         status, hdrs = 200, []

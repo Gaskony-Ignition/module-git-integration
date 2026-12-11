@@ -40,9 +40,9 @@ test/regression/run.sh gitreg            # any free rig slot name
 
 `run.sh` schedules `rig-<name>` (or uses it if it is already up), installs
 `build/GitIntegration-<version>.modl` (or `$MODL`) with the neutral fixtures `Example_A` and
-`Example_B`, and on the rig host starts five smart-HTTP git servers over TLS on the docker
-bridge: `dev` and `prod` (users `writer` and `reader`; a reader cannot push), `untrusted`
-(a self-signed certificate), `redirect` (302 to `sink` on the rig's LAN address) and `sink`.
+`Example_B`, and starts five smart-HTTP git servers over TLS in two sidecar containers on the docker
+bridge (a rig gateway cannot reach its host; `run.sh` removes the sidecars on exit): `dev` and `prod` (users `writer` and `reader`; a reader cannot push), `untrusted`
+(a self-signed certificate), `redirect` (302 to `sink`, which is the second container) and `sink`.
 Their test CA goes into the gateway JVM's truststore. Every request is logged with the
 server and user, which is how the suite proves a credential reached only its own server.
 

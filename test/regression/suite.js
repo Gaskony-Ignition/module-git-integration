@@ -1,7 +1,7 @@
 // Git Integration regression checks, run by run.sh against one rig gateway. Phases run in order
 // (sep1 → comb → sep2 → sep3 → audit → merged → modes → sync → web; ONLY=comma list picks some) and each check is one PASS/FAIL row.
 // `web` (web.js, the Versioning page in a browser) starts by clearing the gateway's versioning, so it also runs alone: --only web.
-// Env from run.sh: GW_URL GW_PASS CONTAINER LOCAL RIG_TOOL RIG_NAME RIG_RIG GIT_PORT LANIP W_PW R_PW STATE_DIR.
+// Env from run.sh: GW_URL GW_PASS CONTAINER LOCAL RIG_TOOL RIG_NAME RIG_RIG GIT_PORT BR W_PW R_PW STATE_DIR.
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
@@ -13,7 +13,7 @@ const E = process.env;
 const GW = E.GW_URL.replace(/\/+$/, '');
 const NAME = E.RIG_NAME;
 const PORT = +E.GIT_PORT;
-const BR = '172.17.0.1';
+const BR = E.BR;
 const SRV = { dev: `https://${BR}:${PORT}`, prod: `https://${BR}:${PORT + 1}`,
   untrusted: `https://${BR}:${PORT + 2}`, redirect: `https://${BR}:${PORT + 3}` };
 const D = `/tmp/gitreg-${NAME}`;
@@ -64,6 +64,9 @@ async function login() {
   if (browser) await browser.close().catch(() => {});
   browser = await chromium.launch();
   ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+  // The Create token page is on the git server, which a rig keeps on its own docker network; the check is the URL the
+  // button opens, so serve a stub for that path where this browser cannot reach the server.
+  if (!E.LOCAL) await ctx.route(`https://${BR}:${PORT}/settings/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'token page' }));
   const pg = await ctx.newPage();
   await pg.goto(GW + '/web/home', { waitUntil: 'load', timeout: 90000 });
   const btn = pg.locator('text=Log In').first();
