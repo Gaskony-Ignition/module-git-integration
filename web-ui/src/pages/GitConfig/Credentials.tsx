@@ -83,13 +83,16 @@ const Credentials = () => {
     editing: collection,
     onEditing: setCollection,
   };
-  // Another definition chosen: its fields replace the form's (the secret stays blank).
+  // Another definition chosen: its fields replace the form's (the secret stays blank). Not the
+  // one the drawer opened on: the row filled the form already, and the reply arriving later would
+  // overwrite what has been typed since.
   React.useEffect(() => {
     if (!open || !def || def.collection !== collection) return;
+    if (collection === (editing?.from || "core")) return;
     if (typeof def.name === "string") setName(def.name);
     if (typeof def.host === "string") setHost(def.host);
     if (typeof def.username === "string") setUsername(def.username);
-  }, [open, def, collection]);
+  }, [open, def, collection, editing?.from]);
 
   const providerList = providers?.providers ?? [];
   const secrets =

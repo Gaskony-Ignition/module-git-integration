@@ -3,6 +3,12 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.9.3] - 2026-12-11
+
+### Fixed
+- Editing a credential on a gateway with deployment modes: a name typed straight after the drawer
+  opened was overwritten when the definition's reply arrived, so the rename saved the old name.
+
 ## [4.9.2] - 2026-12-10
 
 ### Security
