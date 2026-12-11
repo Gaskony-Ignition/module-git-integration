@@ -1154,6 +1154,11 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     // A kept gateway has earlier runs' commits on both sides: start level with the remote.
     await api('POST', '/config-fetch', {});
     await matchRemote();
+    // Match remote brings back what the remote's history holds, including the Prod policy override
+    // the modes phase committed and later removed. Left in place, every policy save after this phase
+    // (the web page's included) lands in that override, not in core.
+    const back = (await api('GET', '/status')).json.policy;
+    if (back.from && back.from !== 'core') await api('POST', '/mode-reset', { type: 'policy' });
     // The remote's policy (versioned) may still protect main from an earlier run.
     await setPolicy({});
     await sleep(4000);
