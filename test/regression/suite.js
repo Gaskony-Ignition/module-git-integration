@@ -65,7 +65,7 @@ async function login() {
   browser = await chromium.launch();
   ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   const pg = await ctx.newPage();
-  await pg.goto(GW + '/web/home', { waitUntil: 'networkidle', timeout: 90000 });
+  await pg.goto(GW + '/web/home', { waitUntil: 'load', timeout: 90000 });
   const btn = pg.locator('text=Log In').first();
   await btn.waitFor({ state: 'visible', timeout: 30000 }); await pg.waitForTimeout(1500); await btn.click();
   const u = pg.locator('input').first(); await u.waitFor({ timeout: 30000 }); await u.fill('admin'); await u.press('Enter');
