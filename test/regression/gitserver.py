@@ -53,8 +53,21 @@ class H(http.server.BaseHTTPRequestHandler):
         if push and users[user][1] != "writer":
             self.answer(403, body=b"read-only user\n")
             return 403
-        n = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(n) if n else b""
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            # JGit streams a large negotiation request (many "have" lines) chunked, with no length.
+            body = b""
+            while True:
+                size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                if size == 0:
+                    while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                        pass
+                    break
+                body += self.rfile.read(size)
+                self.rfile.readline()
+            sys.stderr.write(f"chunked request body {len(body)} bytes\n")
+        else:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n) if n else b""
         env = dict(os.environ, GIT_PROJECT_ROOT=ROOT, GIT_HTTP_EXPORT_ALL="1", PATH_INFO=path,
                    QUERY_STRING=qs, REQUEST_METHOD=self.command, REMOTE_USER=user, REMOTE_ADDR="x",
                    CONTENT_TYPE=self.headers.get("Content-Type", ""), CONTENT_LENGTH=str(len(body)),

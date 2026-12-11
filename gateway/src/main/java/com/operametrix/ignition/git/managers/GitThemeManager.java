@@ -54,6 +54,17 @@ public class GitThemeManager {
                         } catch (IOException e) {
                             logger.warn("An error occurred while importing '" + themeName + "' theme.", e);
                         }
+                    } else if (file.isDirectory()
+                            && !themesProjectDir.resolve(file.getName() + ".css").toFile().exists()) {
+                        // 8.3 keeps a theme as a directory only (no <name>.css beside it), which
+                        // is what exportTheme writes; the branch above never saw those.
+                        try {
+                            File destinationDirectory = themesDir.resolve(file.getName()).toFile();
+                            FileUtils.deleteDirectory(destinationDirectory);
+                            FileUtils.copyDirectory(file, destinationDirectory);
+                        } catch (IOException e) {
+                            logger.warn("An error occurred while importing '" + file.getName() + "' theme.", e);
+                        }
                     }
                 }
             }

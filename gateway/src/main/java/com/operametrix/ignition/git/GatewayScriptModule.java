@@ -1026,12 +1026,6 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     }
 
     @Override
-    protected List<String> getLocalBranchesImpl(String projectName) throws Exception {
-        projectName = project(projectName);
-        return GitManager.listLocalBranches(root(projectName));
-    }
-
-    @Override
     protected List<String> getRemoteBranchesImpl(String projectName) throws Exception {
         projectName = project(projectName);
         return GitManager.listRemoteBranches(root(projectName));
@@ -1604,7 +1598,12 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         try (Git git = getGit(root(projectName))) {
             FetchCommand fetch = git.fetch();
             fetch.setRemote(remoteName);
-            fetch.setUnshallow(true);
+            // Only a shallow repository is deepened: asking a complete one to unshallow makes a
+            // server on git protocol v0 answer with no ACK/NAK, and the fetch fails ("Expected
+            // ACK/NAK, found EOF").
+            if (!git.getRepository().getObjectDatabase().getShallowCommits().isEmpty()) {
+                fetch.setUnshallow(true);
+            }
             // Drop remote-tracking refs for branches deleted on the remote, so they stop listing.
             fetch.setRemoveDeletedRefs(true);
             setAuthentication(fetch, projectName, userName, remoteName);

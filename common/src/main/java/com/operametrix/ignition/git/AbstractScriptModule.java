@@ -54,11 +54,6 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
 
 
     @Override
-    public List<String> getLocalBranches(String projectName) throws Exception {
-        return getLocalBranchesImpl(projectName);
-    }
-
-    @Override
     public List<String> getRemoteBranches(String projectName) throws Exception {
         return getRemoteBranchesImpl(projectName);
     }
@@ -264,7 +259,6 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     protected abstract boolean snapshotThemesImpl(String projectName);
     protected abstract boolean snapshotImagesImpl(String projectName);
     protected abstract void setupLocalRepoImpl(String projectName, String userName) throws Exception;
-    protected abstract List<String> getLocalBranchesImpl(String projectName) throws Exception;
     protected abstract List<String> getRemoteBranchesImpl(String projectName) throws Exception;
     protected abstract String getCurrentBranchImpl(String projectName) throws Exception;
     protected abstract boolean createBranchImpl(String projectName, String branchName) throws Exception;

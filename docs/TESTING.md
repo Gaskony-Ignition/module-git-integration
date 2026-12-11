@@ -26,8 +26,8 @@ form's credential list.
 
 A Swing dialog cannot be built headless, so the popups themselves are not covered: their
 callbacks in `GitActionManager` (Remotes add/edit/remove, credentials, merge conflicts, the branch
-popup), more than one remote, and anything drawn on screen. The Designer smoke test below covers
-those.
+popup), more than one remote, and anything drawn on screen. The `designer` phase of the
+regression suite covers those in the real Designer.
 
 ## Regression suite
 
@@ -44,9 +44,14 @@ bridge: `dev` and `prod` (users `writer` and `reader`; a reader cannot push), `u
 Their test CA goes into the gateway JVM's truststore. Every request is logged with the
 server and user, which is how the suite proves a credential reached only its own server.
 
-It then runs `suite.js` in six phases — `sep1` (Separate), `comb` (Combined), `sep2`
-(Separate again, history restored), `audit`, `merged` and `modes` (core, then a restart in
-`Dev`, then in `Prod`) — covering config versioning, projects and branches, deliveries and the
+`--local` does the same with a stock gateway container `gitreg-local` on this machine (port
+8097) and the git servers on the local docker bridge; use it when the rig cannot reach the
+servers (the oci rig's firewall only lets 22 in).
+
+It then runs `suite.js`. By default: `sep1` (Separate), `comb` (Combined), `sep2` (Separate
+again, history restored), `sep3`, `audit`, `merged`, `modes` (core, then a restart in `Dev`,
+then in `Prod`) and `sync` (ahead/behind, Match remote, protected branches, the quiet period) —
+covering config versioning, projects and branches, deliveries and the
 runner, per-mode records, and the security refusals (project names, file paths, remote URLs,
 credential owners and hosts, TLS, redirects, an unreadable policy). `audit` sets a local audit
 profile as the gateway's own and checks one row per essential action and none for a busy sync
@@ -61,6 +66,357 @@ The rig slot and the servers are always released. `--keep` leaves both up, and
 `rig pass` at run time; the server passwords are made per run and kept in
 `~/.cache/rig/gitreg-<name>/` (0700) until the run ends.
 
-Not scripted: the Designer against a real gateway (commit, push, pull, branch popup, revert author, and the audit rows
-its push, pull, checkout, revert, remote and credential changes write) — smoke it by hand with the
-`ignition:designer-drive` skill in both layouts.
+Three phases run only with `--only`:
+
+- `web` clicks the real Versioning page with Playwright and checks where each action lands (the
+  commit, the file, the remote's branch, the stored record).
+- `scheduled` waits for the timers and start-up jobs to act by themselves (auto-commit sweeps,
+  project and config sync, the credential check, the start-up migrations). It restarts its
+  gateway, so it is kept apart.
+- `designer` logs the real Designer (the `ignition:designer-drive` container) into the gateway
+  and drives every popup and panel, reading the outcome on the gateway. A Java probe
+  (`designer-probe/Probe.java`) reads the Swing tree. `DESIGNER_DRIVE` points at another
+  designer-drive tool folder.
+
+## Action inventory
+
+| Action | Surface | Test | Suite |
+|---|---|---|---|
+| GET /status (module version, policy, modes, midOperation) | gateway | `test/regression/suite.js` "init config versioning" | regression |
+| GET /csrf (token every mutation needs) | gateway | `test/regression/suite.js` "init config versioning" | regression |
+| GET /history | gateway | `test/regression/suite.js` "Changes settle, History lists it, file diff reads it" | regression |
+| GET /commit-files | gateway | `test/regression/suite.js` "an internal user source never commits its users' password hashes" | regression |
+| GET /file-diff (path refusals included) | gateway | `test/regression/suite.js` "file-diff: absolute, .., .git and never-versioned paths refused (with and without hash)" | regression |
+| GET /remote (behind, unrelated, delivery, renameMaster) | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
+| GET /credentials | gateway | `test/regression/suite.js` "HTTPS credentials saved (writer, reader)" | regression |
+| GET /projects (ahead/behind, syncId, renameMaster) | gateway | `test/regression/suite.js` "Branch column ↑1 ↓1" | regression |
+| GET /events | gateway | `test/regression/suite.js` "Sync — pull refuses an unsigned tip, warns once, leaves the project as it was" | regression |
+| GET /runner | gateway | `test/regression/suite.js` "a named runner left in Dev by 4.4 is moved to the singleton layout at the next start" | regression |
+| GET /tree | gateway | `test/regression/suite.js` "Git ignore tree below the root" | regression |
+| GET /ignore | gateway | `test/regression/suite.js` "Git ignore tab writes only inside the managed block" | regression |
+| GET /branch-graph | gateway | `test/regression/suite.js` "Branches graph for a project" | regression |
+| GET /definition (one collection's definition) | gateway | `test/regression/suite.js` "Create Override for Prod from core (page route)" | regression |
+| GET /ignored-changes | gateway | `test/regression/suite.js` "a person's change to an ignored resource is reported, and dismissed until changed again" | regression |
+| GET /branch-prs | gateway | `test/regression/suite.js` "Fetch reports a deleted checked-out branch as information; pull request state says why it is off" | regression |
+| GET /audit | gateway | `test/regression/suite.js` "gateway audit profile in use by default" | regression |
+| POST /remote (save config remote, ?saveTo=) | gateway | `test/regression/suite.js` "config remote: push goes main → main, as writer, to dev" | regression |
+| POST /remote-test | gateway | `test/regression/suite.js` "remote URLs: local, plain, loopback, link-local, backslash and password URLs refused" | regression |
+| POST /push (config repo) | gateway | `test/regression/suite.js` "config remote: push goes main → main, as writer, to dev" | regression |
+| POST /credentials (add/edit HTTPS and SSH credential) | gateway | `test/regression/suite.js` "HTTPS credentials saved (writer, reader)" | regression |
+| POST /credential-remove | gateway | `test/regression/suite.js` "credential added and removed write one row each" | regression |
+| POST /project-init | gateway | `test/regression/suite.js` "link Example_A to its remote (Separate)" | regression |
+| POST /project-remote | gateway | `test/regression/suite.js` "a project on a lone master behind a remote main is renamed by itself" | regression |
+| POST /project-credential | gateway | `test/regression/suite.js` "another user's credential cannot be attached" | regression |
+| POST /delivery (project delivery, ignitionUser, keepProjectProperties) | gateway | `test/regression/suite.js` "Sync — pull brings a remote commit in" | regression |
+| POST /sync-now (project) | gateway | `test/regression/suite.js` "Sync — pull brings a remote commit in" | regression |
+| POST /restore | gateway | `test/regression/suite.js` "restore writes one row" | regression |
+| POST /init | gateway | `test/regression/suite.js` "init config versioning" | regression |
+| POST /deinit (removeRemote) | gateway | `test/regression/suite.js` "Delete versioning keeps the remote; a new repository joins the remote history" | regression |
+| POST /config-delivery | gateway | `test/regression/suite.js` "Sync — replace keeps a gateway-only project and warns" | regression |
+| POST /config-sync-now | gateway | `test/regression/suite.js` "Sync — pull merges the branch in (Combined)" | regression |
+| POST /update-from-remote | gateway | `test/regression/suite.js` "Prod: update from remote uses the Prod reader on the prod server only" | regression |
+| POST /runner (enable, generateToken, clearToken) | gateway | `test/regression/suite.js` "runner release replaces the project, keeps .git" | regression |
+| POST /runner-sync (bearer token, no CSRF) | gateway | `test/regression/suite.js` "runner repo update pulls the branch" | regression |
+| POST /runner-release (bearer token, no CSRF) | gateway | `test/regression/suite.js` "runner release replaces the project, keeps .git" | regression |
+| POST /ignore (managed block, raw text) | gateway | `test/regression/suite.js` "Git ignore tab writes only inside the managed block" | regression |
+| POST /layout (separate/combined, restoreHistory, archiveLeftovers) | gateway | `test/regression/suite.js` "switch to Combined" | regression |
+| POST /branch-checkout (project or config) | gateway | `test/regression/suite.js` "switch branch succeeds and the content changes" | regression |
+| POST /policy | gateway | `test/regression/suite.js` "policy option saved and shown, off by default" | regression |
+| POST /mode-override | gateway | `test/regression/suite.js` "mode override created and removed write one row each" | regression |
+| POST /mode-reset | gateway | `test/regression/suite.js` "mode override created and removed write one row each" | regression |
+| POST /override-audit | gateway | `test/regression/suite.js` "platform singleton route serves the policy; Create Override, Move, Remove through it" | regression |
+| POST /config-fetch | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
+| POST /config-pull | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
+| POST /config-update-from | gateway | `test/regression/suite.js` "Update from main: merge commit, up to date, conflict undone; Delete refuses unpushed work" | regression |
+| POST /branch-delete | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
+| POST /branch-prune | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
+| POST /ignored-changes-ack | gateway | `test/regression/suite.js` "a person's change to an ignored resource is reported, and dismissed until changed again" | regression |
+| POST /config-match-remote (preview and confirm) | gateway | `test/regression/suite.js` "Match remote lists what it discards, then makes local equal the remote" | regression |
+| POST /branch-prs-settings | gateway | `test/regression/suite.js` "Fetch reports a deleted checked-out branch as information; pull request state says why it is off" | regression |
+| POST /config-join | gateway | `test/regression/suite.js` "Delete versioning keeps the remote; a new repository joins the remote history" | regression |
+| POST /project-add-peek | gateway | `test/regression/suite.js` "read a repository: branches and a project name from its title" | regression |
+| POST /project-add | gateway | `test/regression/suite.js` "add a project from its repository: it appears, loads and shows its branch" | regression |
+| POST /audit | gateway | `test/regression/suite.js` "audit set to Off writes the change, then nothing" | regression |
+| Runner routes refuse a bad or missing bearer token and traversal names | gateway | `test/regression/suite.js` "traversal project names refused" | regression |
+| POST /secret-providers | gateway | `test/regression/web.js` "Credentials › Add credential (HTTPS, stored secret) authenticates with the provider's secret" | web |
+| POST /secret-ref | gateway | `test/regression/web.js` "Remote › Save Changes with a Referenced secret authenticates with the provider's secret" | web |
+| POST /credential-check | gateway | `test/regression/web.js` "Credentials › Check asks the remote with the stored token" | web |
+| POST /project-images | gateway | `test/regression/web.js` "Projects › Edit › Images folder, then Snapshot images now" | web |
+| POST /project-snapshot-images | gateway | `test/regression/web.js` "Projects › Edit › Images folder, then Snapshot images now" | web |
+| POST /events-clear | gateway | `test/regression/web.js` "Logs › lists the events and Clear empties them" | web |
+| POST /remote-remove | gateway | `test/regression/web.js` "Remote › Remove remote… (confirmed)" | web |
+| POST /abort-merge | gateway | `test/regression/web.js` "Header › Abort merge… puts the files back" | web |
+| POST /branch-rename-master (gateway repository) | gateway | `test/regression/web.js` "Header › Rename local master to main (offered when the automatic rename failed)" | web |
+| POST /branch-rename-master (project) | gateway | `test/regression/web.js` "Projects › Rename to main (offered when the automatic rename failed)" | web |
+| GET /tree-search | gateway | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web |
+| RPC pull (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Pull popup › Pull and Import merges the remote branch and imports the ticked tags, theme and images" | designer |
+| RPC push (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Push popup › Push sends the branch to the remote picked" | designer |
+| RPC commit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Commit commits only the ticked file, with the message typed" | designer |
+| RPC getUncommitedChanges (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Refresh lists a change made on the gateway at once" | designer |
+| RPC isRegisteredUser (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Status bar › user button opens User Credentials" | designer |
+| RPC snapshotTags (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Tags snapshots the gateway tag providers into the project" | designer |
+| RPC snapshotThemes (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Themes snapshots the project's theme into the project" | designer |
+| RPC snapshotImages (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Images snapshots the project's images folder into the project" | designer |
+| RPC setupLocalRepo (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Init Repo › No, initialize locally › Initialize makes the repository and its first commit" | designer |
+| RPC getRemoteBranches (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Branch popup › remote Refresh fetches and lists a new remote branch" | designer |
+| RPC getCurrentBranch (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Status bar › branch button opens Branch Management listing the branches" | designer |
+| RPC createBranch (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Branch popup › Create Branch creates the branch and checks it out" | designer |
+| RPC checkoutBranch (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Branch popup › local Checkout (row menu) switches branch" | designer |
+| RPC getLocalBranchInfo (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Branch popup › local Refresh lists a branch made on the gateway" | designer |
+| RPC deleteBranch (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Branch popup › Delete (row menu, confirmed) deletes the branch" | designer |
+| RPC cleanupBranches (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Branch popup › Clean up… deletes the merged branches ticked" | designer |
+| RPC getRepositoryLayout (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Status bar › layout notice appears when the gateway switches layout" | designer |
+| RPC getPolicyRefusals (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History › Push (one remote) pushes the branch, as the remote's saved credential" (Push is enabled only when no refusal is returned) | designer |
+| RPC isProjectRegistered (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Status bar › Configure opens Initialize Git Repository" | designer |
+| RPC initializeProject (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Init Repo › Yes, clone from remote › Initialize clones it, behind the progress dialog" | designer |
+| RPC getResourceDiff (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › View Diff (row menu) shows the change" | designer |
+| RPC getCommitHistory (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History › Load More loads the next page of commits" | designer |
+| RPC getCommitFiles (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History › double-click a commit opens Commit Detail with the files it changed" | designer |
+| RPC getCommitFileDiff (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit Detail › double-click a file shows its diff at that commit" | designer |
+| RPC discardChanges (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back" | designer |
+| RPC initializeLocalProject (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Init Repo › No, initialize locally › Initialize makes the repository and its first commit" | designer |
+| RPC checkoutCommit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History row menu › Checkout Commit detaches the repository at that commit" | designer |
+| RPC revertCommit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History row menu › Revert Commit makes a commit that undoes it" | designer |
+| RPC hasRemoteRepository (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Push popup › Push sends the branch to the remote picked" | designer |
+| RPC fetch (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Fetch popup › Fetch brings the remote branch in and changes no files" | designer |
+| RPC listRemotes (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Status bar › Remotes opens Manage Remotes" | designer |
+| RPC addRemote (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Remotes › Add Remote (+) saves the remote with the credential picked" | designer |
+| RPC removeRemote (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Remotes › Remove (row menu) deletes the remote" | designer |
+| RPC setRemoteUrl (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Remotes › Edit (row menu) changes the URL" | designer |
+| RPC getConflictingFiles (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Merge Conflict › Pull into a conflict opens the popup listing both files" | designer |
+| RPC resolveConflict (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Merge Conflict › Accept Ours resolves the file to our side" | designer |
+| RPC abortMerge (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Merge Conflict › Abort Merge (confirmed) puts the branch back as it was" | designer |
+| RPC completeMergeCommit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Merge Conflict › Complete Merge commits a merge with both parents" | designer |
+| RPC getConflictDiff (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Merge Conflict › View Diff shows ours and theirs side by side" | designer |
+| RPC saveUserSshKey (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Credentials › Add SSH Key saves it for this user" | designer |
+| RPC deleteUserSshKey (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Credentials › Remove (row menu) deletes the SSH key" | designer |
+| RPC listUserSshKeys (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Credentials › Remove (row menu) deletes the SSH key" | designer |
+| RPC saveUserHttpsCredential (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Credentials › Add HTTPS Credential saves it for this user" | designer |
+| RPC deleteUserHttpsCredential (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Credentials › Remove (row menu) deletes an HTTPS credential and keeps the other" | designer |
+| RPC listUserHttpsCredentials (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Credentials › Remove (row menu) deletes an HTTPS credential and keeps the other" | designer |
+| RPC setRemoteCredentialRef (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Remotes › Add Remote (+) saves the remote with the credential picked" | designer |
+| RPC getRemoteCredentialRef (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History › Push (one remote) pushes the branch, as the remote's saved credential" | designer |
+| Blank page: Initialize versioning | web | `test/regression/web.js` "Initialize versioning (blank page)" | web |
+| Blank page: Update from remote | web | `test/regression/web.js` "Update from remote (blank page) re-attaches to the remote" | web |
+| Page tabs open (Remote, Git ignore, Projects, Credentials, Runner, Policy, Logs, Branches, History) | web | `test/regression/web.js` "Configure versioning › Open the Remote tab" | web |
+| Header: Fetch | web | `test/regression/web.js` "Header › Fetch updates origin and changes no files" | web |
+| Header: Pull | web | `test/regression/web.js` "Header › Pull merges the remote branch in" | web |
+| Header: Delete merged branches tick | web | `test/regression/web.js` "Header › Delete merged branches tick is saved both ways" | web |
+| Header: Match remote… (preview, confirm) | web | `test/regression/web.js` "Header › Match remote… discards local commits after the preview" | web |
+| Header: Match remote… Cancel | web | `test/regression/web.js` "Header › Match remote… › Cancel keeps the local commits" | web |
+| Header: Remote sync (Push), confirm | web | `test/regression/web.js` "Header › Remote sync › Push sends the branch as writer" | web |
+| Header: Remote sync, Cancel | web | `test/regression/web.js` "Header › Remote sync › Cancel pushes nothing" | web |
+| Header: Abort merge… confirm | web | `test/regression/web.js` "Header › Abort merge… puts the files back" | web |
+| Header: Abort merge… Cancel | web | `test/regression/web.js` "Header › Abort merge… › Cancel leaves the merge open" | web |
+| Header: Rename local master to main | web | `test/regression/web.js` "Header › Rename local master to main (offered when the automatic rename failed)" | web |
+| Header: Join remote history… confirm | web | `test/regression/web.js` "Header › Join remote history… puts this gateway on top of an unrelated remote" | web |
+| Header: Join remote history… Cancel | web | `test/regression/web.js` "Header › Join remote history… › Cancel changes nothing" | web |
+| Header: Configure versioning button (opens drawer) | web | `test/regression/web.js` "Branches › Set the gateway remote opens Configure versioning" | web |
+| Configure versioning drawer: Set up remote link | web | `test/regression/web.js` "Configure versioning › Open the Remote tab" | web |
+| Configure versioning drawer: Delivery select, branch, interval, Save | web | `test/regression/web.js` "Configure versioning › Delivery saved (Sync — replace, branch, interval)" | web |
+| Configure versioning drawer: Sync now | web | `test/regression/web.js` "Configure versioning › Sync now brings the branch in" | web |
+| Configure versioning drawer: Cancel | web | `test/regression/web.js` "Configure versioning › Cancel saves nothing" | web |
+| Configure versioning drawer: policy-refused deliveries disabled | web | `test/regression/web.js` "Configure versioning › Delivery refused by the policy is listed disabled and cannot be picked" | web |
+| Configure versioning drawer: Delivery Sync — pull (Combined) | web | `test/regression/web.js` "Configure versioning (Combined) › Delivery Sync — pull saved" | web |
+| Layout tab: Switch to Combined… confirm | web | `test/regression/web.js` "Configure versioning › Layout › Switch to Combined…" | web |
+| Layout tab: Switch to Combined… Cancel | web | `test/regression/web.js` "Configure versioning › Layout › Switch to Combined… › Cancel keeps the layout" | web |
+| Layout tab: Switch to Separate… confirm, restore history ticked | web | `test/regression/web.js` "Configure versioning › Layout › Switch to Separate… with earlier history restored" | web |
+| Layout tab: Restore history unticked | web | `test/regression/web.js` "Configure versioning › Layout › Restore history unticked gives each project a new repository" | web |
+| Layout tab: Archive leftover .git ticked | web | `test/regression/web.js` "Configure versioning › Layout › Archive leftovers ticked moves a project's own .git to var/git-archive" | web |
+| Layout tab: Archive leftover .git unticked | web | `test/regression/web.js` "Configure versioning › Layout › Archive leftovers unticked: a project's own .git refuses the switch and stays" | web |
+| Delete tab: Delete versioning confirm (keeps remote) | web | `test/regression/web.js` "Configure versioning › Delete versioning keeps the saved remote" | web |
+| Delete tab: Also remove the saved remote tick | web | `test/regression/web.js` "Configure versioning › Delete versioning with Also remove the saved remote" | web |
+| Delete tab: Cancel | web | `test/regression/web.js` "Configure versioning › Delete › Cancel keeps versioning" | web |
+| Remote tab: Save Changes (URI, branch, username, token) | web | `test/regression/web.js` "Remote › Save Changes stores the URI, branch, username and token" | web |
+| Remote tab: Save Changes with referenced secret (provider, secret name) | web | `test/regression/web.js` "Remote › Save Changes with a Referenced secret authenticates with the provider's secret" | web |
+| Remote tab: Test connection | web | `test/regression/web.js` "Remote › Test connection reaches the server with the token" | web |
+| Remote tab: Create token on GitHub | web | `test/regression/web.js` "Remote › Create token on GitHub opens the host's token page" | web |
+| Remote tab: Remove remote… confirm | web | `test/regression/web.js` "Remote › Remove remote… (confirmed)" | web |
+| Remote tab: Remove remote… Cancel | web | `test/regression/web.js` "Remote › Remove remote… › Cancel keeps the remote" | web |
+| Remote tab: Remove remote… on the blank page | web | `test/regression/web.js` "Remote › Remove remote… on the blank page (remote kept by Delete versioning)" | web |
+| Credentials: Add credential, HTTPS typed token | web | `test/regression/web.js` "Credentials › Add credential (HTTPS, typed token)" | web |
+| Credentials: Add credential, HTTPS stored secret | web | `test/regression/web.js` "Credentials › Add credential (HTTPS, stored secret) authenticates with the provider's secret" | web |
+| Credentials: Add credential, SSH key | web | `test/regression/web.js` "Credentials › Add credential (SSH key, typed)" | web |
+| Credentials: Add credential Cancel | web | `test/regression/web.js` "Credentials › Add credential › Cancel stores nothing" | web |
+| Credentials: Edit (rename) | web | `test/regression/web.js` "Credentials › Edit keeps the credential and renames it" | web |
+| Credentials: Edit Cancel | web | `test/regression/web.js` "Credentials › Edit › Cancel keeps the name" | web |
+| Credentials: Remove confirm | web | `test/regression/web.js` "Credentials › Remove (confirmed)" | web |
+| Credentials: Remove Cancel | web | `test/regression/web.js` "Credentials › Remove › Cancel keeps it" | web |
+| Credentials: Check | web | `test/regression/web.js` "Credentials › Check asks the remote with the stored token" | web |
+| Credentials: Pull request status Save | web | `test/regression/web.js` "Credentials › Pull request status saved" | web |
+| Credentials: Edit ⋮ Create Override confirm | web | `test/regression/web.js` "Credentials › Edit › ⋮ Create Override in Dev" | web |
+| Credentials: Edit ⋮ Create Override Cancel | web | `test/regression/web.js` "Credentials › Edit › ⋮ Create Override › Cancel creates nothing" | web |
+| Credentials: Edit ⋮ Remove Override confirm | web | `test/regression/web.js` "Credentials › Edit › pick the Dev definition › ⋮ Remove Override › Cancel keeps it" | web |
+| Credentials: Edit ⋮ Remove Override Cancel | web | `test/regression/web.js` "Credentials › Edit › pick the Dev definition › ⋮ Remove Override › Cancel keeps it" | web |
+| Runner tab: Save Changes (enable, new token) | web | `test/regression/web.js` "Runner › Save Changes turns deliveries on and issues a token that works" | web |
+| Runner tab: Copy token | web | `test/regression/web.js` "Runner › Copy puts the token on the clipboard" | web |
+| Policy tab: Save Changes (every setting) | web | `test/regression/web.js` "Policy › Save Changes stores every setting" | web |
+| Policy tab: ? help | web | `test/regression/web.js` "Policy › ? shows what a setting allows" | web |
+| Policy tab: Audit log Edit, Save | web | `test/regression/web.js` "Policy › Audit log › Edit saves the profile choice" | web |
+| Policy tab: Audit log Edit, Cancel | web | `test/regression/web.js` "Policy › Audit log › Edit › Cancel keeps the profile choice" | web |
+| Projects: Edit, version a project local-only | web | `test/regression/web.js` "Projects › Edit › version a project local-only" | web |
+| Projects: Edit, version a project with remote and credential | web | `test/regression/web.js` "Projects › Edit › version a project with a remote and credential" | web |
+| Projects: Edit, change remote URL and credential | web | `test/regression/web.js` "Projects › Edit › change a project's remote URL and credential" | web |
+| Projects: Edit Cancel | web | `test/regression/web.js` "Projects › Edit › Cancel keeps the remote URL" | web |
+| Projects: Edit, Delivery Sync — pull (branch, interval, user) | web | `test/regression/web.js` "Projects › Edit › Delivery: Sync — pull with branch, interval and user" | web |
+| Projects: Edit, Sync — replace with project properties kept/taken | web | `test/regression/web.js` "Projects › Edit › Sync — replace with project properties taken from the branch" | web |
+| Projects: Edit, policy-refused deliveries disabled | web | `test/regression/web.js` "Projects › Edit › Delivery refused by the policy is listed disabled and cannot be picked" | web |
+| Projects: Edit, Images folder and Snapshot images now | web | `test/regression/web.js` "Projects › Edit › Images folder, then Snapshot images now" | web |
+| Projects: Edit, Runner — release (Combined) | web | `test/regression/web.js` "Projects (Combined) › Edit › Runner — release with properties from the branch" | web |
+| Projects: Sync now | web | `test/regression/web.js` "Projects › Sync now pulls the project's branch" | web |
+| Projects: Branches button (opens the project's branches drawer) | web | `test/regression/web.js` "Projects › Branches › switch the project's branch" | web |
+| Projects: Branches, Set this project's remote | web | `test/regression/web.js` "Projects › Branches › Set this project's remote opens its Edit drawer" | web |
+| Projects: Branches, switch confirm | web | `test/regression/web.js` "Projects › Branches › switch the project's branch" | web |
+| Projects: Branches, switch Cancel | web | `test/regression/web.js` "Projects › Branches › Switch › Cancel stays on the branch" | web |
+| Projects: Rename to main | web | `test/regression/web.js` "Projects › Rename to main (offered when the automatic rename failed)" | web |
+| Projects: Add from repository (Read repository, clone) | web | `test/regression/web.js` "Projects › Add from repository clones a new project" | web |
+| Projects: Add from repository Cancel | web | `test/regression/web.js` "Projects › Add from repository › Cancel adds nothing" | web |
+| Projects (Combined): Add from repository hidden | web | `test/regression/web.js` "Projects (Combined) › Add from repository is off" | web |
+| Projects: row ⋮ Move Definition confirm | web | `test/regression/web.js` "Projects › row ⋮ Move Definition moves a delivery from Dev to Prod" | web |
+| Projects: row ⋮ Move Definition Cancel | web | `test/regression/web.js` "Projects › ⋮ Move Definition › Cancel leaves it in Dev" | web |
+| Branches: Check out a branch only on the remote | web | `test/regression/web.js` "Branches › Check out a branch only on the remote" | web |
+| Branches: Switch to this branch (confirm) | web | `test/regression/web.js` "Branches › Switch to this branch" | web |
+| Branches: graph label click switches | web | `test/regression/web.js` "Branches › a branch label in the graph switches to it" | web |
+| Branches: Check out Cancel | web | `test/regression/web.js` "Branches › Check out › Cancel stays on the branch" | web |
+| Branches: checkout refused for unrelated history | web | `test/regression/web.js` "Branches › Check out a branch with no history in common is refused and deletes nothing" | web |
+| Branches: Delete (merged) confirm | web | `test/regression/web.js` "Branches › Delete a merged branch" | web |
+| Branches: Delete Cancel | web | `test/regression/web.js` "Branches › Delete › Cancel keeps the branch" | web |
+| Branches: Delete anyway (unmerged) | web | `test/regression/web.js` "Branches › Delete anyway removes an unmerged branch" | web |
+| Branches: Delete anyway? Keep it | web | `test/regression/web.js` "Branches › Delete anyway? › Keep it keeps the unmerged branch" | web |
+| Branches: Merge this branch in (Update from…) | web | `test/regression/web.js` "Branches › Merge this branch in" | web |
+| Branches: Open pull request | web | `test/regression/web.js` "Branches › Open pull request opens the host's compare page" | web |
+| Branches: Set up pull request status | web | `test/regression/web.js` "Branches › Set up pull request status opens Credentials" | web |
+| Branches: ? help | web | `test/regression/web.js` "Branches › ? shows the branch actions help" | web |
+| Branches (Combined): checkout switches every project | web | `test/regression/web.js` "Branches (Combined) › checking out a branch switches every project" | web |
+| History: expand a commit | web | `test/regression/web.js` "History › expanding a commit lists its resources" | web |
+| History: open a resource diff | web | `test/regression/web.js` "History › a resource opens its diff" | web |
+| History: row menu Restore this version, confirm | web | `test/regression/web.js` "History › Restore this version brings a deleted resource back" | web |
+| History: Restore Cancel | web | `test/regression/web.js` "History › Restore › Cancel changes nothing" | web |
+| History: Load older commits | web | `test/regression/web.js` "History › Load older commits shows the rest" | web |
+| History: search box | web | `test/regression/web.js` "History › the search box filters the commits" | web |
+| Git ignore: tick/untick a file, Save | web | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web |
+| Git ignore: re-tick, Save | web | `test/regression/web.js` "Git ignore › ticking it again and Save versions it" | web |
+| Git ignore: Search box | web | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web |
+| Git ignore: Edit .gitignore (raw text) Save | web | `test/regression/web.js` "Git ignore › Edit .gitignore saves the raw text" | web |
+| Git ignore: switch view with unsaved ticks, Discard | web | `test/regression/web.js` "Git ignore › switching view with unsaved ticks › Discard drops them" | web |
+| Git ignore: switch view with unsaved ticks, Keep editing | web | `test/regression/web.js` "Git ignore › switching view with unsaved ticks › Keep editing keeps them" | web |
+| Git ignore: Discard my edit and reload | web | `test/regression/web.js` "Git ignore › Discard my edit and reload follows the gateway's new .gitignore" | web |
+| Git ignore: Collapse | web | `test/regression/web.js` "Git ignore › Collapse shows only the top level" | web |
+| Git ignore: open a folder (twisty) | web | `test/regression/web.js` "Git ignore › a folder opens to its contents" | web |
+| Git ignore: Expand | web | `test/regression/web.js` "Git ignore › Expand opens three levels" | web |
+| Git ignore: Show excluded tick | web | `test/regression/web.js` "Git ignore › Show excluded off hides excluded rows" | web |
+| Git ignore: Jump to | web | `test/regression/web.js` "Git ignore › Jump to opens just that folder" | web |
+| Git ignore: ? what is not versioned | web | `test/regression/web.js` "Git ignore › ? explains what is not versioned" | web |
+| Ignored changes notice: Git ignore link and Dismiss | web | `test/regression/web.js` "Ignored changes › Git ignore link and Dismiss" | web |
+| Logs: Clear | web | `test/regression/web.js` "Logs › lists the events and Clear empties them" | web |
+| Remote tab: Use a different username tick | web | `test/regression/web.js` "Remote › Use a different username: unticked sends \"git\", ticked sends the name typed" | web |
+| Policy, Remote and Runner tabs: Resource Definitions menu Create Override / Move Definition / Remove Override and the Collection / Select Definition pickers | web | `test/regression/web.js` "Policy/Remote/Runner › ⋮ Create Override, Collection Dev", "… Move Definition, Collection Prod", "… Remove Override" | web |
+| Credentials: Snippet copy button | web | `test/regression/web.js` "Runner › Copy puts the token on the clipboard" (the Snippet is only rendered on the Runner tab) | web |
+| Projects drawer: Authenticate as select | web | `test/regression/web.js` "Projects › Edit › Authenticate as another user is refused and saves nothing" | web |
+| Projects drawer: Keep this gateway's project properties tick outside Sync — replace | web | `test/regression/web.js` "Projects › Edit › Runner — release: Keep this gateway's project properties…" | web |
+| Commit button: refuses empty message or nothing ticked; disabled while running; message kept on failure (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/CommitPanelTest.java` commitIsDisabledWhileOneRunsSoASecondClickStartsNothing, aFailedCommitKeepsTheMessageAndAmendAndEnablesCommitAgain, anEmptyMessageOrNoTickedFileIsRefusedWithoutStartingACommit | designer-unit |
+| Commit action: off the EDT, success, refresh (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` commitRefreshesThePanelsAndReportsSuccess, failedCommitReportsFalseAndShowsTheErrorOnTheEdt | designer-unit |
+| Amend last commit tick fills the last message (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` amendFillsInTheLastCommitMessageReadOffTheEdt | designer-unit |
+| Amend needs no ticked file (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/CommitPanelTest.java` amendNeedsNoTickedFile | designer-unit |
+| Commit disabled by policy with reason (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/CommitPanelTest.java` thePolicyDisablesCommitWithTheReasonAndARunningCommitOutlastsItsLifting | designer-unit |
+| Commit panel Refresh keeps ticked files (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/CommitPanelTest.java` aRefreshKeepsTheTickedFiles | designer-unit |
+| Commit panel refresh lists the changes (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/DesignerHookTest.java` refreshCommitPanelListsTheChanges | designer-unit |
+| Discard Changes row action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` discardDropsOnlyThatResourcesDesignerEditsAndReloads, discardTheGatewayRefusesIsReportedAndNothingIsReloaded | designer-unit |
+| Snapshot Tags / Themes / Images action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` snapshotRunsOffTheEdtThenReloadsKeepingUnsavedEdits, failedSnapshotSaysWhichAndWhy | designer-unit |
+| View Diff action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` diffIsReadOffTheEdtAndShown, diffThatFailsSaysSo | designer-unit |
+| History panel refresh (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/DesignerHookTest.java` refreshHistoryPanelLoadsTheFirstPage | designer-unit |
+| History panel Load More (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/HistoryPanelTest.java` loadMoreIsDisabledUntilThePageArrivesSoItIsNotAppendedTwice, aFailedLoadCanBeTriedAgain | designer-unit |
+| History panel Push button disabled by policy (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/HistoryPanelTest.java` thePolicyDisablesPushWithTheReason | designer-unit |
+| Push action: push, force-push offer, plain error (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` pushRunsOffTheEdtAndRefreshes, rejectedPushOffersAForcePushWhichRunsOffTheEdt, failedPushShowsTheGatewaysPlainMessage | designer-unit |
+| Push with one remote pushes without a popup (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` pushWithOneRemotePushesToItWithoutAPopup | designer-unit |
+| Pull action: pull, unsaved-edit refusal, open merge, gone branch (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` pullRunsOffTheEdtThenReloadsTheProject, pullIsRefusedWhileTheDesignerHasUnsavedEdits, pullOffersAMergeLeftOpenInsteadOfPulling, pullAfterTheRemoteBranchIsGoneSwitchesPullsAndOffersToDeleteTheOldBranch | designer-unit |
+| Fetch action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` fetchRunsOffTheEdt, fetchWithNoRemoteSaysSo | designer-unit |
+| Fetch with unreadable remotes falls back to origin (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` fetchWhenRemotesCannotBeReadFallsBackToOrigin | designer-unit |
+| Checkout branch action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` checkoutClosesTabsSwitchesOffTheEdtAndReloads, checkoutRefusedByPolicyKeepsTheTabsAndAsksNothing, checkoutWithUnsavedEditsKeepsTheTabs | designer-unit |
+| Create branch action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` createBranchCreatesThenChecksOut | designer-unit |
+| Delete branch action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` deleteOfAnUnmergedBranchWarnsWithTheCountThenForces, deleteOfAProtectedBranchIsOnlyReported | designer-unit |
+| History row menu Checkout Commit action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` checkoutCommitAsksFirstAndRunsOffTheEdt, checkoutCommitDeclinedDoesNothing | designer-unit |
+| History row menu Revert Commit action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` revertAsksThenRevertsOffTheEdtAndReloads, failedRevertDoesNotReload | designer-unit |
+| Remotes form credential choice (logic only) | designer | `designer/src/test/java/com/operametrix/ignition/git/RemotesPopupTest.java` editingTheUrlKeepsThePickedCredential, aCredentialIsAttachedOnlyToARemoteTheGatewayAccepted | designer-unit |
+| Remotes in Combined layout read-only (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` remotesInTheCombinedLayoutAreShownReadOnly | designer-unit |
+| Branch popup row model (logic only) | designer | `designer/src/test/java/com/operametrix/ignition/git/BranchPopupRowsTest.java` rowsReadEachColumnAndTreatOnlyTrueAsTrue, labelNamesWhatIsWorthKnowingBeforeADelete | designer-unit |
+| Status bar poll, branch label, gateway-side switch, layout change (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/DesignerHookTest.java` startupAsksTheGatewayOffTheEdtAndBuildsTheStatusBar, branchSwitchedOnTheGatewayReloadsWhenNothingIsUnsaved, layoutChangeIsAnnouncedAndItsBranchChangeIsNotASwitch | designer-unit |
+| Change badges on the project browser (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/GitChangeBadgesTest.java` eachChangedResourceGetsItsKindsColour | designer-unit |
+| Policy refusals disable actions (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/PolicyRefusalsTest.java` readsEachActionsReasonAndSkipsMalformedLines | designer-unit |
+| Status bar: branch button (Manage Branches) (real Designer) | designer | `test/regression/designer.js` "Status bar › branch button opens Branch Management listing the branches" | designer |
+| Status bar: Remotes button (real Designer) | designer | `test/regression/designer.js` "Status bar › Remotes opens Manage Remotes" | designer |
+| Status bar: user button (Manage Git Credentials) (real Designer) | designer | `test/regression/designer.js` "Status bar › user button opens User Credentials" | designer |
+| Status bar: Configure button (repository not set up) (real Designer) | designer | `test/regression/designer.js` "Status bar › Configure opens Initialize Git Repository" | designer |
+| Status bar: layout notice (real Designer) | designer | `test/regression/designer.js` "Status bar › layout notice appears when the gateway switches layout" | designer |
+| Commit dock frame opens and docks (real Designer) | designer | `test/regression/designer.js` "Commit dock frame opens and docks beside the Project Browser" | designer |
+| History dock frame opens and docks (real Designer) | designer | `test/regression/designer.js` "History dock frame opens and docks beside the Project Browser" | designer |
+| Commit panel: Commit button (real Designer) | designer | `test/regression/designer.js` "Commit panel › Commit commits only the ticked file, with the message typed" | designer |
+| Commit panel: Amend last commit tick (real Designer) | designer | `test/regression/designer.js` "Commit panel › Amend last commit fills in the last message, then replaces that commit" | designer |
+| Commit panel: select-all header tick (real Designer) | designer | `test/regression/designer.js` "Commit panel › select-all header tick ticks every row, a second click unticks them" | designer |
+| Commit panel: Snapshot Tags / Themes / Images buttons (real Designer) | designer | `test/regression/designer.js` "Commit panel › Tags snapshots…", "… Themes snapshots…", "… Images snapshots…" | designer |
+| Commit panel: Refresh (real Designer) | designer | `test/regression/designer.js` "Commit panel › Refresh lists a change made on the gateway at once" | designer |
+| Commit panel: View Diff row menu (real Designer) | designer | `test/regression/designer.js` "Commit panel › View Diff (row menu) shows the change" | designer |
+| Commit panel: Discard Changes row menu (real Designer) | designer | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back" | designer |
+| History panel: Refresh / Push / Fetch / Pull toolbar buttons (real Designer) | designer | `test/regression/designer.js` "History › Refresh lists a commit made on the gateway", "History › Push (one remote)…", "Fetch popup › Fetch…", "Pull popup › Pull and Import…" | designer |
+| History panel: Load More (real Designer) | designer | `test/regression/designer.js` "History › Load More loads the next page of commits" | designer |
+| History panel: row menu Checkout Commit (real Designer) | designer | `test/regression/designer.js` "History row menu › Checkout Commit detaches the repository at that commit" | designer |
+| History panel: row menu Revert Commit (real Designer) | designer | `test/regression/designer.js` "History row menu › Revert Commit makes a commit that undoes it" | designer |
+| History panel: row opens Commit Detail popup (real Designer) | designer | `test/regression/designer.js` "History › double-click a commit opens Commit Detail with the files it changed" | designer |
+| Commit Detail popup: file diff, Checkout, Revert Commit (real Designer) | designer | `test/regression/designer.js` "Commit Detail › double-click a file shows its diff…", "… Revert Commit…", "… Checkout…" | designer |
+| Diff viewer popup opens (real Designer) | designer | `test/regression/designer.js` "Diff viewer popup opens on a double-click of a change" | designer |
+| Pull popup: Images/Themes/Tags ticks, Pull and Import, Cancel (real Designer) | designer | `test/regression/designer.js` "Pull popup › Pull and Import merges the remote branch and imports the ticked tags, theme and images", "Pull popup › Cancel pulls nothing" | designer |
+| Push popup: remote pick, Push, Cancel (real Designer) | designer | `test/regression/designer.js` "Push popup › Push sends the branch to the remote picked", "Push popup › Cancel pushes nothing" | designer |
+| Fetch popup: remote pick, Fetch, Cancel (real Designer) | designer | `test/regression/designer.js` "Fetch popup › Fetch brings the remote branch in and changes no files", "Fetch popup › Cancel fetches nothing" | designer |
+| Create Branch popup: Create, Cancel (real Designer) | designer | `test/regression/designer.js` "Branch popup › Create Branch creates the branch and checks it out", "Branch popup › Create Branch Cancel creates nothing" | designer |
+| Branch popup: Create Branch (+), local Refresh, remote Refresh (real Designer) | designer | `test/regression/designer.js` "Branch popup › Create Branch…", "… local Refresh…", "… remote Refresh…" | designer |
+| Branch popup: Checkout (local and remote row menu) (real Designer) | designer | `test/regression/designer.js` "Branch popup › local Checkout (row menu) switches branch", "… remote Checkout (row menu)…" | designer |
+| Branch popup: Delete (row menu) (real Designer) | designer | `test/regression/designer.js` "Branch popup › Delete (row menu, confirmed) deletes the branch" | designer |
+| Branch popup: Clean up… (fetch, ticked list, delete) (real Designer) | designer | `test/regression/designer.js` "Branch popup › Clean up… deletes the merged branches ticked" | designer |
+| Merge Conflict popup: View Diff (real Designer) | designer | `test/regression/designer.js` "Merge Conflict › View Diff shows ours and theirs side by side" | designer |
+| Merge Conflict popup: Accept Ours / Accept Theirs (real Designer) | designer | `test/regression/designer.js` "Merge Conflict › Accept Ours…", "Merge Conflict › Accept Theirs…" | designer |
+| Merge Conflict popup: Accept All Ours / Accept All Theirs (real Designer) | designer | `test/regression/designer.js` "Merge Conflict › Accept All Ours…", "Merge Conflict › Accept All Theirs…" | designer |
+| Merge Conflict popup: Abort Merge (real Designer) | designer | `test/regression/designer.js` "Merge Conflict › Abort Merge (confirmed) puts the branch back as it was" | designer |
+| Merge Conflict popup: Complete Merge (real Designer) | designer | `test/regression/designer.js` "Merge Conflict › Complete Merge commits a merge with both parents" | designer |
+| Init Repo popup: Yes clone from remote / No initialize locally / Cancel (real Designer) | designer | `test/regression/designer.js` "Init Repo › Yes, clone from remote › Initialize…", "Init Repo › No, initialize locally…", "Init Repo › Cancel closes it and sets nothing up" | designer |
+| Init Repo popup: Configure…, Back, Initialize, Cancel (real Designer) | designer | `test/regression/designer.js` "Init Repo › Configure… opens User Credentials from the remote form", "Init Repo › Yes, clone from remote, then Back returns to the choice" | designer |
+| Remotes popup: Add Remote (+), Edit, Remove, Configure…, Back, Save (real Designer) | designer | `test/regression/designer.js` "Remotes › Add Remote (+)…", "… Edit (row menu)…", "… Remove (row menu)…", "… Configure…, Back returns to the list" | designer |
+| Credentials popup: Add SSH Key, Add HTTPS Credential, Remove (row menu) (real Designer) | designer | `test/regression/designer.js` "Credentials › Add SSH Key…", "… Add HTTPS Credential…", "… Remove (row menu)…" | designer |
+| Init progress dialog (real Designer) | designer | `test/regression/designer.js` "Init Repo › Yes, clone from remote › Initialize clones it, behind the progress dialog" | designer |
+| ConfigAutoCommitter: commits config changes after the quiet period | scheduled | `test/regression/suite.js` "config change auto-commits only config/" | regression |
+| ConfigAutoCommitter: pending change shown with seconds to commit, policy delay | scheduled | `test/regression/suite.js` "a change shows as pending at once, with the seconds until it is committed, and the delay is the policy's" | regression |
+| ConfigAutoCommitter: held on a protected branch | scheduled | `test/regression/suite.js` "protected branch: a push the host refuses is remembered, changes stay pending, Pull fast-forwards over them" | regression |
+| ConfigAutoCommitter: waits for quiet after a branch switch | scheduled | `test/regression/suite.js` "after a branch switch the auto-commit waits for config to be quiet" | regression |
+| ConfigAutoCommitter: folds generated files into the just-committed resource | scheduled | `test/regression/suite.js` "generated files for a resource just committed are folded into that commit, never one already pushed" | regression |
+| ConfigAutoCommitter: fold rules (never a pushed or a person's commit) | scheduled | `gateway/src/test/java/com/operametrix/ignition/git/managers/FoldAutoCommitTest.java` aPushedCommitIsNeverRewritten, aPersonsCommitIsNeverRewritten | unit |
+| ConfigAutoCommitter: startup sweep and periodic sweep | scheduled | `test/regression/suite.js` "periodic sweep commits a file no listener reports (15 s timer)", "start-up sweep commits a change made while the gateway was down (10 s after start)" | scheduled |
+| SyncScheduler: timer tick with nothing due writes no audit row | scheduled | `test/regression/suite.js` "a busy sync loop with nothing to install writes no rows" | regression |
+| SyncScheduler: timer tick runs a due project Pull or Replace by itself | scheduled | `test/regression/suite.js` "Sync — pull: the timer runs a due project pull by itself", "Sync — replace: the timer runs a due project replace by itself" | scheduled |
+| SyncScheduler: merge-or-undo on a conflicting pull | scheduled | `gateway/src/test/java/com/operametrix/ignition/git/automation/SyncMergeTest.java` aConflictIsUndoneButAnEditElsewhereSurvives | unit |
+| SyncScheduler: refuses an unsigned tip when Only deliver merged is on | scheduled | `test/regression/suite.js` "Sync — pull refuses an unsigned tip, warns once, leaves the project as it was" | regression |
+| SyncScheduler: installs a signed tip | scheduled | `test/regression/suite.js` "Sync — pull installs a signed tip" | regression |
+| ConfigSync: timer-run config delivery by itself | scheduled | `test/regression/suite.js` "Configure versioning delivery: the timer replaces the config from the branch, and again on its interval" | scheduled |
+| Delivery runner: repo update trigger pulls the branch | scheduled | `test/regression/suite.js` "runner repo update pulls the branch" | regression |
+| Delivery runner: release receiver installs the zip | scheduled | `test/regression/suite.js` "runner release replaces the project, keeps .git" | regression |
+| CredentialCheck: startup (+30 s) and daily scheduled check | scheduled | `test/regression/suite.js` "credential check runs by itself 30 s after start", "credential check: its next (daily) run is scheduled" | scheduled |
+| CredentialCheck: check on credential add / attach | scheduled | `test/regression/suite.js` "a credential is checked when it is added, and again when it is attached to a project" | scheduled |
+| PolicyWatch: warning when the policy got looser (config change, startup) | scheduled | `test/regression/suite.js` "turning the option off logs the loosening" | regression |
+| BranchProtection: remembered refused push, protected-branch rules | scheduled | `gateway/src/test/java/com/operametrix/ignition/git/managers/BranchProtectionTest.java` BranchProtectionTest (class; the background GitHub lookup itself is not driven) | unit |
+| GitAudit: one audit row per essential action, none for pollers | scheduled | `test/regression/suite.js` "push writes one row (user, branch, commit)" | regression |
+| Startup: SingletonMigration moves 4.4 named records up a level | scheduled | `test/regression/suite.js` "a named runner left in Dev by 4.4 is moved to the singleton layout at the next start" | regression |
+| Startup: SingletonMigration logic | scheduled | `gateway/src/test/java/com/operametrix/ignition/git/records/legacy/SingletonMigrationTest.java` SingletonMigrationTest (class) | unit |
+| Startup: RepoHardening on existing repositories | scheduled | `gateway/src/test/java/com/operametrix/ignition/git/managers/RepoHardeningTest.java` anOldRepositoryIsHardenedOnce | unit |
+| Startup: ignoreBlocksOnce wraps an old .gitignore | scheduled | `gateway/src/test/java/com/operametrix/ignition/git/managers/IgnoreBlocksTest.java` wrappingAnOldFileKeepsForeignLinesInOrderAndMovesTheModuleLinesIn | unit |
+| Startup: GitLegacyImporter (SimpleORM tables to resources) | scheduled | `test/regression/suite.js` "GitLegacyImporter: a pre-8.3 SSH key row becomes an encrypted credential resource and leaves its table" | scheduled |
+| Startup: RetiredResourceCleanup | scheduled | `test/regression/suite.js` "RetiredResourceCleanup: a retired git-trigger resource is deleted at start" | scheduled |
+| Startup: denyRootOnce and versionPolicyOnce on an older repository | scheduled | `test/regression/suite.js` "denyRootOnce: …", "versionPolicyOnce: …" | scheduled |
+
+## Suites
+
+| Suite | Command |
+|---|---|
+| unit | `./gradlew test` |
+| designer-unit | `./gradlew :designer:test -x :web-ui:build` |
+| regression | `test/regression/run.sh --local` |
+| web | `test/regression/run.sh --local --only web` |
+| scheduled | `test/regression/run.sh --local --only scheduled` |
+| designer | `test/regression/run.sh --local --only designer` |

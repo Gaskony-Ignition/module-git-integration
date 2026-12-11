@@ -1,0 +1,1228 @@
+// The `designer` phase: the real Ignition Designer (8.3, Swing) in the designer-drive container,
+// opened on this run's gateway. Every check clicks or types into the Designer itself with xdotool
+// (real X input) and then looks for the result where it lands: the project's repository in the
+// gateway container, the suite's git servers, files on disk, or the gateway's records. Routes and
+// git are used only to set a check up or to read its outcome.
+//
+// Finding things: designer-probe/Probe.java is a Java agent loaded into the Designer that reports
+// where each window, button, table row, list item, tab and Project Browser row is on screen and
+// what it says. It reads; it never presses anything. Each click goes to the place it reports.
+//
+// Run alone on a fresh gateway: run.sh --local --only designer. Needs the designer-drive
+// container (ignition-designer-web) up, with a Designer runtime already cached from any 8.3.10
+// gateway. DESIGNER_DRIVE=<skill tool dir> picks the login.sh to use.
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+module.exports = (h) => {
+  const { E, GW, SRV, BR, D, DATA, api, plat, ok, check, pass, until, sleep, rsh, cgit, dexec,
+    remoteCommit, bareRev, logLines, project } = h;
+  const C = E.DESIGNER_CONTAINER || 'ignition-designer-web';
+  const TOOL = E.DESIGNER_DRIVE || '/Home-Claude/ignition-claude-toolkit/plugins/ignition/skills/designer-drive/tool';
+  const PROBE_PORT = 47999;
+  const RUN = E.DZ_RUN || Date.now().toString(36).slice(-5);
+  const P = (base) => `Dz${base}_${RUN}`;
+
+  // ── the container and X ────────────────────────────────────────────────────────────────────
+  function dk(args, input) {
+    const r = spawnSync('docker', args, { input, encoding: 'utf8', maxBuffer: 64 << 20 });
+    if (r.status !== 0) throw new Error(`docker ${args.slice(0, 4).join(' ')}: ${(r.stderr || r.stdout || '').slice(0, 300)}`);
+    return (r.stdout || '').trim();
+  }
+  let xauth;
+  function xenv() {
+    if (!xauth) {
+      xauth = dk(['exec', C, 'sh', '-c',
+        'for f in /config/.XDG/Xauthority /config/.Xauthority; do [ -s "$f" ] && { echo "$f"; break; }; done']);
+    }
+    return ['-u', 'abc', '-e', 'DISPLAY=:1', '-e', 'HOME=/config', '-e', `XAUTHORITY=${xauth}`];
+  }
+  const xdo = (...args) => dk(['exec', ...xenv(), C, 'xdotool', ...args.map(String)]);
+  const click = (x, y) => xdo('mousemove', x, y, 'click', '1');
+  const dblclick = (x, y) => xdo('mousemove', x, y, 'click', '--repeat', '2', '--delay', '120', '1');
+  const rclick = (x, y) => xdo('mousemove', x, y, 'click', '3');
+  const key = (k) => xdo('key', '--', k);
+  const type = (text) => xdo('type', '--delay', '30', '--', text);
+  // A password or key reaches xdotool on stdin, never in argv (a key's newlines type as Return).
+  const typeSecret = (text) => dk(['exec', '-i', ...xenv(), C, 'xdotool', 'type', '--delay', '20', '--file', '-'], text);
+  const wm = (...args) => spawnSync('docker', ['exec', ...xenv(), C, 'wmctrl', ...args], { encoding: 'utf8' });
+  // Raise a window by its exact title before clicking in it, so a click never lands on another.
+  const activate = (title) => { if (title) wm('-F', '-a', title); };
+  const closeWin = (title) => wm('-F', '-c', title);
+
+  // ── the probe ──────────────────────────────────────────────────────────────────────────────
+  function probe(...args) {
+    const line = args.map((a) => String(a ?? '')).join('\t');
+    const out = dk(['exec', '-i', C, 'bash', '-c', `exec 3<>/dev/tcp/127.0.0.1/${PROBE_PORT}; cat >&3; cat <&3`], line + '\n');
+    const j = JSON.parse(out);
+    if (j && j.error) throw new Error('probe: ' + j.error);
+    return j;
+  }
+  const windows = () => probe('windows');
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const exact = (s) => `^${esc(s)}$`;
+  const find = (win, cls, text = '', tip = '') => probe('find', win, cls, text, tip);
+  async function waitFor(fn, ms = 20000, what = 'condition', step = 400) {
+    const end = Date.now() + ms;
+    let last;
+    while (Date.now() < end) {
+      // An empty list (a find() with no match) is not there yet.
+      try { last = await fn(); if (last && !(Array.isArray(last) && !last.length)) return last; } catch (e) { last = null; }
+      await sleep(step);
+    }
+    throw new Error(`timed out waiting for ${what}`);
+  }
+  const hasWin = (re) => windows().find((w) => new RegExp(re).test(w.title));
+  const waitWin = (re, ms = 20000) => waitFor(() => hasWin(re), ms, `window ${re}`);
+  const waitGone = (re, ms = 20000) => waitFor(() => !hasWin(re), ms, `window ${re} to close`);
+  // One showing, enabled component; clicked in its middle.
+  async function comp(win, cls, text = '', tip = '', ms = 15000) {
+    return waitFor(() => find(win, cls, text, tip).find((c) => c.showing && c.enabled && c.w > 0), ms,
+      `${cls} ${text || tip} in ${win}`);
+  }
+  const centre = (c) => [Math.round(c.x + Math.min(c.w, c.visW || c.w) / 2), Math.round(c.y + Math.min(c.h, c.visH || c.h) / 2)];
+  async function press(win, text, { cls = 'AbstractButton', tip = '' } = {}) {
+    const c = await comp(win, cls, text ? exact(text) : '', tip);
+    activate(c.window);
+    click(...centre(c));
+    await sleep(500);
+    return c;
+  }
+  const pressTip = (win, tip) => press(win, '', { tip: exact(tip) });
+  // A JOptionPane: its button by label.
+  async function answer(title, button) {
+    await waitWin(exact(title));
+    return press(exact(title), button);
+  }
+  const texts = (win) => probe('texts', win);
+  const tables = (win) => probe('tables', win);
+  async function typeInto(win, cls, idx, text) {
+    const f = await waitFor(() => find(win, cls).filter((c) => c.showing)[idx], 10000, `${cls}#${idx} in ${win}`);
+    activate(f.window);
+    click(...centre(f));
+    key('ctrl+a');
+    if (text) type(text);
+  }
+
+  const tabsOf = (win) => probe('tabs', win);
+  const lists = (win) => probe('lists', win);
+  const combos = (win) => probe('combos', win);
+  const trees = (win) => probe('trees', win);
+  // A table by its column names, e.g. '|Resource|Type'.
+  const tableWith = (win, cols) => tables(win).find((t) => t.columns.map((c) => c.name).join('|') === cols);
+  const cell = (t, row, colName) => row.cells[t.columns.findIndex((c) => c.name === colName)];
+  const colX = (t, colName) => { const c = t.columns.find((x) => x.name === colName); return c.x + Math.min(40, Math.round(c.w / 2)); };
+  // A right-click on a row, then the menu item: popup menus are their own untitled windows or sit
+  // in the owner's layered pane, so the item is looked for in every window.
+  async function rowMenu(win, x, y, item) {
+    activate(win);
+    rclick(x, y);
+    // A popup menu item: not a menu bar's JMenu of the same name (the Designer has an Edit menu).
+    const m = await waitFor(() => find('', 'JMenuItem', exact(item)).find((c) => c.showing && c.enabled && c.cls !== 'JMenu'),
+      8000, `menu item ${item}`);
+    click(...centre(m));
+    await sleep(500);
+    return m;
+  }
+  // A combo box's item, picked from its open list with the mouse.
+  async function choose(win, comboIdx, itemRe) {
+    const cb = await waitFor(() => combos(win)[comboIdx], 10000, `combo ${comboIdx} in ${win}`);
+    activate(win);
+    click(cb.x + Math.round(cb.w / 2), cb.y + Math.round(cb.h / 2));
+    const it = await waitFor(() => {
+      for (const l of lists('')) {
+        const i = l.items.find((x) => new RegExp(itemRe).test(x.text) && x.y > cb.y);
+        if (i) return i;
+      }
+      return null;
+    }, 10000, `combo item ${itemRe}`);
+    click(it.x, it.y);
+    await sleep(400);
+    return waitFor(() => new RegExp(itemRe).test(combos(win)[comboIdx].selected) && combos(win)[comboIdx], 5000, `combo set to ${itemRe}`);
+  }
+  // A menu bar path, e.g. ['File', 'Update Project'].
+  async function menu(win, ...items) {
+    activate(win);
+    for (let i = 0; i < items.length; i++) {
+      const c = await comp(i === 0 ? win : '', i === 0 ? 'JMenu' : 'JMenuItem|JMenu', `^${esc(items[i])}`);
+      click(...centre(c));
+      await sleep(500);
+    }
+  }
+
+  // ── the Designer session ───────────────────────────────────────────────────────────────────
+  const gwPort = new URL(GW).port;
+  let gwForDesigner;
+  let user = 'admin';
+  let mainTitle;
+  function containerGateway() {
+    const j = JSON.parse(dk(['inspect', C, '--format', '{{json .NetworkSettings.Networks}}']));
+    return Object.values(j)[0].Gateway;
+  }
+  function reachable(url) {
+    return spawnSync('docker', ['exec', C, 'curl', '-s', '-m6', url + '/StatusPing'], { encoding: 'utf8' }).stdout.includes('RUNNING');
+  }
+  function designerUrl() {
+    const host = containerGateway();
+    const url = `http://${host}:${gwPort}`;
+    if (!E.LOCAL && !reachable(url)) {
+      // A rig slot is forwarded to this machine's loopback only; add a forward on the container's
+      // bridge through the same ssh master `rig up` opened.
+      spawnSync('ssh', ['-S', path.join(process.env.HOME, '.cache/rig', `${E.RIG_NAME}.sock`), '-O', 'forward',
+        '-L', `${host}:${gwPort}:127.0.0.1:${gwPort}`, 'rig'], { encoding: 'utf8' });
+    }
+    if (!reachable(url)) throw new Error(`the Designer container cannot reach ${url}`);
+    return url;
+  }
+  function buildProbe() {
+    const out = path.join(E.STATE_DIR, 'dprobe');
+    const jar = path.join(out, 'dprobe.jar');
+    fs.rmSync(out, { recursive: true, force: true });
+    fs.mkdirSync(path.join(out, 'c'), { recursive: true });
+    const src = path.join(__dirname, 'designer-probe', 'Probe.java');
+    let r = spawnSync('javac', ['--release', '17', '-d', path.join(out, 'c'), src], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error('probe compile: ' + r.stderr.slice(0, 400));
+    fs.writeFileSync(path.join(out, 'manifest'), 'Premain-Class: dprobe.Probe\nAgent-Class: dprobe.Probe\n');
+    r = spawnSync('jar', ['cfm', jar, path.join(out, 'manifest'), '-C', path.join(out, 'c'), '.'], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error('probe jar: ' + r.stderr.slice(0, 400));
+    return jar;
+  }
+  // Starts the Designer the way the launcher does (same JVM, classpath and flags, read off a
+  // launcher-started Designer), plus the probe agent, without clicking through the launcher.
+  async function launch() {
+    dk(['exec', '-u', 'abc', C, 'sh', '-c', 'pkill -f [B]ootstrapSwing; true']);
+    await sleep(2000);
+    const jar = buildProbe();
+    dk(['exec', '-u', 'abc', C, 'mkdir', '-p', '/config/dprobe']);
+    dk(['cp', '-q', jar, `${C}:/config/dprobe/dprobe.jar`]);
+    dk(['exec', '-u', '0', C, 'chown', 'abc:abc', '/config/dprobe/dprobe.jar']);
+    const info = spawnSync('curl', ['-s', '-m6', GW + '/system/gwinfo'], { encoding: 'utf8' }).stdout;
+    const rt = (/RuntimeVersion=([^;]+)/.exec(info) || [])[1];
+    const java = `/config/.ignition/cache/resources/runtimes/${rt}/bin/java`;
+    const lc = dk(['exec', C, 'sh', '-c', 'ls -t /config/.ignition/cache/resources/platform/launchclient.jar/*/launchclient.jar 2>/dev/null | head -1']);
+    if (!lc || !dk(['exec', C, 'sh', '-c', `test -x ${java} && echo y || true`])) {
+      throw new Error(`no cached Designer runtime ${rt} or launch client: open any 8.3 Designer once from the launcher`);
+    }
+    const opens = ['java.desktop/java.awt', 'java.desktop/java.awt.event', 'java.desktop/javax.swing',
+      'java.desktop/javax.swing.tree', 'java.desktop/javax.swing.plaf', 'java.desktop/javax.swing.plaf.basic',
+      'java.desktop/javax.swing.plaf.synth', 'java.base/java.lang', 'java.base/java.util'].map((m) => `--add-opens=${m}=ALL-UNNAMED`);
+    const exportsList = ['java.desktop/com.apple.eawt', 'java.desktop/com.sun.java.swing.plaf.windows', 'java.desktop/sun.awt',
+      'java.desktop/sun.awt.image', 'java.desktop/sun.awt.shell', 'java.desktop/sun.awt.windows', 'java.desktop/sun.swing',
+      'java.desktop/sun.swing.plaf.synth', 'java.desktop/sun.swing.table', 'java.desktop/sun.print',
+      'java.base/sun.security.action'].map((m) => `--add-exports=${m}=ALL-UNNAMED`);
+    const argv = [java, `-javaagent:/config/dprobe/dprobe.jar=${PROBE_PORT}`, '-classpath', lc,
+      `-Dignition.gateway.addr.0=${gwForDesigner}`, `-Dignition.launchts=${Date.now()}`,
+      '-Dignition.main=com.inductiveautomation.ignition.designer.DesignerStartupHook', '-Dignition.edition=',
+      '-Dignition.plugins=', '-Xms128M', '-Xmx1024M', '-Dignition.memory.init=128M', '-Dignition.memory.max=1024M',
+      ...opens, ...exportsList, '-Dsun.java2d.d3d=false', '-Dsun.java2d.noddraw=false', '-Dignition.screen=0',
+      '-Dignition.scope=D', 'com.inductiveautomation.ignition.client.launch.BootstrapSwing'];
+    dk(['exec', '-d', ...xenv(), '-w', '/config', C, 'sh', '-c', 'exec "$@" > /tmp/designer-under-test.log 2>&1', 'sh', ...argv]);
+    await waitFor(() => { try { return probe('ping').ok; } catch (e) { return false; } }, 60000, 'the probe');
+  }
+  // login.sh reads a 0600 credentials file; this run's admin password goes only into that file.
+  function loginFiles() {
+    const dir = path.join(E.STATE_DIR, 'designer-login');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const creds = path.join(dir, 'creds');
+    fs.writeFileSync(creds, `gw.user=${user}\ngw.password=${E.GW_PASS}\n`, { mode: 0o600 });
+    fs.chmodSync(creds, 0o600);
+    const cfg = path.join(dir, 'config.json');
+    fs.writeFileSync(cfg, JSON.stringify({ scan_credentials_file: creds, designer_web: { container: C,
+      gateways: [{ name: 'gateway-under-test', url: gwForDesigner, credentials_stanza: 'gw' }] } }), { mode: 0o600 });
+    return cfg;
+  }
+  async function openProject(name) {
+    if (E.DZ_REUSE) {
+      // Development only: carry on in a Designer an earlier run left open on this project.
+      try {
+        const w = hasWin(`^${esc(name)} - .*Ignition Designer$`);
+        if (w) { mainTitle = w.title; return; }
+      } catch (e) { /* no probe: launch */ }
+    }
+    gwForDesigner = gwForDesigner || designerUrl();
+    await launch();
+    const r = spawnSync('bash', [path.join(TOOL, 'login.sh'), 'gateway-under-test'],
+      { env: { ...process.env, DESIGNER_CONFIG: loginFiles(), DESIGNER_CONTAINER: C }, encoding: 'utf8', timeout: 300000 });
+    if (r.status !== 0) throw new Error('login.sh: ' + (r.stderr || r.stdout).slice(0, 300));
+    await waitWin('Open/Create Project', 60000);
+    await pickProject(name);
+    const w = await waitWin(`^${esc(name)} - .*Ignition Designer$`, 240000);
+    mainTitle = w.title;
+    // The module's status bar is built once the gateway has answered.
+    await waitFor(() => find(exact(mainTitle), 'JButton', '', 'Manage Git Credentials').length, 90000, 'the Git status bar');
+    // A dock frame an earlier session left floating (the Translation Manager, say) covers the
+    // middle of the screen; put it away.
+    for (const b of find('class:DialogFloatingContainer', 'AbstractButton', '', '^Close$').filter((x) => x.w > 0 && x.visW > 0)) {
+      click(...centre(b));
+      await sleep(300);
+    }
+    activate(mainTitle);
+  }
+  // Open/Create Project lists the gateway's projects in a table; a double-click on a row opens it.
+  async function pickProject(name) {
+    const row = await waitFor(() => {
+      const t = tables('Open/Create Project')[0];
+      const col = t && t.columns.findIndex((c) => c.name === 'Name');
+      const r = t && t.rows.find((x) => x.cells[col] === name);
+      return r && { x: t.columns[col].x + 40, y: r.y };
+    }, 60000, `${name} in Open/Create Project`);
+    dblclick(row.x, row.y);
+  }
+
+
+  // ── state helpers (git, files and routes: for set-up and for reading outcomes) ─────────────
+  const MAIN = () => exact(mainTitle);
+  const PC = P('C');
+  const PL = P('L');
+  const g = (p, args) => cgit(`projects/${p}`, args);
+  const gq = (p, args) => { try { return g(p, args); } catch (e) { return ''; } };
+  const headOf = (p) => gq(p, 'rev-parse HEAD');
+  const branchOf = (p) => gq(p, 'rev-parse --abbrev-ref HEAD');
+  const fileOf = (p, rel) => dexec(`cat '${DATA}/projects/${p}/${rel}' 2>/dev/null || true`);
+  const exists = (p, rel) => dexec(`test -e '${DATA}/projects/${p}/${rel}' && echo y || echo n`) === 'y';
+  function writeFile(p, rel, content) {
+    const b64 = Buffer.from(content).toString('base64');
+    dexec(`mkdir -p "$(dirname '${DATA}/projects/${p}/${rel}')" && echo ${b64} | base64 -d > '${DATA}/projects/${p}/${rel}' && chown -R 2003:2003 '${DATA}/projects/${p}'`);
+  }
+  const CODE = 'ignition/script-python/util/code.py';
+  const CSS = 'com.inductiveautomation.perspective/stylesheet/stylesheet.css';
+  const VIEW = 'com.inductiveautomation.perspective/views/Main/view.json';
+  const creds = async () => (await api('GET', '/credentials')).json.credentials || [];
+  const credLike = (list, re) => list.find((c) => re.test(JSON.stringify(c)));
+  function bareRepo(server, name) {
+    rsh(`cd ${D} && rm -rf ${server}/${name}.git && git init -q --bare -b main ${server}/${name}.git && git -C ${server}/${name}.git config http.receivepack true && chmod -R a+rwX ${server}/${name}.git`);
+  }
+  const newLog = (n) => logLines().slice(n);
+  // A branch tip on a server's bare repository, '' when the branch is not there (bareRev echoes
+  // the ref name back for a missing branch).
+  const tip = (server, name, branch) => rsh(`git -C ${D}/${server}/${name}.git rev-parse --verify -q refs/heads/${branch} || true`);
+  const only = E.DZ_ONLY ? new RegExp(E.DZ_ONLY) : null;
+  // DZ_STOP (development only): end the phase after the first check it matches, leaving the
+  // Designer and the projects as they are, to look at.
+  const stop = E.DZ_STOP ? new RegExp(E.DZ_STOP) : null;
+  const dz = async (name, fn) => {
+    if (only && !only.test(name)) return;
+    await check(name, async () => {
+      try { return await fn(); } finally {
+        // A check that failed half way leaves its dialogs open; the next one starts clean.
+        for (const w of windows()) if (w.title && w.title !== mainTitle && !/Ignition Designer$/.test(w.title)) closeWin(w.title);
+      }
+    });
+    if (stop && stop.test(name)) throw new Error(`stopped after "${name}" (DZ_STOP)`);
+  };
+
+  // Status bar, panels and their parts.
+  const statusTip = (tip) => press(MAIN(), '', { cls: 'JButton', tip: exact(tip) });
+  async function dockTab(title) {
+    // Straight after Init the module rebuilds the dock frames, and a click landing mid-rebuild
+    // selects nothing; the rebuilt tab can also sit elsewhere, so it is looked up again each time.
+    let t, sel = null;
+    for (let i = 0; i < 3 && !sel; i++) {
+      t = await waitFor(() => tabsOf(MAIN()).find((x) => x.title === title), 30000, `dock tab ${title}`);
+      activate(mainTitle);
+      click(t.x, t.y);
+      sel = await waitFor(() => tabsOf(MAIN()).find((x) => x.title === title && x.selected), 4000, `tab ${title} selected`).catch(() => null);
+    }
+    if (!sel) throw new Error(`dock tab ${title} never selected: ${JSON.stringify(tabsOf(MAIN()))}`);
+    await sleep(600);
+    return t;
+  }
+  const changesTable = () => tableWith(MAIN(), '|Resource|Type');
+  const historyTable = () => tableWith(MAIN(), 'Message|Author|Refs');
+  const changeRow = (re) => { const t = changesTable(); return t && t.rows.find((r) => re.test(cell(t, r, 'Resource'))); };
+  const historyRow = (re) => { const t = historyTable(); return t && t.rows.find((r) => re.test(cell(t, r, 'Message'))); };
+  async function messageArea() {
+    const amend = await comp(MAIN(), 'JCheckBox', '^Amend last commit$');
+    const areas = find(MAIN(), '^JTextArea ').filter((a) => a.showing && a.y < amend.y && a.x <= amend.x + 20 && a.x + a.w >= amend.x);
+    areas.sort((a, b) => b.y - a.y);
+    if (!areas.length) throw new Error('no commit message area');
+    return areas[0];
+  }
+  async function typeMessage(text) {
+    const a = await messageArea();
+    activate(mainTitle);
+    click(...centre(a));
+    key('ctrl+a');
+    key('BackSpace');
+    type(text);
+  }
+  async function tick(re) {
+    const t = changesTable();
+    const r = t.rows.find((x) => re.test(cell(t, x, 'Resource')));
+    if (!r) throw new Error('no change row ' + re);
+    if (!r.cells[0]) { activate(mainTitle); click(t.columns[0].x + Math.round(t.columns[0].w / 2), r.y); }
+    await waitFor(() => changeRow(re).cells[0], 5000, 'row ticked');
+  }
+  async function untickAll() {
+    for (let i = 0; i < 3; i++) {
+      const t = changesTable();
+      const on = t.rows.filter((r) => r.cells[0]);
+      if (!on.length) return;
+      for (const r of on) click(t.columns[0].x + Math.round(t.columns[0].w / 2), r.y);
+      await sleep(400);
+    }
+  }
+  const statusText = () => find(MAIN(), '^JButton ', '', '^Manage Branches$')[0]?.text;
+  async function historyRefresh() {
+    await dockTab('History');
+    await press(MAIN(), '', { cls: 'JButton', tip: '^Refresh$' });
+  }
+
+  // Credentials popup.
+  const UC = exact('User Credentials');
+  async function addHttps(host, username, password) {
+    await pressTip(UC, 'Add HTTPS Credential');
+    const W = exact('Add HTTPS Credential');
+    await waitWin(W);
+    await typeInto(W, '^JTextField ', 0, host);
+    await typeInto(W, '^JTextField ', 1, username);
+    await typeInto(W, '^JPasswordField ', 0, '');
+    typeSecret(password);
+    await press(W, 'OK');
+    await waitGone(W);
+  }
+  const sshTable = () => tableWith(UC, 'Key Name');
+  const httpsTable = () => tableWith(UC, 'Host|Username');
+
+  // ── the checks ─────────────────────────────────────────────────────────────────────────────
+  return async function designer() {
+    h.setPhase('designer');
+    for (const [p, fx] of [[PC, 'Example_B'], [PL, 'Example_A']]) {
+      rsh(`docker exec -u 0 ${E.CONTAINER} rm -rf ${DATA}/projects/${p}
+docker cp ${D}/work/${fx} ${E.CONTAINER}:${DATA}/projects/${p}
+docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
+    }
+    await plat('POST', '/scan/projects');
+    if (!(await until(async () => (await project(PC)) && (await project(PL)), 60000, 2000))) throw new Error(`${PC}/${PL} not picked up`);
+    // The Designer saves one HTTPS credential per user and host, so one an earlier phase left for
+    // the git servers' host would stand in for the one these checks add. It is set aside here and
+    // put back at the end, with everything else this phase made.
+    const startCreds = new Set((await creds()).map((c) => c.id));
+    const setAside = (await creds()).filter((c) => c.type === 'HTTPS' && c.host === BR);
+    for (const c of setAside) { await api('POST', '/credential-remove', { type: 'HTTPS', id: c.id }); startCreds.delete(c.id); }
+    const keyFile = path.join(E.STATE_DIR, 'designer-ssh-key');
+    fs.rmSync(keyFile, { force: true }); fs.rmSync(keyFile + '.pub', { force: true });
+    spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'designer-phase', '-f', keyFile]);
+
+    // ── session 1: an unversioned project (Example_B's copy), set up by cloning ──────────────
+    await openProject(PC);
+
+    await dz('Status bar › user button opens User Credentials', async () => {
+      await statusTip('Manage Git Credentials');
+      await waitWin(UC);
+      return pass(sshTable() && httpsTable(), JSON.stringify(windows().map((w) => w.title)));
+    });
+
+    await dz('Credentials › Add HTTPS Credential saves it for this user', async () => {
+      if (!hasWin(UC)) { await statusTip('Manage Git Credentials'); await waitWin(UC); }
+      const before = new Set((await creds()).map((c) => c.id));
+      await addHttps(BR, 'writer', E.W_PW);
+      const c = await until(async () => (await creds()).find((x) => !before.has(x.id) && x.type === 'HTTPS' && /writer/.test(JSON.stringify(x))), 20000, 1000);
+      const shown = await waitFor(() => httpsTable().rows.some((r) => r.cells.includes(BR) && r.cells.includes('writer')), 10000, 'row').catch(() => false);
+      // Its use: the saved token reads a repository on the dev server as writer.
+      const n = logLines().length;
+      const peek = c ? await api('POST', '/project-add-peek', { url: `${SRV.dev}/example-a.git`, httpsCredentialId: c.id }) : { status: 0 };
+      return pass(c && shown && ok(peek) && newLog(n).some((l) => /-dev writer .*example-a.* 200$/.test(l)),
+        `cred=${JSON.stringify(c || null).slice(0, 160)} shown=${shown} peek=${peek.status} ${(peek.text || '').slice(0, 200)}`);
+    });
+
+    await dz('Credentials › Add SSH Key saves it for this user', async () => {
+      if (!hasWin(UC)) { await statusTip('Manage Git Credentials'); await waitWin(UC); }
+      await pressTip(UC, 'Add SSH Key');
+      const W = exact('Add SSH Key');
+      await waitWin(W);
+      await typeInto(W, '^JTextField ', 0, 'dz-ssh');
+      await typeInto(W, '^JTextArea ', 0, '');
+      typeSecret(fs.readFileSync(keyFile, 'utf8').trim());
+      await press(W, 'OK');
+      await waitGone(W);
+      const c = await until(async () => credLike(await creds(), /dz-ssh/), 20000, 1000);
+      const shown = await waitFor(() => sshTable().rows.some((r) => r.cells[0] === 'dz-ssh'), 10000, 'row').catch(() => false);
+      return pass(c && /SSH/i.test(c.type) && shown, `cred=${JSON.stringify(c || null).slice(0, 160)} shown=${shown}`);
+    });
+
+    await dz('Credentials › Remove (row menu) deletes the SSH key', async () => {
+      if (!hasWin(UC)) { await statusTip('Manage Git Credentials'); await waitWin(UC); }
+      const t = sshTable();
+      const r = t.rows.find((x) => x.cells[0] === 'dz-ssh');
+      await rowMenu(t.window, colX(t, 'Key Name'), r.y, 'Remove');
+      await answer('Confirm Remove', 'Yes');
+      const gone = await until(async () => !credLike(await creds(), /dz-ssh/), 20000, 1000);
+      const unlisted = await waitFor(() => !sshTable().rows.some((x) => x.cells[0] === 'dz-ssh'), 10000, 'row gone').catch(() => false);
+      return pass(gone && unlisted, `gone=${gone} unlisted=${unlisted}`);
+    });
+
+    await dz('Credentials › Remove (row menu) deletes an HTTPS credential and keeps the other', async () => {
+      if (!hasWin(UC)) { await statusTip('Manage Git Credentials'); await waitWin(UC); }
+      // One HTTPS credential per user and host: a second one for the same host replaces the first.
+      await addHttps('git.dz.example', 'reader', 'not-a-secret');
+      await waitFor(() => httpsTable().rows.some((x) => x.cells[1] === 'reader'), 15000, 'reader row');
+      const t = httpsTable();
+      const r = t.rows.find((x) => x.cells[1] === 'reader');
+      await rowMenu(t.window, colX(t, 'Host'), r.y, 'Remove');
+      await answer('Confirm Remove', 'Yes');
+      const list = await until(async () => { const l = await creds(); return l.some((c) => /"reader"/.test(JSON.stringify(c)) && c.type === 'HTTPS') ? null : l; }, 20000, 1000);
+      return pass(list && list.some((c) => c.type === 'HTTPS' && /writer/.test(JSON.stringify(c))), JSON.stringify(list || []).slice(0, 300));
+    });
+    closeWin('User Credentials');
+
+    const IR = exact('Initialize Git Repository');
+    // The popup is kept between openings and comes back on the card it was left on.
+    const configure = async () => {
+      await press(MAIN(), 'Configure', { cls: '^JButton ' });
+      await waitWin(IR);
+      await sleep(500);
+      if (find(IR, 'AbstractButton', '^Back$').some((c) => c.showing)) await press(IR, 'Back');
+    };
+    await dz('Status bar › Configure opens Initialize Git Repository', async () => {
+      await configure();
+      return pass(find(IR, 'AbstractButton', '^Yes, clone from remote$').length === 1, 'no choice card');
+    });
+
+    await dz('Init Repo › Cancel closes it and sets nothing up', async () => {
+      if (!hasWin(IR)) await configure();
+      await press(IR, 'Cancel');
+      await waitGone(IR);
+      await sleep(2000);
+      const p = await project(PC);
+      return pass(!exists(PC, '.git') && !(p && p.registered), JSON.stringify(p).slice(0, 200));
+    });
+
+    await dz('Init Repo › Yes, clone from remote, then Back returns to the choice', async () => {
+      await configure();
+      await press(IR, 'Yes, clone from remote');
+      await comp(IR, 'JLabel', '^Repository URI:$');
+      await press(IR, 'Back');
+      const back = await waitFor(() => find(IR, 'AbstractButton', '^No, initialize locally$').length, 5000, 'choice card').catch(() => false);
+      const form = find(IR, 'JLabel', '^Repository URI:$').length;
+      return pass(back && !form, `choice=${back} formShowing=${form}`);
+    });
+
+    await dz('Init Repo › Configure… opens User Credentials from the remote form', async () => {
+      if (!hasWin(IR)) await configure();
+      await press(IR, 'Yes, clone from remote');
+      await typeInto(IR, '^JTextField ', 0, `${SRV.dev}/example-b.git`);
+      await press(IR, 'Configure...');
+      const opened = await waitWin(UC).catch(() => null);
+      closeWin('User Credentials');
+      await sleep(800);
+      const listed = combos(IR)[0];
+      return pass(opened && listed && listed.items.some((i) => i.includes('writer')), `opened=${!!opened} combo=${JSON.stringify(listed)}`);
+    });
+
+    await dz('Init Repo › Yes, clone from remote › Initialize clones it, behind the progress dialog', async () => {
+      if (!find(IR, 'JLabel', '^Repository URI:$').length) {
+        if (!hasWin(IR)) await configure();
+        await press(IR, 'Yes, clone from remote');
+        await typeInto(IR, '^JTextField ', 0, `${SRV.dev}/example-b.git`);
+      }
+      await choose(IR, 0, 'writer');
+      const remoteHead = bareRev('dev', 'example-b', 'main');
+      const n = logLines().length;
+      probe('seen');
+      await press(IR, 'Initialize');
+      await waitGone(IR, 60000).catch(() => {});
+      // A local clone is over before a poll could catch the dialog, so the probe's record of
+      // opened windows says whether it was shown.
+      const progress = probe('seen').includes('Cloning Repository');
+      const origin = gq(PC, 'remote get-url origin');
+      const bar = await waitFor(() => statusText(), 30000, 'branch button').catch(() => null);
+      return pass(progress && exists(PC, '.git') && origin === `${SRV.dev}/example-b.git` && headOf(PC) === remoteHead
+        && newLog(n).some((l) => /-dev writer .*example-b.* 200$/.test(l)) && bar === 'main',
+        `progress=${progress} origin=${origin} head=${headOf(PC).slice(0, 7)} remote=${remoteHead.slice(0, 7)} bar=${bar}`);
+    });
+
+    // ── session 2: an unversioned project (Example_A's copy), set up locally, then every panel ─
+    await openProject(PL);
+    // Opening a project the Designer did not make adds its default resources (Vision client tags,
+    // Perspective page config and session props) as unsaved edits, and every action that reloads
+    // the project refuses while they stand. A person saves them; so does this.
+    // Which defaults it adds varies (page config always here, session props not), so there is no
+    // one file to wait for: Save All, then a pause for the save to land.
+    await menu(MAIN(), 'File', 'Save All');
+    await sleep(5000);
+
+    await dz('Init Repo › No, initialize locally › Initialize makes the repository and its first commit', async () => {
+      await configure();
+      await press(IR, 'No, initialize locally');
+      await press(IR, 'Initialize');
+      await waitGone(IR, 60000);
+      const bar = await waitFor(() => statusText(), 30000, 'branch button').catch(() => null);
+      // The first commit lands after the dialog closes.
+      const log = await until(async () => gq(PL, 'log --format=%s') || null, 60000, 1000) || '';
+      return pass(exists(PL, '.git') && log === 'Initial commit' && branchOf(PL) === 'main' && bar === 'main'
+        && gq(PL, 'ls-files').includes(CODE), `log=${JSON.stringify(log)} branch=${branchOf(PL)} bar=${bar}`);
+    });
+
+    await dz('Commit dock frame opens and docks beside the Project Browser', async () => {
+      const tabs = await waitFor(() => { const t = tabsOf(MAIN()); return t.some((x) => x.title === 'Commit') && t; }, 30000, 'Commit tab');
+      const pb = tabs.find((x) => x.title === 'Project');
+      const cm = tabs.find((x) => x.title === 'Commit');
+      await dockTab('Commit');
+      // Commit is disabled while nothing has changed, so only its being shown is asked for here.
+      const panel = await waitFor(() => find(MAIN(), '^JButton ', '^Commit$').find((c) => c.showing && c.w > 0), 15000, 'Commit button').catch(() => null);
+      const table = changesTable();
+      // Docked as a tab of the Project Browser's pane: same row of tabs, not floating.
+      return pass(pb && cm && Math.abs(pb.y - cm.y) < 4 && panel && table,
+        `panel=${!!panel} table=${!!table} ${JSON.stringify(tabs.filter((t) => /Project|Commit|History/.test(t.title)))}`);
+    });
+
+    await dz('History dock frame opens and docks beside the Project Browser', async () => {
+      const tabs = tabsOf(MAIN());
+      const pb = tabs.find((x) => x.title === 'Project');
+      const hi = tabs.find((x) => x.title === 'History');
+      await dockTab('History');
+      const row = await waitFor(() => historyRow(/^Initial commit/), 20000, 'Initial commit row').catch(() => null);
+      return pass(pb && hi && Math.abs(pb.y - hi.y) < 4 && row, JSON.stringify(tabs));
+    });
+
+    await dz('Commit panel › Refresh lists a change made on the gateway at once', async () => {
+      await dockTab('Commit');
+      // The panel also refreshes itself every 15 s. A first change marks when that happened, so the
+      // second, made straight after, can only reach the list inside 13 s by the click.
+      writeFile(PL, CODE, fileOf(PL, CODE) + '\n# dz-a\n');
+      await waitFor(() => changesTable().rows.length >= 1, 20000, 'the first change listed');
+      const t0 = Date.now();
+      writeFile(PL, CSS, fileOf(PL, CSS) + '\n/* dz-b */\n');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
+      const seen = await waitFor(() => changeRow(/stylesheet/), 8000, 'stylesheet row').catch(() => null);
+      const took = Date.now() - t0;
+      return pass(seen && took < 13000, `rows=${JSON.stringify(changesTable().rows.map((r) => r.cells[1]))} took=${took}`);
+    });
+
+    await dz('Commit panel › select-all header tick ticks every row, a second click unticks them', async () => {
+      const t = changesTable();
+      const hx = t.columns[0].x + Math.round(t.columns[0].w / 2);
+      activate(mainTitle);
+      click(hx, t.headerY);
+      const all = await waitFor(() => { const x = changesTable(); return x.rows.length >= 2 && x.rows.every((r) => r.cells[0]); }, 5000, 'all ticked').catch(() => false);
+      click(hx, t.headerY);
+      const none = await waitFor(() => changesTable().rows.every((r) => !r.cells[0]), 5000, 'none ticked').catch(() => false);
+      return pass(all && none, `all=${all} none=${none}`);
+    });
+
+    let oneHash;
+    await dz('Commit panel › Commit commits only the ticked file, with the message typed', async () => {
+      await untickAll();
+      await tick(/stylesheet/);
+      await typeMessage('dz commit one');
+      const before = headOf(PL);
+      await press(MAIN(), 'Commit', { cls: '^JButton ' });
+      const after = await until(async () => (headOf(PL) !== before ? headOf(PL) : null), 30000, 1000);
+      oneHash = after;
+      const files = gq(PL, 'show --name-only --format= HEAD').split('\n').filter(Boolean);
+      const subject = gq(PL, 'log -1 --format=%s');
+      const left = gq(PL, 'status --porcelain');
+      // A commit that worked clears the message box; that also marks the panel finished with it.
+      const cleared = await waitFor(async () => (await messageArea()).text === '', 20000, 'message cleared').catch(() => false);
+      return pass(after && subject === 'dz commit one' && files.length === 1 && files[0] === CSS && left.includes('code.py') && cleared,
+        `subject=${subject} files=${files} status=${left} cleared=${cleared}`);
+    });
+
+    await dz('Commit panel › Amend last commit fills in the last message, then replaces that commit', async () => {
+      const parent = gq(PL, 'rev-parse HEAD^');
+      const count = gq(PL, 'rev-list --count HEAD');
+      await press(MAIN(), 'Amend last commit', { cls: 'JCheckBox' });
+      const filled = await waitFor(async () => (await messageArea()).text === 'dz commit one', 10000, 'message filled').catch(() => false);
+      await typeMessage('dz commit one, amended');
+      await press(MAIN(), 'Commit', { cls: '^JButton ' });
+      const done = await until(async () => (gq(PL, 'log -1 --format=%s') === 'dz commit one, amended' ? true : null), 30000, 1000);
+      oneHash = headOf(PL);
+      const amend = find(MAIN(), 'JCheckBox', '^Amend last commit$')[0];
+      if (amend && amend.selected) await press(MAIN(), 'Amend last commit', { cls: 'JCheckBox' });
+      return pass(filled && done && gq(PL, 'rev-parse HEAD^') === parent && gq(PL, 'rev-list --count HEAD') === count,
+        `filled=${filled} subject=${gq(PL, 'log -1 --format=%s')} parent kept=${gq(PL, 'rev-parse HEAD^') === parent} count ${count}→${gq(PL, 'rev-list --count HEAD')}`);
+    });
+
+    await dz('Commit panel › View Diff (row menu) shows the change', async () => {
+      const t = changesTable();
+      const r = await waitFor(() => changeRow(/util/), 20000, 'code.py row');
+      await rowMenu(mainTitle, colX(t, 'Resource'), r.y, 'View Diff');
+      const w = await waitWin('^Diff: ');
+      const shown = texts(exact(w.title)).join('\n');
+      closeWin(w.title);
+      return pass(shown.includes('dz-a'), `title=${w.title} text=${shown.slice(0, 200)}`);
+    });
+
+    await dz('Diff viewer popup opens on a double-click of a change', async () => {
+      const t = changesTable();
+      const r = changeRow(/util/);
+      activate(mainTitle);
+      dblclick(colX(t, 'Resource'), r.y);
+      const w = await waitWin('^Diff: ');
+      const shown = texts(exact(w.title)).join('\n');
+      closeWin(w.title);
+      return pass(shown.includes('dz-a'), `title=${w.title}`);
+    });
+
+    await dz('Commit panel › Discard Changes (row menu) puts the file back', async () => {
+      const t = changesTable();
+      const r = changeRow(/util/);
+      await rowMenu(mainTitle, colX(t, 'Resource'), r.y, 'Discard Changes');
+      await answer('Discard Changes', 'Yes');
+      // Only the discarded resource: Ignition rewrites other resources' JSON on its own (CLAUDE.md).
+      const clean = await until(async () => (gq(PL, 'status --porcelain -- ignition/script-python/util') === '' ? true : null), 20000, 1000);
+      const gone = await waitFor(() => !changeRow(/util/), 20000, 'row gone').catch(() => false);
+      return pass(clean && !fileOf(PL, CODE).includes('dz-a') && gone, `status=${gq(PL, 'status --porcelain')} gone=${gone}`);
+    });
+
+    await dz('Commit panel › Themes snapshots the project\'s theme into the project', async () => {
+      // The project's own theme, as the Designer saved it at the start (light-cool when unset).
+      // Session props are not edited behind the Designer's back: a Designer that also holds them
+      // then reports a conflict, or an unsaved edit that blocks every later checkout.
+      const SP = 'com.inductiveautomation.perspective/session-props/props.json';
+      const theme = ((JSON.parse(fileOf(PL, SP) || '{}').props || {}).theme) || 'light-cool';
+      dexec(`rm -rf '${DATA}/projects/${PL}/themes'`);
+      await press(MAIN(), 'Themes', { cls: '^JButton ' });
+      const wrote = await until(async () => (exists(PL, `themes/${theme}/index.css`) ? true : null), 30000, 1000);
+      return pass(wrote, dexec(`ls -R '${DATA}/projects/${PL}/themes' 2>&1 | head -5`));
+    });
+
+    await dz('Commit panel › Tags snapshots the gateway tag providers into the project', async () => {
+      dexec(`rm -rf '${DATA}/projects/${PL}/tags'`);
+      await press(MAIN(), 'Tags', { cls: '^JButton ' });
+      const wrote = await until(async () => (exists(PL, 'tags/default.json') ? true : null), 30000, 1000);
+      const listed = await waitFor(() => changeRow(/^tags/), 20000, 'tags row').catch(() => false);
+      return pass(wrote && listed, `wrote=${wrote} listed=${!!listed} rows=${JSON.stringify(changesTable().rows.map((x) => x.cells[1]))}`);
+    });
+
+    await dz('Commit panel › Images snapshots the project\'s images folder into the project', async () => {
+      const set = await api('POST', '/project-images', { project: PL, imagePrefix: 'Builtin/icons/24' });
+      await press(MAIN(), 'Images', { cls: '^JButton ' });
+      const wrote = await until(async () => (dexec(`find '${DATA}/projects/${PL}/images' -name camera2.png | head -1`) ? true : null), 30000, 1000);
+      return pass(ok(set) && wrote, `set=${set.status} ${set.text.slice(0, 100)} wrote=${wrote}`);
+    });
+    // The snapshots are kept, committed, so later pulls do not refuse over them.
+    gq(PL, 'add -A');
+    gq(PL, 'commit -qm "dz snapshots"');
+
+    await dz('History › Refresh lists a commit made on the gateway', async () => {
+      gq(PL, 'commit -q --allow-empty -m "dz gateway commit"');
+      await historyRefresh();
+      const r = await waitFor(() => historyRow(/^dz gateway commit/), 10000, 'row').catch(() => null);
+      return pass(r, JSON.stringify(historyTable().rows.slice(0, 4).map((x) => x.cells[0])));
+    });
+
+    const openDetail = async (re) => {
+      await dockTab('History');
+      const t = historyTable();
+      const r = await waitFor(() => historyRow(re), 10000, `history row ${re}`);
+      activate(mainTitle);
+      dblclick(colX(t, 'Message'), r.y);
+      return waitWin('^Commit: ');
+    };
+    await dz('History › double-click a commit opens Commit Detail with the files it changed', async () => {
+      const w = await openDetail(/^dz commit one, amended/);
+      const t = tables(exact(w.title))[0];
+      const files = t ? t.rows.map((r) => r.cells[1]) : [];
+      return pass(w.title === `Commit: ${oneHash.slice(0, 7)}` && files.includes(CSS), `title=${w.title} files=${files}`);
+    });
+
+    await dz('Commit Detail › double-click a file shows its diff at that commit', async () => {
+      let w = hasWin('^Commit: ') || await openDetail(/^dz commit one, amended/);
+      const t = tables(exact(w.title))[0];
+      const r = t.rows.find((x) => x.cells[1] === CSS);
+      activate(w.title);
+      dblclick(t.columns[1].x + 40, r.y);
+      const d = await waitWin(' @ ');
+      const shown = texts(exact(d.title)).join('\n');
+      closeWin(d.title);
+      return pass(d.title.startsWith('Diff: ') && shown.includes('dz-b'), `title=${d.title}`);
+    });
+
+    await dz('Commit Detail › Revert Commit makes a commit that undoes it', async () => {
+      const w = hasWin('^Commit: ') || await openDetail(/^dz commit one, amended/);
+      const before = headOf(PL);
+      await press(exact(w.title), 'Revert Commit');
+      await answer('Revert Commit', 'Yes');
+      const after = await until(async () => (headOf(PL) !== before ? headOf(PL) : null), 30000, 1000);
+      return pass(after && gq(PL, 'rev-parse HEAD^') === before && /^Revert/.test(gq(PL, 'log -1 --format=%s'))
+        && !fileOf(PL, CSS).includes('dz-b'), `subject=${gq(PL, 'log -1 --format=%s')}`);
+    });
+
+    const backToMain = async () => {
+      // The gateway's own checkout; the Designer follows it on its next status poll. Forced: the
+      // re-import after the detaching checkout rewrote project.json (same content, keys reordered).
+      g(PL, 'checkout -q -f main');
+      await waitFor(() => statusText() === 'main', 30000, 'branch label main').catch(() => {});
+    };
+    await dz('Commit Detail › Checkout detaches the repository at that commit', async () => {
+      closeWin(hasWin('^Commit: ')?.title || '');
+      const initial = gq(PL, 'rev-list --max-parents=0 HEAD');
+      const w = await openDetail(/^Initial commit/);
+      await press(exact(w.title), 'Checkout');
+      await answer('Checkout Commit', 'Yes');
+      const done = await until(async () => (headOf(PL) === initial ? true : null), 30000, 1000);
+      const detached = branchOf(PL) === 'HEAD';
+      await backToMain();
+      return pass(done && detached, `head=${headOf(PL).slice(0, 7)} detached=${detached}`);
+    });
+
+    await dz('History row menu › Revert Commit makes a commit that undoes it', async () => {
+      writeFile(PL, 'dz-x.txt', 'x\n');
+      gq(PL, 'add dz-x.txt');
+      gq(PL, 'commit -qm "dz add x"');
+      await historyRefresh();
+      const r = await waitFor(() => historyRow(/^dz add x/), 10000, 'row');
+      const before = headOf(PL);
+      await rowMenu(mainTitle, colX(historyTable(), 'Message'), r.y, 'Revert Commit');
+      await answer('Revert Commit', 'Yes');
+      const after = await until(async () => (headOf(PL) !== before ? headOf(PL) : null), 30000, 1000);
+      return pass(after && !exists(PL, 'dz-x.txt') && /^Revert/.test(gq(PL, 'log -1 --format=%s')), `subject=${gq(PL, 'log -1 --format=%s')}`);
+    });
+
+    await dz('History row menu › Checkout Commit detaches the repository at that commit', async () => {
+      await historyRefresh();
+      const initial = gq(PL, 'rev-list --max-parents=0 HEAD');
+      const r = await waitFor(() => historyRow(/^Initial commit/), 10000, 'row');
+      await rowMenu(mainTitle, colX(historyTable(), 'Message'), r.y, 'Checkout Commit');
+      await answer('Checkout Commit', 'Yes');
+      const done = await until(async () => (headOf(PL) === initial ? true : null), 30000, 1000);
+      const detached = branchOf(PL) === 'HEAD';
+      await backToMain();
+      return pass(done && detached, `head=${headOf(PL).slice(0, 7)} detached=${detached}`);
+    });
+
+    await dz('History › Load More loads the next page of commits', async () => {
+      g(PL, 'config user.name regtest');
+      rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c 'cd ${DATA}/projects/${PL} && for i in $(seq 1 55); do git -c user.name=regtest -c user.email=regtest@example.com commit -q --allow-empty -m "dz bulk $i"; done'`);
+      await historyRefresh();
+      const first = await waitFor(() => historyRow(/^dz bulk 55$/) && historyTable().rows.length, 10000, 'first page');
+      await press(MAIN(), 'Load More', { cls: '^JButton ' });
+      const more = await waitFor(() => { const n = historyTable().rows.length; return n > first && n; }, 15000, 'second page').catch(() => 0);
+      const total = +gq(PL, 'rev-list --count HEAD');
+      return pass(first === 50 && more === Math.min(100, total),
+        `first=${first} after=${more} total=${total}`);
+    });
+
+    // Remotes.
+    const MR = exact('Manage Remotes');
+    const RL = `dzl-${RUN}`;
+    const URL1 = `${SRV.dev}/${RL}.git`;
+    const URL2 = `${SRV.dev}/${RL}-moved.git`;
+    bareRepo('dev', RL);
+    bareRepo('prod', RL);
+    bareRepo('dev', `${RL}-moved`);
+    const remotesTable = () => tableWith(MR, 'Name|URL');
+    const openRemotes = async () => {
+      if (!hasWin(MR)) await statusTip('Manage Remotes');
+      await waitWin(MR);
+      return waitFor(() => remotesTable(), 10000, 'remotes table');
+    };
+    async function addRemote(name, url) {
+      await openRemotes();
+      await pressTip(MR, 'Add Remote');
+      await typeInto(MR, '^JTextField ', 0, name);
+      await typeInto(MR, '^JTextField ', 1, url);
+      await choose(MR, 0, 'writer');
+      await press(MR, 'Save');
+    }
+    await dz('Status bar › Remotes opens Manage Remotes', async () => {
+      const t = await openRemotes();
+      return pass(t && t.rows.length === 0, JSON.stringify(t));
+    });
+
+    await dz('Remotes › Add Remote (+) saves the remote with the credential picked', async () => {
+      await addRemote('origin', URL1);
+      const listed = await waitFor(() => remotesTable() && remotesTable().rows.some((r) => r.cells[0] === 'origin'), 15000, 'origin row').catch(() => false);
+      return pass(listed && gq(PL, 'remote get-url origin') === URL1, `url=${gq(PL, 'remote get-url origin')} listed=${listed}`);
+    });
+
+    // The credential it keeps is proved by the push below, which goes through as writer.
+    await dz('Remotes › Edit (row menu) changes the URL', async () => {
+      const t = await openRemotes();
+      const r = t.rows.find((x) => x.cells[0] === 'origin');
+      await rowMenu(t.window, colX(t, 'Name'), r.y, 'Edit');
+      await waitFor(() => combos(MR)[0], 10000, 'the edit form');
+      await typeInto(MR, '^JTextField ', 1, URL2);
+      await press(MR, 'Save');
+      const moved = await until(async () => (gq(PL, 'remote get-url origin') === URL2 ? true : null), 15000, 1000);
+      g(PL, `remote set-url origin ${URL1}`);
+      return pass(moved, `url=${gq(PL, 'remote get-url origin')}`);
+    });
+
+    await dz('Remotes › Configure… opens User Credentials, Back returns to the list', async () => {
+      closeWin('Manage Remotes');
+      await openRemotes();
+      await pressTip(MR, 'Add Remote');
+      await typeInto(MR, '^JTextField ', 1, URL1);
+      await press(MR, 'Configure...');
+      const opened = await waitWin(UC).catch(() => null);
+      closeWin('User Credentials');
+      await sleep(800);
+      await press(MR, 'Back');
+      const list = await waitFor(() => remotesTable(), 5000, 'list card').catch(() => null);
+      return pass(opened && list, `opened=${!!opened} list=${!!list}`);
+    });
+
+    await dz('Remotes › Remove (row menu) deletes the remote', async () => {
+      g(PL, `remote add scratch ${SRV.dev}/scratch.git`);
+      closeWin('Manage Remotes');
+      const t = await openRemotes();
+      const r = await waitFor(() => remotesTable().rows.find((x) => x.cells[0] === 'scratch'), 10000, 'scratch row');
+      await rowMenu(t.window, colX(t, 'Name'), r.y, 'Remove');
+      await answer('Confirm Remove', 'Yes');
+      const gone = await until(async () => (!gq(PL, 'remote').split('\n').includes('scratch') ? true : null), 15000, 1000);
+      return pass(gone && gq(PL, 'remote').split('\n').includes('origin'), `remotes=${gq(PL, 'remote')}`);
+    });
+    closeWin('Manage Remotes');
+
+    await dz('History › Push (one remote) pushes the branch, as the remote\'s saved credential', async () => {
+      await dockTab('History');
+      const n = logLines().length;
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      const pushed = await until(async () => (tip('dev', RL, 'main') === headOf(PL) ? true : null), 30000, 1000);
+      const lines = newLog(n);
+      return pass(pushed && lines.some((l) => new RegExp(`-dev writer POST /${RL}.git/git-receive-pack 200$`).test(l)),
+        `remote=${tip('dev', RL, 'main').slice(0, 7)} local=${headOf(PL).slice(0, 7)} log=${lines.join(' | ').slice(0, 300)}`);
+    });
+
+    // A second remote, so Push and Fetch ask which one.
+    if (!only || only.test('Push popup') || only.test('Fetch popup') || only.test('Pull popup')) {
+      await addRemote('prod', `${SRV.prod}/${RL}.git`);
+      await until(async () => (gq(PL, 'remote').includes('prod') ? true : null), 15000, 1000);
+      closeWin('Manage Remotes');
+    }
+    await dz('Push popup › Cancel pushes nothing', async () => {
+      await dockTab('History');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await waitWin('^Push$');
+      const cb = combos('^Push$')[0];
+      await press('^Push$', 'Cancel');
+      await sleep(3000);
+      return pass(cb && cb.items.includes('origin') && cb.items.includes('prod') && !tip('prod', RL, 'main'), JSON.stringify(cb));
+    });
+
+    await dz('Push popup › Push sends the branch to the remote picked', async () => {
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await waitWin('^Push$');
+      await choose('^Push$', 0, '^prod$');
+      await press('^Push$', 'Push');
+      const pushed = await until(async () => (tip('prod', RL, 'main') === headOf(PL) ? true : null), 30000, 1000);
+      return pass(pushed, `prod=${tip('prod', RL, 'main').slice(0, 7)} local=${headOf(PL).slice(0, 7)}`);
+    });
+
+    let fetched;
+    await dz('Fetch popup › Cancel fetches nothing', async () => {
+      fetched = remoteCommit('dev', RL, 'echo fetched > dz-fetched.txt && git add dz-fetched.txt && git commit -qm "dz remote commit"').split('\n').pop();
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Fetch$' });
+      await waitWin('^Fetch$');
+      await press('^Fetch$', 'Cancel');
+      await sleep(3000);
+      return pass(gq(PL, 'rev-parse refs/remotes/origin/main') !== fetched, 'origin/main moved');
+    });
+
+    await dz('Fetch popup › Fetch brings the remote branch in and changes no files', async () => {
+      const head = headOf(PL);
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Fetch$' });
+      await waitWin('^Fetch$');
+      await choose('^Fetch$', 0, '^origin$');
+      await press('^Fetch$', 'Fetch');
+      const done = await until(async () => (gq(PL, 'rev-parse refs/remotes/origin/main') === fetched ? true : null), 30000, 1000);
+      return pass(done && headOf(PL) === head && !exists(PL, 'dz-fetched.txt'), `origin/main=${gq(PL, 'rev-parse refs/remotes/origin/main').slice(0, 7)} remote=${(fetched || '').slice(0, 7)}`);
+    });
+
+    const PS = '^Pull Settings$';
+    const openPull = async () => {
+      await dockTab('History');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Pull$' });
+      await waitWin(PS);
+    };
+    await dz('Pull popup › Cancel pulls nothing', async () => {
+      const head = headOf(PL);
+      await openPull();
+      await press(PS, 'Cancel');
+      await sleep(3000);
+      return pass(headOf(PL) === head && !exists(PL, 'dz-fetched.txt'), 'head moved');
+    });
+
+    await dz('Pull popup › Pull and Import merges the remote branch and imports the ticked tags, theme and images', async () => {
+      const TAG = `DzTag_${RUN}`;
+      const THEME = `dz-theme-${RUN}`;
+      const IMG = `dz-${RUN}`;
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const remoteHead = remoteCommit('dev', RL, `mkdir -p tags themes/${THEME} images/${IMG}
+printf '%s' '{"tags":[{"name":"${TAG}","tagType":"AtomicTag","valueSource":"memory","dataType":"Int4","value":7}]}' > tags/default.json
+for f in resource.json config.json index.css variables.css; do printf '/* dz */\\n' > themes/${THEME}/$f; done
+printf '%s' '{"scope":"A","version":1,"restricted":false,"overridable":true,"files":["config.json","index.css","variables.css"],"attributes":{}}' > themes/${THEME}/resource.json
+printf '%s' '{}' > themes/${THEME}/config.json
+echo ${png} | base64 -d > images/${IMG}/dz.png
+git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
+      await openPull();
+      await choose(PS, 0, '^origin$');
+      for (const b of ['Images', 'Themes', 'Tags']) {
+        const c = find(PS, 'JCheckBox', exact(b))[0];
+        if (!c.selected) await press(PS, b, { cls: 'JCheckBox' });
+      }
+      await press(PS, 'Pull and Import');
+      const merged = await until(async () => (gq(PL, `merge-base --is-ancestor ${remoteHead} HEAD && echo y`) === 'y' ? true : null), 60000, 1000);
+      await sleep(3000);
+      const tagged = dexec(`grep -rl '${TAG}' ${DATA}/config/resources/core/ignition/tag-definition 2>/dev/null | head -1`);
+      const themed = dexec(`ls -d ${DATA}/config/resources/core/com.inductiveautomation.perspective/themes/${THEME} 2>/dev/null || true`);
+      const imaged = dexec(`find ${DATA}/config/resources/core/ignition/images -path '*${IMG}*' 2>/dev/null | head -1`);
+      return pass(merged && exists(PL, 'dz-fetched.txt') && tagged && themed && imaged,
+        `merged=${merged} tag=${tagged} theme=${themed} image=${imaged}`);
+    });
+
+    // Merge conflicts. Each round makes the local and remote branches change the same two files.
+    const MC = exact('Merge Conflicts');
+    // Merge checks share one open popup, so these do not close windows when they end.
+    const dzk = (name, fn) => (only && !only.test(name) ? Promise.resolve() : check(name, fn));
+    const unmerged = () => gq(PL, 'diff --name-only --diff-filter=U').split('\n').filter(Boolean);
+    const mergeHead = () => dexec(`test -f '${DATA}/projects/${PL}/.git/MERGE_HEAD' && echo y || echo n`) === 'y';
+    const conflictRows = () => tableWith(MC, 'File Path|Status');
+    function diverge(tag) {
+      writeFile(PL, 'dz-a.txt', `ours ${tag} a\n`);
+      writeFile(PL, 'dz-b.txt', `ours ${tag} b\n`);
+      g(PL, `add dz-a.txt dz-b.txt`);
+      g(PL, `commit -qm "dz ours ${tag}"`);
+      remoteCommit('dev', RL, `printf 'theirs ${tag} a\\n' > dz-a.txt; printf 'theirs ${tag} b\\n' > dz-b.txt; git add dz-a.txt dz-b.txt; git commit -qm "dz theirs ${tag}"`);
+    }
+    async function pullIntoConflict() {
+      await openPull();
+      await choose(PS, 0, '^origin$');
+      await press(PS, 'Pull and Import');
+      await waitWin(MC, 60000);
+      return waitFor(() => { const t = conflictRows(); return t && t.rows.length === 2 && t; }, 10000, 'conflict rows');
+    }
+    async function selectConflict(file) {
+      const t = conflictRows();
+      const r = t.rows.find((x) => x.cells[0] === file);
+      activate('Merge Conflicts');
+      click(colX(t, 'File Path'), r.y);
+      await sleep(300);
+    }
+    const statusOf = (file) => { const t = conflictRows(); const r = t && t.rows.find((x) => x.cells[0] === file); return r && r.cells[1]; };
+    const MERGE = !only || only.test('Merge Conflict');
+    let preMerge;
+
+    if (MERGE) diverge('r1');
+    await dzk('Merge Conflict › Pull into a conflict opens the popup listing both files', async () => {
+      const t = await pullIntoConflict();
+      return pass(mergeHead() && unmerged().length === 2 && t.rows.every((r) => r.cells[1] === 'Unresolved'), JSON.stringify(t.rows.map((r) => r.cells)));
+    });
+    await dzk('Merge Conflict › View Diff shows ours and theirs side by side', async () => {
+      await selectConflict('dz-a.txt');
+      await press(MC, 'View Diff');
+      const w = await waitWin('^Diff: dz-a\\.txt', 15000).catch(() => null);
+      const all = w ? JSON.stringify(texts('^Diff: dz-a\\.txt')) : '';
+      if (w) closeWin(w.title);
+      return pass(w && /ours r1 a/.test(all) && /theirs r1 a/.test(all), `window=${w && w.title} ours=${/ours r1 a/.test(all)} theirs=${/theirs r1 a/.test(all)}`);
+    });
+    await dzk('Merge Conflict › Accept Ours resolves the file to our side', async () => {
+      await selectConflict('dz-a.txt');
+      await press(MC, 'Accept Ours');
+      const done = await until(async () => (!unmerged().includes('dz-a.txt') ? true : null), 15000, 500);
+      return pass(done && fileOf(PL, 'dz-a.txt') === 'ours r1 a' && unmerged().includes('dz-b.txt') && statusOf('dz-a.txt') === 'Accepted Ours',
+        `a=${fileOf(PL, 'dz-a.txt')} unmerged=${unmerged()} status=${statusOf('dz-a.txt')}`);
+    });
+    await dzk('Merge Conflict › Accept Theirs resolves the file to their side', async () => {
+      await selectConflict('dz-b.txt');
+      await press(MC, 'Accept Theirs');
+      const done = await until(async () => (!unmerged().length ? true : null), 15000, 500);
+      return pass(done && fileOf(PL, 'dz-b.txt') === 'theirs r1 b' && statusOf('dz-b.txt') === 'Accepted Theirs',
+        `b=${fileOf(PL, 'dz-b.txt')} unmerged=${unmerged()}`);
+    });
+    await dzk('Merge Conflict › Complete Merge commits a merge with both parents', async () => {
+      await press(MC, 'Complete Merge');
+      const gone = await waitGone(MC, 30000).catch(() => false);
+      const parents = gq(PL, 'rev-list --parents -n1 HEAD').split(' ').length - 1;
+      return pass(gone && parents === 2 && !mergeHead() && fileOf(PL, 'dz-a.txt') === 'ours r1 a' && fileOf(PL, 'dz-b.txt') === 'theirs r1 b',
+        `parents=${parents} merging=${mergeHead()}`);
+    });
+
+    if (MERGE) { diverge('r2'); preMerge = headOf(PL); }
+    await dzk('Merge Conflict › Accept All Theirs resolves every file to their side', async () => {
+      await pullIntoConflict();
+      await press(MC, 'Accept All Theirs');
+      const done = await until(async () => (!unmerged().length ? true : null), 15000, 500);
+      return pass(done && fileOf(PL, 'dz-a.txt') === 'theirs r2 a' && fileOf(PL, 'dz-b.txt') === 'theirs r2 b',
+        `a=${fileOf(PL, 'dz-a.txt')} b=${fileOf(PL, 'dz-b.txt')}`);
+    });
+    await dzk('Merge Conflict › Abort Merge (confirmed) puts the branch back as it was', async () => {
+      await press(MC, 'Abort Merge');
+      await answer('Abort Merge', 'Yes');
+      const gone = await waitGone(MC, 30000).catch(() => false);
+      return pass(gone && !mergeHead() && headOf(PL) === preMerge && fileOf(PL, 'dz-a.txt') === 'ours r2 a' && !gq(PL, 'status --porcelain -- dz-a.txt dz-b.txt'),
+        `merging=${mergeHead()} head=${headOf(PL) === preMerge} a=${fileOf(PL, 'dz-a.txt')}`);
+    });
+    await dzk('Merge Conflict › Accept All Ours resolves every file to our side', async () => {
+      await pullIntoConflict();
+      await press(MC, 'Accept All Ours');
+      const done = await until(async () => (!unmerged().length ? true : null), 15000, 500);
+      const ok1 = done && fileOf(PL, 'dz-a.txt') === 'ours r2 a' && fileOf(PL, 'dz-b.txt') === 'ours r2 b';
+      await press(MC, 'Complete Merge');
+      await waitGone(MC, 30000).catch(() => false);
+      return pass(ok1 && !mergeHead(), `a=${fileOf(PL, 'dz-a.txt')} b=${fileOf(PL, 'dz-b.txt')} merging=${mergeHead()}`);
+    });
+    if (hasWin(MC)) { closeWin('Merge Conflicts'); await sleep(800); if (hasWin('^Abort Merge$')) await answer('Abort Merge', 'Yes'); }
+
+    // Branches.
+    const BM = exact('Branch Management');
+    const branchLists = () => lists(BM).sort((a, b) => a.x - b.x);
+    const localItem = (re) => branchLists()[0]?.items.find((i) => re.test(i.text));
+    const remoteItem = (re) => branchLists()[1]?.items.find((i) => re.test(i.text));
+    const branches = () => gq(PL, "for-each-ref --format='%(refname:short)' refs/heads").split('\n');
+    async function openBranches() {
+      if (!hasWin(BM)) await statusTip('Manage Branches');
+      await waitWin(BM);
+      return waitFor(() => branchLists().length === 2 && branchLists(), 10000, 'branch lists');
+    }
+    const refreshButtons = () => find(BM, 'AbstractButton', '', '^Refresh$').sort((a, b) => a.x - b.x);
+    await dz('Status bar › branch button opens Branch Management listing the branches', async () => {
+      const l = await openBranches();
+      return pass(l[0].items.some((i) => /^main/.test(i.text)) && statusText() === 'main', JSON.stringify(l[0].items.map((i) => i.text)));
+    });
+    await dz('Branch popup › Create Branch Cancel creates nothing', async () => {
+      await openBranches();
+      await pressTip(BM, 'Create Branch...');
+      await waitWin('^Create New Branch$');
+      await typeInto('^Create New Branch$', '^JTextField ', 0, 'dz-cancelled');
+      await press('^Create New Branch$', 'Cancel');
+      await sleep(2000);
+      return pass(!branches().includes('dz-cancelled') && branchOf(PL) === 'main', branches().join(','));
+    });
+    await dz('Branch popup › Create Branch creates the branch and checks it out', async () => {
+      await openBranches();
+      await pressTip(BM, 'Create Branch...');
+      await waitWin('^Create New Branch$');
+      await typeInto('^Create New Branch$', '^JTextField ', 0, 'dz-feature');
+      await press('^Create New Branch$', 'Create');
+      const on = await until(async () => (branchOf(PL) === 'dz-feature' ? true : null), 30000, 1000);
+      const listed = await waitFor(() => localItem(/^dz-feature/), 10000, 'listed').catch(() => null);
+      const label = await waitFor(() => statusText() === 'dz-feature', 15000, 'branch label').catch(() => false);
+      return pass(on && listed && label, `branch=${branchOf(PL)} listed=${!!listed} label=${statusText()}`);
+    });
+    await dz('Branch popup › local Refresh lists a branch made on the gateway', async () => {
+      await openBranches();
+      g(PL, 'branch dz-gw main');
+      const before = !!localItem(/^dz-gw/);
+      click(...centre(refreshButtons()[0]));
+      const after = await waitFor(() => localItem(/^dz-gw/), 10000, 'dz-gw').catch(() => null);
+      return pass(!before && after, `before=${before} after=${!!after}`);
+    });
+    await dz('Branch popup › local Checkout (row menu) switches branch', async () => {
+      await openBranches();
+      const from = branchOf(PL);
+      const it = localItem(/^main/);
+      await rowMenu(BM, it.x, it.y, 'Checkout');
+      const on = await until(async () => (branchOf(PL) === 'main' ? true : null), 30000, 1000);
+      return pass(from !== 'main' && on, `from=${from} now=${branchOf(PL)}`);
+    });
+    await dz('Branch popup › remote Refresh fetches and lists a new remote branch', async () => {
+      remoteCommit('dev', RL, 'echo r > dz-remote.txt && git add dz-remote.txt && git commit -qm "dz remote branch"', 'git push -q origin HEAD:dz-remote');
+      await openBranches();
+      const before = !!remoteItem(/dz-remote/);
+      click(...centre(refreshButtons()[1]));
+      const after = await waitFor(() => remoteItem(/origin\/dz-remote/), 30000, 'origin/dz-remote').catch(() => null);
+      return pass(!before && after && gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote'), `before=${before} after=${!!after}`);
+    });
+    await dz('Branch popup › remote Checkout (row menu) checks out a tracking branch', async () => {
+      await openBranches();
+      const it = await waitFor(() => remoteItem(/origin\/dz-remote/), 10000, 'remote row');
+      await rowMenu(BM, it.x, it.y, 'Checkout');
+      const on = await until(async () => (branchOf(PL) === 'dz-remote' ? true : null), 30000, 1000);
+      const content = on && exists(PL, 'dz-remote.txt');
+      return pass(on && content, `branch=${branchOf(PL)} file=${content}`);
+    });
+    await dz('Branch popup › Delete (row menu, confirmed) deletes the branch', async () => {
+      g(PL, 'checkout -q main');
+      // Delete refuses a branch with commits on no remote; the merge rounds left main unpushed.
+      g(PL, 'branch -f dz-gw refs/remotes/origin/main');
+      await openBranches();
+      click(...centre(refreshButtons()[0]));
+      const it = await waitFor(() => localItem(/^dz-gw/), 10000, 'dz-gw row');
+      await rowMenu(BM, it.x, it.y, 'Delete');
+      await answer('Confirm Delete', 'Yes');
+      const gone = await until(async () => (!branches().includes('dz-gw') ? true : null), 20000, 1000);
+      return pass(gone && branches().includes('main'), branches().join(','));
+    });
+    await dz('Branch popup › Clean up… deletes the merged branches ticked', async () => {
+      g(PL, 'checkout -q main');
+      // Merged into main and already on the remote, so Clean up may delete it.
+      g(PL, 'branch -f dz-merged refs/remotes/origin/main');
+      await openBranches();
+      await press(BM, 'Clean up...');
+      await waitWin('^Clean Up Branches$', 60000);
+      const offered = JSON.stringify(texts('^Clean Up Branches$'));
+      await answer('Clean Up Branches', 'Delete selected');
+      await waitWin('^Clean Up Branches$', 30000);
+      const summary = JSON.stringify(texts('^Clean Up Branches$'));
+      await answer('Clean Up Branches', 'OK');
+      return pass(/dz-merged/.test(offered) && !branches().includes('dz-merged') && /Deleted \d+ of/.test(summary),
+        `offered=${offered.slice(0, 200)} summary=${summary.slice(0, 200)} branches=${branches().join(',')}`);
+    });
+    closeWin('Branch Management');
+
+    // Project Browser change badges.
+    const browserRows = () => (trees(MAIN()).find((t) => /Wrapper/.test(t.renderer)) || { rows: [] }).rows;
+    async function reveal(...labels) {
+      await dockTab('Project');
+      for (const l of labels) {
+        const r = await waitFor(() => browserRows().find((x) => x.text === l), 10000, `tree row ${l}`);
+        if (!r.expanded) { activate(mainTitle); click(r.x, r.y); key('Right'); await sleep(500); }
+      }
+    }
+    const rowAt = (p) => browserRows().find((r) => r.path === p);
+    async function updateProject() {
+      await menu(MAIN(), 'File', 'Update Project');
+      await sleep(1500);
+      for (const w of windows()) if (/Update/.test(w.title || '')) await answer(w.title, 'OK').catch(() => {});
+    }
+    await dz('Project Browser › a changed view gets an amber dot that is really painted', async () => {
+      g(PL, 'checkout -q main');
+      const v = JSON.parse(fileOf(PL, VIEW));
+      v.custom = { dz: RUN };
+      writeFile(PL, VIEW, JSON.stringify(v, null, 2));
+      await plat('POST', '/scan/projects'); await sleep(3000);
+      await updateProject();
+      await reveal('Perspective', 'Views');
+      const r = await waitFor(() => { const x = rowAt('com.inductiveautomation.perspective/views/Main'); return x && x.dot && x; }, 25000, 'dot on Main').catch(() => null);
+      // The dot sits on the bottom-left of the row's leading icon.
+      const px = r ? probe('pixels', r.rx, r.ry, 14, r.rh, 'e2a03f', 12).count : 0;
+      g(PL, `checkout -q -- ${VIEW}`);
+      return pass(r && r.dot === '#e2a03f' && px > 10, `dot=${r && r.dot} painted=${px}`);
+    });
+    await dz('Project Browser › a stylesheet changed on the gateway is badged after one Update Project', async () => {
+      writeFile(PL, CSS, `${fileOf(PL, CSS)}\n/* dz ${RUN} */\n`);
+      await plat('POST', '/scan/projects'); await sleep(3000);
+      await updateProject();
+      await reveal('Perspective');
+      // The stylesheet is listed inside the Styles node (style-classes).
+      const styles = await waitFor(() => rowAt('com.inductiveautomation.perspective/style-classes'), 10000, 'Styles row');
+      if (!styles.expanded) { activate(mainTitle); click(styles.x, styles.y); key('Right'); await sleep(800); }
+      const r = await waitFor(() => { const x = browserRows().find((y) => /stylesheet/i.test(y.path || '') || /stylesheet/i.test(y.text)); return x && x.dot && x; }, 25000, 'dot on stylesheet').catch(() => null);
+      const seen = browserRows().filter((x) => /perspective/i.test(x.path || '') || x.depth > 3).map((x) => `${x.text}|${x.path}|${x.dot}`);
+      g(PL, `checkout -q -- ${CSS}`);
+      return pass(r && r.dot === '#e2a03f', `dot=${r && r.dot} rows=${seen.join(' ; ')}`);
+    });
+
+    // A layout change made on the gateway shows in the status bar.
+    await dz('Status bar › layout notice appears when the gateway switches layout', async () => {
+      // Combined needs config versioning; set it up for this check alone when the gateway has none.
+      const inited = !(await api('GET', '/status')).json.initialized;
+      if (inited) {
+        await api('POST', '/init', {});
+        await until(async () => ((await api('GET', '/status')).json.initialized ? true : null), 60000, 1000);
+      }
+      const r = await api('POST', '/layout', { layout: 'combined', restoreHistory: false });
+      const shown = r.status === 200 && await waitFor(() => find(MAIN(), '^JLabel ', '^Layout is now Combined').filter((c) => c.showing), 30000, 'notice').catch(() => null);
+      const back = await api('POST', '/layout', { layout: 'separate', restoreHistory: true, archiveLeftovers: true });
+      const again = back.status === 200 && await waitFor(() => find(MAIN(), '^JLabel ', '^Layout is now Separate').filter((c) => c.showing), 30000, 'notice').catch(() => null);
+      if (inited) await api('POST', '/deinit', { removeRemote: true });
+      const labels = find(MAIN(), '^JLabel ').filter((c) => c.showing && /Layout/.test(c.text || '')).map((c) => c.text);
+      return pass(shown && shown.length && again && again.length, `combined=${r.status} ${r.text.slice(0, 120)} separate=${back.status} shown=${!!(shown && shown.length)} again=${!!(again && again.length)} labels=${JSON.stringify(labels)} windows=${JSON.stringify(windows().map((w) => w.title))}`);
+    });
+
+    // Leave the gateway as this phase found it.
+    dk(['exec', '-u', 'abc', C, 'sh', '-c', 'pkill -f [B]ootstrapSwing; true']);
+    await sleep(2000);
+    for (const p of [PC, PL]) await plat('DELETE', `/projects/${p}`);
+    for (const c of await creds()) if (!startCreds.has(c.id)) await api('POST', '/credential-remove', { type: c.type, id: c.id });
+    for (const c of setAside) {
+      await api('POST', '/credentials', { type: 'HTTPS', host: BR, username: c.username, mode: 'inline',
+        password: c.username === 'writer' ? E.W_PW : E.R_PW });
+    }
+  };
+};

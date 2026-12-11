@@ -1751,6 +1751,15 @@ public class DataDirGitManager {
                     if (remoteId == null) {
                         throw new RuntimeException(PullGuard.missingBranch(branch, ORIGIN));
                     }
+                    // Without the branch's .gitignore the gateway's runtime data (db/, ignition.conf,
+                    // users.json) is no longer ignored: the clean below or the next commit takes it.
+                    try (RevWalk walk = new RevWalk(repo)) {
+                        if (TreeWalk.forPath(repo, Constants.DOT_GIT_IGNORE, walk.parseCommit(remoteId).getTree()) == null) {
+                            throw new RuntimeException(ORIGIN + "/" + branch + " has no .gitignore at the top, so"
+                                    + " taking it on would expose this gateway's own data (db/, ignition.conf) to git."
+                                    + " Push this gateway's .gitignore to that branch first.");
+                        }
+                    }
                     String layout = LayoutCheck.problem(repo, remoteId, fresh ? null : repo.resolve(Constants.HEAD), ORIGIN + "/" + branch,
                             GitManager.combined());
                     if (layout != null) {
@@ -2023,6 +2032,14 @@ public class DataDirGitManager {
 
                 try (RevWalk walk = new RevWalk(repo)) {
                     RevCommit tipCommit = walk.parseCommit(tip);
+                    // Without the branch's .gitignore the reset drops this gateway's, and the
+                    // untracked clean-up below then deletes its runtime data (db/, ignition.conf).
+                    if (TreeWalk.forPath(repo, Constants.DOT_GIT_IGNORE, tipCommit.getTree()) == null) {
+                        throw new RuntimeException(ORIGIN + "/" + branch + " has no .gitignore at the top, so"
+                                + " replacing this gateway's config with it would delete the gateway's own data"
+                                + " (db/, ignition.conf). Push this gateway's .gitignore to that branch first."
+                                + " Nothing was changed.");
+                    }
                     if (tip.equals(applied) && head != null && (!manual || head.equals(tip))
                             && walk.parseCommit(head).getTree().equals(tipCommit.getTree())) {
                         return new ReplaceResult(false, "", 0, 0, List.of(), false);

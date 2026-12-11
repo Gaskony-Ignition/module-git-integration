@@ -188,8 +188,9 @@ const RemoteForm = () => {
                     { label: "Embedded", value: "inline" },
                     { label: "Referenced", value: "reference" },
                   ]}
-                  onChange={(_e: any, value: string) =>
-                    setValue(n + "mode", value, { shouldDirty: true })
+                  // FormControlInput calls this with the event only, never the value.
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    setValue(n + "mode", e.target.value, { shouldDirty: true })
                   }
                 />
               }
@@ -213,14 +214,15 @@ const RemoteForm = () => {
                     />
                   }
                 />
-                {customUser ? (
+                {/* Hidden, not unmounted: resetField sets only a mounted field's saved value. */}
+                <div hidden={!customUser}>
                   <FormControlInput
                     name={n + "username"}
                     id="cfg-username"
                     label="Custom username"
                     input={<TextInput />}
                   />
-                ) : null}
+                </div>
               </>
             ) : null}
             {mode === "inline" && tokenUrl ? (
@@ -254,58 +256,58 @@ const RemoteForm = () => {
                   )
                 }
               />
-            ) : (
-              <>
-                <FormControlInput
-                  name={n + "provider"}
-                  id="cfg-provider"
-                  label="Provider"
-                  disabled={noProviders}
-                  description={
-                    noProviders
-                      ? "No secret providers exist. Create one under Security."
-                      : "Select a secret provider."
-                  }
-                  input={
-                    <TextAutocomplete
-                      id="cfg-provider-ac"
-                      options={providerNames}
-                      value={provider}
-                      disabled={noProviders}
-                      placeholder="Select secret provider"
-                      onChange={(value: string) => {
-                        setValue(n + "provider", value || "", {
-                          shouldDirty: true,
-                        });
-                        setValue(n + "secretName", "", { shouldDirty: true });
-                      }}
-                    />
-                  }
-                />
-                <FormControlInput
-                  name={n + "secretName"}
-                  id="cfg-secretname"
-                  label="Secret name"
-                  disabled={noProviders || !provider}
-                  description="Select from the list or enter a secret name."
-                  input={
-                    <TextAutocomplete
-                      id="cfg-secretname-ac"
-                      freeSolo
-                      options={secretNames}
-                      value={secretName}
-                      disabled={noProviders || !provider}
-                      placeholder="Select or enter a secret name…"
-                      onChange={(value: string) =>
-                        setValue(n + "secretName", value || "", {
-                          shouldDirty: true,
-                        })
-                      }
-                    />
-                  }
-                />
-              </>
-            )}
+            ) : null}
+            {/* Hidden, not unmounted: resetField sets only a mounted field's saved value. */}
+            <div hidden={mode === "inline"}>
+              <FormControlInput
+                name={n + "provider"}
+                id="cfg-provider"
+                label="Provider"
+                disabled={noProviders}
+                description={
+                  noProviders
+                    ? "No secret providers exist. Create one under Security."
+                    : "Select a secret provider."
+                }
+                input={
+                  <TextAutocomplete
+                    id="cfg-provider-ac"
+                    options={providerNames}
+                    value={provider}
+                    disabled={noProviders}
+                    placeholder="Select secret provider"
+                    onChange={(value: string) => {
+                      setValue(n + "provider", value || "", {
+                        shouldDirty: true,
+                      });
+                      setValue(n + "secretName", "", { shouldDirty: true });
+                    }}
+                  />
+                }
+              />
+              <FormControlInput
+                name={n + "secretName"}
+                id="cfg-secretname"
+                label="Secret name"
+                disabled={noProviders || !provider}
+                description="Select from the list or enter a secret name."
+                input={
+                  <TextAutocomplete
+                    id="cfg-secretname-ac"
+                    freeSolo
+                    options={secretNames}
+                    value={secretName}
+                    disabled={noProviders || !provider}
+                    placeholder="Select or enter a secret name…"
+                    onChange={(value: string) =>
+                      setValue(n + "secretName", value || "", {
+                        shouldDirty: true,
+                      })
+                    }
+                  />
+                }
+              />
+            </div>
             {feedback ? (
               <p className={feedback.ok ? "gitcfg-ok" : "gitcfg-err"}>
                 {feedback.text}

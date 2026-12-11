@@ -10,6 +10,9 @@ upstream's; everything below is this fork.
   Join remote history. Such a branch (one cut from an empty repository, say) replaced the whole
   configuration: Ignition deleted every resource it lacked, including users.json and the
   `config/local` certificates, which switching back did not restore.
+- Match remote, Sync — replace and Update from remote refuse a branch with no `.gitignore` at the
+  top. Taking one on dropped the gateway's own `.gitignore`: replace then deleted the gateway's
+  runtime data (`db/`, `ignition.conf`, `users.json`), and the other paths left it to be committed.
 - A Designer fetch, pull or push naming something that is not a configured remote (a URL, say) is
   refused. JGit opened an unknown remote name as a URL, so in the Combined layout the gateway's
   credential could be sent to a host a Designer user chose, and in Separate a user's own credential
@@ -17,9 +20,19 @@ upstream's; everything below is this fork.
 - A credential's id is never reused after it is deleted, and a remote's credential is looked up as
   its user's own, so a reference left by a deleted credential no longer resolves to someone else's.
 - The Credentials tab lists only the signed-in user's own credentials.
+- The unused `getLocalBranches` RPC is removed; the Designer lists branches with `getLocalBranchInfo`.
 
 ### Fixed
 - History's search box filters the commits (it ignored what was typed).
+- Pull and Import with Themes ticked imports the themes. Only themes kept the old way (a
+  `<name>.css` file beside a folder) were imported; 8.3 themes, and what the Themes snapshot writes,
+  are a folder only, and were silently skipped.
+- Fetch and the Branch popup's remote Refresh work against a server on git protocol v0. Every fetch
+  asked to unshallow, which such a server answers with no ACK/NAK on a complete repository
+  ("Expected ACK/NAK, found EOF"); the branch list then showed nothing. Only a shallow repository
+  is now deepened.
+- The Remote tab's Embedded / Referenced choice changes how the token is stored (picking Referenced
+  did nothing), and Cancel puts back a username or secret field that was hidden at the time.
 - Remove remote works after Delete versioning kept the remote (it failed with "Config versioning is
   not initialised").
 - Pull on the Versioning page merges into the checked-out branch. When that branch's push target had

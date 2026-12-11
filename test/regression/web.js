@@ -63,6 +63,39 @@ module.exports = (h) => {
     (await pg.getByRole('tab', { name, exact: true }).first().getAttribute('aria-selected')) === 'true';
   // A row (<tr>) of one of the page's tables, by text in it.
   const row = (text) => pg.locator('tr').filter({ hasText: text }).first();
+  // Cancel on a confirm dialog or a drawer, then time for anything it wrongly sent to land.
+  async function cancelModal(text = 'Cancel') {
+    await button(text, modal()).click();
+    await sleep(4000);
+  }
+  async function cancelDrawer() {
+    await button('Cancel', drawer()).click();
+    await sleep(4000);
+  }
+  // The page's GET reads of one route, answered from the last real reply once frozen. The gateway
+  // renames a lone master itself on any read of /remote or /projects, so once the stale lock that
+  // made that fail is gone, only the click may reach it.
+  async function freezeReads(glob) {
+    let last = null;
+    let frozen = false;
+    const handler = async (r) => {
+      if (r.request().method() !== 'GET') return r.continue();
+      if (frozen && last) return r.fulfill(last);
+      const resp = await r.fetch();
+      last = { status: resp.status(), headers: resp.headers(), body: await resp.body() };
+      return r.fulfill(last);
+    };
+    await pg.route(glob, handler);
+    return { freeze: () => { frozen = true; }, release: () => pg.unroute(glob, handler).catch(() => {}) };
+  }
+  // Local branches other than keep, deleted: master is renamed only when it is the only one.
+  function onlyBranch(rel, keep) {
+    for (const b of cgit(rel, "for-each-ref --format='%(refname:short)' refs/heads").split('\n')) {
+      if (b && b !== keep) cgit(rel, `branch -D ${b}`);
+    }
+  }
+  const renamedByClick = (e, proj) => e.message === 'Renamed local master to main' && e.user !== 'gateway'
+    && (e.project || '') === proj;
 
   // ── state helpers (routes and git, for set-up and for reading outcomes) ───────────────────────
   const status = async () => (await api('GET', '/status')).json;
@@ -180,6 +213,39 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       if (c) id.writer = c.id;
       return pass(c, `credentials=${JSON.stringify(await creds()).slice(0, 200)} ${await toastText()}`);
     });
+    // A stock File secret provider (one of the three types 8.3 ships: internal, file, remote) reading
+    // the two server passwords from files in the container, outside the data folder.
+    const SECRETS = '/tmp/web-secrets';
+    dexec(`mkdir -p ${SECRETS} && chmod 700 ${SECRETS} && printf %s '${E.R_PW}' > ${SECRETS}/reader && printf %s '${E.W_PW}' > ${SECRETS}/writer`);
+    const providers = async () => (await api('POST', '/secret-providers', {})).json.providers || [];
+    if (!(await providers()).some((p) => p.name === 'web-files')) {
+      const fileSecret = (f) => ({ filePath: `${SECRETS}/${f}`, fileType: 'CLEARTEXT', description: 'web phase' });
+      const r = await plat('POST', '/resources/ignition/secret-provider', [{ name: 'web-files', enabled: true,
+        config: { profile: { type: 'file' }, settings: { files: { 'web-reader': fileSecret('reader'), 'web-writer': fileSecret('writer') } } } }]);
+      if (!ok(r)) throw new Error('secret provider ' + r.text.slice(0, 300));
+      await until(async () => (await providers()).some((p) => p.name === 'web-files' && p.secrets.length === 2), 20000, 1000);
+    }
+
+    await check('Credentials › Add credential (HTTPS, stored secret) authenticates with the provider\'s secret', async () => {
+      const before = new Set((await creds()).map((x) => x.id));
+      await open('Credentials');
+      await button('Add credential').click();
+      const d = drawer();
+      await d.getByLabel('HTTPS username and token').check();
+      await d.getByLabel('Host', { exact: true }).fill(BR);
+      await d.getByLabel('Username', { exact: true }).fill('reader');
+      await d.getByLabel('Use a stored secret').check();
+      await choose(d, 'Secret provider', 'web-files');
+      await choose(d, 'Secret', 'web-reader');
+      await drawerSave();
+      const c = await until(async () => (await creds()).find((x) => !before.has(x.id) && x.type === 'HTTPS' && x.username === 'reader'), 20000);
+      // Its use: reading a repository with it reaches the server as reader.
+      const n = logLines().length;
+      const peek = c ? await api('POST', '/project-add-peek', { url: `${SRV.dev}/example-a.git`, httpsCredentialId: c.id }) : { status: 0, text: '' };
+      const lines = newLog(n);
+      return pass(c && ok(peek) && lines.some((l) => /-dev reader .*example-a.* 200$/.test(l)),
+        `cred=${JSON.stringify(c || null).slice(0, 200)} peek ${peek.status} ${peek.text.slice(0, 120)} log=${lines.join(' | ').slice(0, 200)} ${await toastText()}`);
+    });
     id.writer = await ensureCred('writer', E.W_PW);
     id.reader = await ensureCred('reader', E.R_PW);
 
@@ -209,6 +275,36 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const c = await until(async () => (await creds()).find((x) => x.type === 'SSH' && x.name === 'web-ssh-renamed'), 20000);
       const after = (await creds()).filter((x) => x.type === 'SSH').length;
       return pass(c && c.id === id.ssh && after === before, `id ${c && c.id} vs ${id.ssh}, SSH count ${before}→${after}`);
+    });
+
+    await check('Credentials › Edit › Cancel keeps the name', async () => {
+      await open('Credentials');
+      await button('Edit', row('web-ssh-renamed')).click();
+      await drawer().getByLabel('Key name', { exact: true }).fill('web-ssh-cancelled');
+      await cancelDrawer();
+      const names = (await creds()).filter((x) => x.type === 'SSH').map((x) => x.name);
+      return pass(names.includes('web-ssh-renamed') && !names.includes('web-ssh-cancelled'), `SSH keys ${names.join(',')}`);
+    });
+
+    await check('Credentials › Add credential › Cancel stores nothing', async () => {
+      const before = (await creds()).length;
+      await open('Credentials');
+      await button('Add credential').click();
+      const d = drawer();
+      await d.getByLabel('HTTPS username and token').check();
+      await d.getByLabel('Host', { exact: true }).fill('cancel.example.com');
+      await d.getByLabel('Username', { exact: true }).fill('nobody');
+      await d.getByLabel('Password or token', { exact: true }).fill('not-a-token');
+      await cancelDrawer();
+      const list = await creds();
+      return pass(list.length === before && !list.some((x) => x.host === 'cancel.example.com'), `credentials ${before}→${list.length}`);
+    });
+
+    await check('Credentials › Remove › Cancel keeps it', async () => {
+      await open('Credentials');
+      await button('Remove', row('web-ssh')).click();
+      await cancelModal();
+      return pass((await creds()).some((x) => x.type === 'SSH' && x.id === id.ssh), `gone: ${JSON.stringify((await creds()).map((x) => x.label))}`);
     });
 
     await check('Credentials › Remove (confirmed)', async () => {
@@ -246,6 +342,49 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const okText = await pg.getByText(/^Connection OK/).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
       const lines = newLog(n);
       return pass(okText && lines.some((l) => /-dev writer .* 200$/.test(l)), `ok=${okText} log=${lines.join(' | ').slice(0, 200)}`);
+    });
+
+    await check('Remote › Save Changes with a Referenced secret authenticates with the provider\'s secret', async () => {
+      await open('Remote');
+      await until(async () => (await pg.locator('#cfg-uri-input').inputValue()) !== '', 15000, 500);
+      await pg.getByLabel('Referenced', { exact: true }).check();
+      await pg.locator('#cfg-provider-input').fill('web-files');
+      await pg.getByRole('option', { name: 'web-files', exact: true }).first().click();
+      await pg.locator('#cfg-secretname-input').fill('web-writer');
+      await pg.getByRole('option', { name: 'web-writer', exact: true }).first().click();
+      await button('Save Changes').click();
+      const r = await until(async () => { const j = await remote(); return j.secretMode === 'reference' ? j : null; }, 20000);
+      const n = logLines().length;
+      const f = await api('POST', '/config-fetch', {});
+      const lines = newLog(n);
+      // Back to the typed token the later checks expect.
+      await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+      return pass(r && ok(f) && lines.some((l) => /-dev writer .*upload-pack.* 200$/.test(l)),
+        `remote=${JSON.stringify(r || {}).slice(0, 200)} fetch ${f.status} ${f.text.slice(0, 120)} log=${lines.join(' | ').slice(0, 200)} ${await toastText()}`);
+    });
+
+    await check('Remote › Use a different username: unticked sends "git", ticked sends the name typed', async () => {
+      // Ticked or not is set when the saved definition arrives, after the URI shows: wait for its username.
+      const loaded = async (user) => {
+        await open('Remote');
+        await until(async () => (await pg.locator('#cfg-uri-input').inputValue()) !== ''
+          && (await pg.locator('#cfg-username-input').inputValue()) === user, 15000, 500);
+      };
+      const fetchLog = async () => { const n = logLines().length; await api('POST', '/config-fetch', {}); return newLog(n); };
+      await loaded('writer');
+      await pg.locator('#cfg-custom-user-input').uncheck();
+      await button('Save Changes').click();
+      const off = await until(async () => { const j = await remote(); return j.username === 'git' ? j : null; }, 20000);
+      // The suite's server knows no "git", so the fetch reaches it as that name and is refused.
+      const asGit = (await fetchLog()).some((l) => /-dev !git .* 401$/.test(l));
+      await loaded('git');
+      await pg.locator('#cfg-custom-user-input').check();
+      await pg.locator('#cfg-username-input').fill('writer');
+      await button('Save Changes').click();
+      const on = await until(async () => { const j = await remote(); return j.username === 'writer' ? j : null; }, 20000);
+      const asWriter = (await fetchLog()).some((l) => /-dev writer .*upload-pack.* 200$/.test(l));
+      await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+      return pass(off && asGit && on && asWriter, `unticked: username=${off ? off.username : (await remote()).username} sentAsGit=${asGit}; ticked: ${!!on} sentAsWriter=${asWriter} ${await toastText()}`);
     });
 
     await check('Remote › Create token on GitHub opens the host\'s token page', async () => {
@@ -340,6 +479,65 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(mid && done && content === 'local', `mid=${mid} after=${!done} content=${content}`);
     });
 
+    await check('Header › Match remote… › Cancel keeps the local commits', async () => {
+      await inSync();
+      await holiday();
+      remoteCommit('dev', 'gateway', 'echo match > config/zz-web-match-cancel.txt && git add -A && git commit -qm "web match cancel"');
+      await api('POST', '/config-fetch', {});
+      const before = head();
+      await open();
+      await button('Match remote…').click();
+      await modal().getByText(/are discarded/).first().waitFor({ timeout: 15000 });
+      await cancelModal();
+      return pass(head() === before && !onDisk('config/zz-web-match-cancel.txt'), `head ${before}→${head()} file=${onDisk('config/zz-web-match-cancel.txt')}`);
+    });
+
+    await check('Header › Abort merge… › Cancel leaves the merge open', async () => {
+      await inSync();
+      remoteCommit('dev', 'gateway', 'echo remote > config/zz-web-conflict2.txt && git add -A && git commit -qm "web conflict2 remote"');
+      dexec(`echo local > ${DATA}/config/zz-web-conflict2.txt`);
+      cgit('.', 'add config/zz-web-conflict2.txt');
+      cgit('.', 'commit -qm "web conflict2 local"');
+      await api('POST', '/config-fetch', {});
+      rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com -C ${DATA} merge origin/main`, { allowFail: true });
+      const mid = (await status()).midOperation;
+      await open();
+      await button('Abort merge…').click();
+      await cancelModal();
+      const still = (await status()).midOperation;
+      const markers = dexec(`cat ${DATA}/config/zz-web-conflict2.txt`).includes('<<<<<<<');
+      await api('POST', '/abort-merge', {});
+      return pass(mid && still && markers, `mid=${mid} after Cancel=${still} markers=${markers}`);
+    });
+
+    await check('Header › Rename local master to main (offered when the automatic rename failed)', async () => {
+      await inSync();
+      await waitSettled();
+      onlyBranch('.', 'main');
+      cgit('.', 'branch -m main master');
+      // A stale lock on the new name, so the gateway's own rename on the page's first read fails.
+      dexec(`touch ${DATA}/.git/refs/heads/main.lock`);
+      const before = (await events()).filter((e) => renamedByClick(e, '')).length;
+      await open();
+      const reads = await freezeReads('**/data/git-config/remote');
+      let shown = false;
+      try {
+        await open();
+        const btn = button('Rename local master to main');
+        shown = await btn.waitFor({ timeout: 30000 }).then(() => true, () => false);
+        reads.freeze();
+        dexec(`rm -f ${DATA}/.git/refs/heads/main.lock`);
+        if (shown) await btn.click();
+        const got = await until(async () => branchOf() === 'main', 20000);
+        const logged = (await events()).filter((e) => renamedByClick(e, '')).length > before;
+        return pass(shown && got && logged, `button=${shown} branch=${branchOf()} logged=${logged} ${await toastText()}`);
+      } finally {
+        await reads.release();
+        dexec(`rm -f ${DATA}/.git/refs/heads/main.lock`);
+        if (branchOf() === 'master') cgit('.', 'branch -m master main');
+      }
+    });
+
     let deliveryOn = 0;
     await check('Configure versioning › Delivery saved (Sync — replace, branch, interval)', async () => {
       await inSync();
@@ -370,6 +568,44 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const got = await until(async () => onDisk('config/zz-web-sync.txt') && head() === tip, 40000);
       await api('POST', '/config-delivery', { mode: 'off', branch: 'main', intervalSeconds: 300 });
       return pass(got, `head=${head()} want ${tip} ${await toastText()}`);
+    });
+
+    await check('Configure versioning › Cancel saves nothing', async () => {
+      const before = JSON.stringify((await remote()).delivery || null);
+      await open();
+      await button('Configure versioning').click();
+      const d = drawer();
+      await choose(d, 'How changes reach this gateway', 'Sync — replace (overwrites local edits)');
+      await d.getByLabel('Branch', { exact: true }).fill('main');
+      await d.getByLabel('Every (seconds, minimum 30)', { exact: true }).fill('1234');
+      await cancelDrawer();
+      const after = JSON.stringify((await remote()).delivery || null);
+      return pass(after === before && !/replace/.test(after), `delivery ${before} → ${after}`);
+    });
+
+    await check('Configure versioning › Delivery refused by the policy is listed disabled and cannot be picked', async () => {
+      const before = JSON.stringify((await remote()).delivery || null);
+      const pol = await api('POST', '/policy', { deliveryModes: ['off', 'pull', 'runner'] });
+      try {
+        await open();
+        await button('Configure versioning').click();
+        const d = drawer();
+        const box = d.getByRole('combobox', { name: 'How changes reach this gateway', exact: true });
+        const was = (await box.innerText()).trim();
+        await box.click();
+        const opt = pg.getByRole('option', { name: 'Sync — replace (not allowed by policy)', exact: true });
+        const disabled = (await opt.getAttribute('aria-disabled', { timeout: 10000 })) === 'true';
+        // Clicked anyway: a disabled option takes no pointer events, so force the click through.
+        await opt.click({ force: true });
+        await pg.keyboard.press('Escape');
+        const now = (await box.innerText()).trim();
+        await drawerSave();
+        await sleep(3000);
+        const after = JSON.stringify((await remote()).delivery || null);
+        return pass(ok(pol) && disabled && now === was && !/replace/.test(after), `policy ${pol.status} disabled=${disabled} shown "${was}"→"${now}" delivery ${before}→${after}`);
+      } finally {
+        await api('POST', '/policy', {});
+      }
     });
 
     await check('History › expanding a commit lists its resources', async () => {
@@ -518,6 +754,42 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(still && gone, `kept after first ask=${still} gone=${gone}`);
     });
 
+    await check('Branches › Check out › Cancel stays on the branch', async () => {
+      remoteCommit('dev', 'gateway', 'git checkout -qb web-nocheckout && echo n > config/zz-web-nocheckout.txt && git add -A && git commit -qm "web no checkout"', 'git push -q origin web-nocheckout');
+      await api('POST', '/config-fetch', {});
+      const before = { head: head(), branch: branchOf() };
+      await open('Branches');
+      await button('Check out', row('web-nocheckout')).click();
+      await cancelModal();
+      const local = cgit('.', 'branch --list web-nocheckout');
+      return pass(head() === before.head && branchOf() === before.branch && local === '' && !onDisk('config/zz-web-nocheckout.txt'),
+        `before=${JSON.stringify(before)} now ${branchOf()} ${head()} local=${local}`);
+    });
+
+    await check('Branches › Delete › Cancel keeps the branch', async () => {
+      cgit('.', 'branch -f web-keep HEAD');
+      await open('Branches');
+      await button('Delete', row('web-keep')).click();
+      await cancelModal();
+      const kept = cgit('.', 'branch --list web-keep') !== '';
+      if (kept) cgit('.', 'branch -D web-keep');
+      return pass(kept, 'web-keep was deleted');
+    });
+
+    await check('Branches › Delete anyway? › Keep it keeps the unmerged branch', async () => {
+      const tree = cgit('.', 'rev-parse HEAD^{tree}');
+      const c = cgit('.', `commit-tree ${tree} -p HEAD -m "web keep unmerged"`);
+      cgit('.', `branch -f web-keep2 ${c}`);
+      await open('Branches');
+      await button('Delete', row('web-keep2')).click();
+      await confirm('Delete');
+      await modal().getByText('Delete web-keep2 anyway?').waitFor({ timeout: 15000 });
+      await cancelModal('Keep it');
+      const at = rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA} rev-parse --verify -q refs/heads/web-keep2 || true`);
+      if (at) cgit('.', 'branch -D web-keep2');
+      return pass(at === c, `web-keep2 at "${at}", want ${c}`);
+    });
+
     await check('Branches › Merge this branch in', async () => {
       await inSync();
       const tip = remoteCommit('dev', 'gateway', 'git checkout -qb web-feature && echo m > config/zz-web-merge.txt && git add -A && git commit -qm "web feature"', 'git push -q origin web-feature');
@@ -620,6 +892,17 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(p && url === `${SRV.dev}/example-b.git`, `${JSON.stringify(await project(PB)).slice(0, 250)} url=${url}`);
     });
 
+    await check('Projects › Edit › Cancel keeps the remote URL', async () => {
+      const before = await project(PB);
+      await open('Projects');
+      await button('Edit', row(PB)).click();
+      await drawer().getByLabel('Remote URL', { exact: true }).fill(`${SRV.dev}/example-a.git`);
+      await cancelDrawer();
+      const p = await project(PB);
+      const url = cgit(`projects/${PB}`, 'remote get-url origin');
+      return pass(p.remoteUrl === before.remoteUrl && url === `${SRV.dev}/example-b.git`, `record ${before.remoteUrl}→${p.remoteUrl} origin=${url}`);
+    });
+
     await check('Projects › Edit › Delivery: Sync — pull with branch, interval and user', async () => {
       await open('Projects');
       await button('Edit', row(PA)).click();
@@ -632,6 +915,22 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await drawerSave();
       const p = await until(async () => { const x = await project(PA); return x.delivery === 'sync-pull' ? x : null; }, 20000);
       return pass(p && p.syncBranch === 'main' && p.syncIntervalSeconds === 3600 && p.syncUser === 'admin', `${JSON.stringify(await project(PA)).slice(0, 300)} ${await toastText()}`);
+    });
+
+    await check('Projects › Edit › Authenticate as another user is refused and saves nothing', async () => {
+      const before = await project(PA);
+      await open('Projects');
+      await button('Edit', row(PA)).click();
+      const d = drawer();
+      await d.getByRole('tab', { name: 'Delivery' }).click();
+      await d.getByLabel('Every (seconds, minimum 30)', { exact: true }).fill('1800');
+      await d.locator('#gitcfg-field-authenticate-as').fill('web-someone-else');
+      await drawerSave();
+      // The refusal names the user the field held; the record keeps its interval and user.
+      const said = await until(async () => /web-someone-else/.test(await pg.locator('body').innerText()), 15000, 500);
+      const p = await project(PA);
+      return pass(before.delivery === 'sync-pull' && said && p.syncIntervalSeconds === before.syncIntervalSeconds && p.syncUser === before.syncUser,
+        `refusal shown=${said}; interval ${before.syncIntervalSeconds}→${p.syncIntervalSeconds} user ${before.syncUser}→${p.syncUser} ${await toastText()}`);
     });
 
     await check('Projects › Sync now pulls the project\'s branch', async () => {
@@ -656,6 +955,78 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const p = await until(async () => { const x = await project(PA); return x.delivery === 'sync-replace' ? x : null; }, 20000);
       await api('POST', '/delivery', { project: PA, delivery: 'off' });
       return pass(p && p.keepProjectProperties === false, JSON.stringify(p || {}).slice(0, 300));
+    });
+
+    await check('Projects › Edit › Runner — release: Keep this gateway\'s project properties unticked takes them from the release', async () => {
+      const PROPS = `projects/${PB}/ignition/global-props/data.bin`;
+      const fx = (n) => path.join(__dirname, '../../gateway/src/test/resources/global-props', n);
+      const md5 = () => dexec(`md5sum ${DATA}/${PROPS} | cut -c1-32`);
+      // The gateway's properties name no identity provider; the release's name 'default'.
+      rsh(`docker exec -u 0 ${E.CONTAINER} mkdir -p ${DATA}/projects/${PB}/ignition/global-props
+docker cp ${fx('no-idp.bin')} ${E.CONTAINER}:${DATA}/${PROPS}
+docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PB}/ignition`);
+      const ours = md5();
+      const theirs = require('crypto').createHash('md5').update(fs.readFileSync(fx('idp-default.bin'))).digest('hex');
+      const zipFile = path.join(E.STATE_DIR, 'web-release.zip');
+      const z = spawnSync('python3', ['-I', '-c', `
+import os, sys, zipfile
+src, out, props = sys.argv[1:4]
+with zipfile.ZipFile(out, 'w') as z:
+    for d, _, fs in os.walk(src):
+        for f in fs:
+            p = os.path.join(d, f); z.write(p, os.path.relpath(p, src))
+    z.write(props, 'ignition/global-props/data.bin')
+`, path.join(__dirname, 'fixtures', 'Example_B'), zipFile, fx('idp-default.bin')], { encoding: 'utf8' });
+      if (z.status !== 0) throw new Error('zip: ' + z.stderr);
+      const runnerWas = (await api('GET', '/definition?type=runner&collection=core')).json.enabled === true;
+      const tok = (await api('POST', '/runner', { enabled: true, generateToken: true })).json.token;
+      try {
+        await open('Projects');
+        await button('Edit', row(PB)).click();
+        const d = drawer();
+        await d.getByRole('tab', { name: 'Delivery' }).click();
+        await choose(d, 'How changes reach this project', 'Runner — release');
+        await d.locator('label.gitcfg-check', { hasText: 'Keep this gateway' }).locator('input').uncheck();
+        await drawerSave();
+        const p = await until(async () => { const x = await project(PB); return x.delivery === 'runner-release' ? x : null; }, 20000);
+        const r = await h.call('POST', `${GW}/data/git-config/runner-release?project=${PB}&version=1.0.1`, fs.readFileSync(zipFile),
+          { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/zip' });
+        const took = md5();
+        return pass(p && p.keepProjectProperties === false && ok(r) && took === theirs && took !== ours,
+          `keep=${p && p.keepProjectProperties} release ${r.status} ${r.text.slice(0, 120)} data.bin ${ours}→${took} (release ${theirs}) ${await toastText()}`);
+      } finally {
+        await api('POST', '/delivery', { project: PB, delivery: 'off', keepProjectProperties: true });
+        await api('POST', '/runner', { enabled: runnerWas, clearToken: true });
+        // A release leaves its files uncommitted, and a dirty project refuses the later layout switch.
+        cgit(`projects/${PB}`, 'add -A');
+        cgit(`projects/${PB}`, 'commit -q --allow-empty -m "web release"');
+      }
+    });
+
+    await check('Projects › Edit › Delivery refused by the policy is listed disabled and cannot be picked', async () => {
+      const before = (await project(PA)).delivery;
+      const pol = await api('POST', '/policy', { deliveryModes: ['off', 'pull', 'runner'] });
+      try {
+        await open('Projects');
+        await button('Edit', row(PA)).click();
+        const d = drawer();
+        await d.getByRole('tab', { name: 'Delivery' }).click();
+        const box = d.getByRole('combobox', { name: 'How changes reach this project', exact: true });
+        const was = (await box.innerText()).trim();
+        await box.click();
+        const opt = pg.getByRole('option', { name: 'Sync — replace (not allowed by policy)', exact: true });
+        const disabled = (await opt.getAttribute('aria-disabled', { timeout: 10000 })) === 'true';
+        // Clicked anyway: a disabled option takes no pointer events, so force the click through.
+        await opt.click({ force: true });
+        await pg.keyboard.press('Escape');
+        const now = (await box.innerText()).trim();
+        await drawerSave();
+        await sleep(3000);
+        const after = (await project(PA)).delivery;
+        return pass(ok(pol) && disabled && now === was && after === before, `policy ${pol.status} disabled=${disabled} shown "${was}"→"${now}" delivery ${before}→${after}`);
+      } finally {
+        await api('POST', '/policy', {});
+      }
     });
 
     await check('Projects › Edit › Images folder, then Snapshot images now', async () => {
@@ -683,6 +1054,61 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const got = await until(async () => branchOf(`projects/${PA}`) === 'web-pb', 30000);
       await api('POST', '/branch-checkout', { project: PA, branch: 'main' });
       return pass(got, `branch=${branchOf(`projects/${PA}`)} ${await toastText()}`);
+    });
+
+    await check('Projects › Branches › Switch › Cancel stays on the branch', async () => {
+      const rel = `projects/${PA}`;
+      cgit(rel, 'branch -f web-pc HEAD');
+      const before = branchOf(rel);
+      await open('Projects');
+      await button('Branches', row(PA)).click();
+      await button('Switch to this branch', drawer().locator('tr').filter({ hasText: 'web-pc' })).click();
+      await cancelModal();
+      const after = branchOf(rel);
+      if (after !== 'main') await api('POST', '/branch-checkout', { project: PA, branch: 'main' });
+      cgit(rel, 'branch -D web-pc');
+      return pass(before === 'main' && after === 'main', `branch ${before}→${after}`);
+    });
+
+    await check('Projects › Rename to main (offered when the automatic rename failed)', async () => {
+      const rel = `projects/${PA}`;
+      onlyBranch(rel, 'main');
+      cgit(rel, 'branch -m main master');
+      // A stale lock on the new name, so the gateway's own rename on the page's first read fails.
+      dexec(`touch ${DATA}/${rel}/.git/refs/heads/main.lock`);
+      const before = (await events()).filter((e) => renamedByClick(e, PA)).length;
+      await open('Projects');
+      const reads = await freezeReads('**/data/git-config/projects');
+      let shown = false;
+      try {
+        await open('Projects');
+        const btn = button('Rename to main', row(PA));
+        shown = await btn.waitFor({ timeout: 30000 }).then(() => true, () => false);
+        reads.freeze();
+        dexec(`rm -f ${DATA}/${rel}/.git/refs/heads/main.lock`);
+        if (shown) await btn.click();
+        const got = await until(async () => branchOf(rel) === 'main', 20000);
+        const logged = (await events()).filter((e) => renamedByClick(e, PA)).length > before;
+        return pass(shown && got && logged, `button=${shown} branch=${branchOf(rel)} logged=${logged} ${await toastText()}`);
+      } finally {
+        await reads.release();
+        dexec(`rm -f ${DATA}/${rel}/.git/refs/heads/main.lock`);
+        if (branchOf(rel) === 'master') cgit(rel, 'branch -m master main');
+      }
+    });
+
+    await check('Projects › Add from repository › Cancel adds nothing', async () => {
+      const name = `WebCancel_${RUN}`;
+      await open('Projects');
+      await button('Add from repository').click();
+      const d = drawer();
+      await d.getByLabel('Repository URL', { exact: true }).fill(`${SRV.dev}/example-b.git`);
+      await choose(d, 'Credential', `HTTPS — ${WRITER}`);
+      await button('Read repository', d).click();
+      await d.getByLabel('Project name', { exact: true }).waitFor({ timeout: 30000 });
+      await d.getByLabel('Project name', { exact: true }).fill(name);
+      await cancelDrawer();
+      return pass(!(await project(name)) && !onDisk(`projects/${name}`), `project=${!!(await project(name))} folder=${onDisk(`projects/${name}`)}`);
     });
 
     await check('Projects › Add from repository clones a new project', async () => {
@@ -787,6 +1213,17 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(r, JSON.stringify((await api('GET', '/audit')).json).slice(0, 200));
     });
 
+    await check('Policy › Audit log › Edit › Cancel keeps the profile choice', async () => {
+      await api('POST', '/audit', { enabled: true, profile: '' });
+      const before = JSON.stringify((await api('GET', '/audit')).json);
+      await open('Policy');
+      await button('Edit', row('Audit log')).click();
+      await choose(drawer(), 'Audit profile', 'Off');
+      await cancelDrawer();
+      const after = (await api('GET', '/audit')).json;
+      return pass(after.enabled === true && JSON.stringify(after) === before, `${before} → ${JSON.stringify(after)}`);
+    });
+
     // ── Git ignore tab ──
     await inSync();
     if (!tracked('config/zz-web-fetch.txt')) {
@@ -838,6 +1275,21 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const ticked = await (await searchRow('zz-web-fetch.txt')).locator('input[type=checkbox]').isChecked();
       const saveOff = await button('Save').isDisabled();
       return pass(ticked && saveOff && dexec(`md5sum ${DATA}/.gitignore`) === before, `ticked=${ticked} saveDisabled=${saveOff}`);
+    });
+
+    await check('Git ignore › switching view with unsaved ticks › Keep editing keeps them', async () => {
+      const before = dexec(`md5sum ${DATA}/.gitignore`);
+      await open('Git ignore');
+      await (await searchRow('zz-web-fetch.txt')).locator('input[type=checkbox]').uncheck();
+      await button('Edit .gitignore').click();
+      await cancelModal('Keep editing');
+      const raw = await pg.getByLabel('Raw .gitignore').isVisible();
+      const ticked = await (await searchRow('zz-web-fetch.txt')).locator('input[type=checkbox]').isChecked();
+      const saveOn = await button('Save').isEnabled();
+      const same = dexec(`md5sum ${DATA}/.gitignore`) === before;
+      // The draft undone, so the next page load has nothing unsaved.
+      await (await searchRow('zz-web-fetch.txt')).locator('input[type=checkbox]').check();
+      return pass(!raw && !ticked && saveOn && same && tracked('config/zz-web-fetch.txt'), `raw view=${raw} ticked=${ticked} saveEnabled=${saveOn} .gitignore same=${same}`);
     });
 
     await check('Git ignore › Discard my edit and reload follows the gateway\'s new .gitignore', async () => {
@@ -940,6 +1392,22 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
     });
 
     // ── Join and remove remote ──
+    await check('Header › Join remote history… › Cancel changes nothing', async () => {
+      await inSync();
+      remoteCommit('prod', 'gateway', 'mkdir -p config && echo p > config/zz-web-prod0.txt && git add -A && git commit -qm "prod gateway 0"', 'git push -q origin HEAD:main');
+      await ensureRemote(`${SRV.prod}/gateway.git`);
+      await api('POST', '/config-fetch', {});
+      const unrelated = await until(async () => (await remote()).unrelated, 20000);
+      const before = head();
+      await open();
+      await button('Join remote history…').click();
+      await cancelModal();
+      const still = (await remote()).unrelated;
+      const after = head();
+      await ensureRemote();
+      return pass(unrelated && still && after === before && !onDisk('config/zz-web-prod0.txt'), `unrelated=${unrelated} after=${still} head ${before}→${after}`);
+    });
+
     await check('Header › Join remote history… puts this gateway on top of an unrelated remote', async () => {
       await inSync();
       const tip = remoteCommit('prod', 'gateway', 'mkdir -p config && echo p > config/zz-web-prod.txt && git add -A && git commit -qm "prod gateway"', 'git push -q origin HEAD:main');
@@ -953,6 +1421,15 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await ensureRemote();
       await inSync();
       return pass(unrelated && got, `unrelated=${unrelated} HEAD~1=${cgit('.', 'rev-parse HEAD~1')} want ${tip} ${await toastText()}`);
+    });
+
+    await check('Remote › Remove remote… › Cancel keeps the remote', async () => {
+      const before = await remote();
+      await open('Remote');
+      await button('Remove remote…').click();
+      await cancelModal();
+      const r = await remote();
+      return pass(before.configured && r.configured && r.uri === before.uri, `before ${before.uri} after ${r.configured} ${r.uri}`);
     });
 
     await check('Remote › Remove remote… (confirmed)', async () => {
@@ -974,6 +1451,18 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass((s.modes || []).includes('Dev') && (s.modes || []).includes('Prod'), `modes=${s.modes} ${made.join(' | ')}`);
     });
     const credDef = async (c) => (await api('GET', `/definition?type=credential&id=${id.writer}&credType=HTTPS&collection=${c}`)).json.defined || [];
+    const defMenu = () => drawer().locator('[data-label="Resource definitions"], [id^="gitcfg-definition-menu"]').first();
+    await check('Credentials › Edit › ⋮ Create Override › Cancel creates nothing', async () => {
+      const before = await credDef('Dev');
+      await open('Credentials');
+      await button('Edit', row(WRITER)).click();
+      await defMenu().click();
+      await menuItem('Create Override').click();
+      await cancelModal();
+      const after = await credDef('Dev');
+      return pass(!before.includes('Dev') && !after.includes('Dev'), `defined ${before} → ${after}`);
+    });
+
     await check('Credentials › Edit › ⋮ Create Override in Dev', async () => {
       await open('Credentials');
       await button('Edit', row(WRITER)).click();
@@ -982,6 +1471,19 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await confirm('Create Override');
       const got = await until(async () => (await credDef('Dev')).includes('Dev'), 20000);
       return pass(got, `defined=${await credDef('Dev')} ${await toastText()}`);
+    });
+
+    await check('Credentials › Edit › pick the Dev definition › ⋮ Remove Override › Cancel keeps it', async () => {
+      if (!(await credDef('Dev')).includes('Dev')) await api('POST', '/mode-override', { type: 'credential', id: id.writer, credType: 'HTTPS', mode: 'Dev' });
+      const before = await credDef('core');
+      await open('Credentials');
+      await button('Edit', row(WRITER)).click();
+      await choose(drawer(), 'Select Definition to Configure', 'Dev');
+      await defMenu().click();
+      await menuItem('Remove Override').click();
+      await cancelModal();
+      const after = await credDef('core');
+      return pass(before.includes('Dev') && after.includes('Dev'), `defined ${before} → ${after}`);
     });
 
     await check('Credentials › Edit › pick the Dev definition › ⋮ Remove Override', async () => {
@@ -994,6 +1496,80 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await confirm('Remove Override');
       const got = await until(async () => !(await credDef('core')).includes('Dev'), 20000);
       return pass(got, `defined=${await credDef('core')} ${await toastText()}`);
+    });
+
+    // The Policy, Remote and Runner tabs are the platform's singleton page: its ⋮ (#resource-action-menu)
+    // holds the Resource Definitions actions, its modals a Collection picker, and with more than one
+    // definition its Deployment Modes bar a Select Definition to Configure picker.
+    const platItem = (t) => pg.locator(`[data-component="web-ui.menu"] [data-label="${t}"]`).first();
+    const singletonDef = async (type, c) => (await api('GET', `/definition?type=${type}&collection=${c}`)).json.defined || [];
+    // The platform's Collection picker is labelled by its own value, not by "Collection".
+    async function pickCollection(name) {
+      await modal().locator('#collection-input').click();
+      await pg.getByRole('option', { name, exact: true }).first().click();
+    }
+    async function singletonTab(tabName, defName) {
+      await open(tabName);
+      await pg.locator('#resource-action-menu').waitFor({ timeout: 20000 });
+      if (defName) {
+        await pg.locator('#deployment-modes-select').click();
+        await pg.getByRole('option', { name: defName, exact: true }).click();
+        await until(async () => (await pg.locator('#deployment-modes-select').innerText()).trim() === defName, 10000, 500);
+      }
+      await pg.locator('#resource-action-menu').click();
+    }
+    await ensureRemote();
+    if (!(await singletonDef('runner', 'core')).includes('core')) await api('POST', '/runner', { enabled: false });
+    for (const [tabName, type] of [['Policy', 'policy'], ['Remote', 'remote'], ['Runner', 'runner']]) {
+      for (const m of ['Dev', 'Prod']) await api('POST', '/mode-reset', { type, mode: m });
+      await check(`${tabName} › ⋮ Create Override, Collection Dev`, async () => {
+        const before = await singletonDef(type, 'core');
+        await singletonTab(tabName);
+        await platItem('Create Override').click();
+        await pickCollection('Dev');
+        await confirm('Create Override');
+        const got = await until(async () => (await singletonDef(type, 'Dev')).includes('Dev'), 20000);
+        return pass(before.join() === 'core' && got, `defined ${before} → ${await singletonDef(type, 'core')} ${await toastText()}`);
+      });
+      await check(`${tabName} › Select Definition Dev › ⋮ Move Definition, Collection Prod`, async () => {
+        if (!(await singletonDef(type, 'Dev')).includes('Dev')) await api('POST', '/mode-override', { type, mode: 'Dev' });
+        await singletonTab(tabName, 'Dev');
+        await platItem('Move Definition').click();
+        await pickCollection('Prod');
+        await confirm('Move Definition');
+        const got = await until(async () => { const x = await singletonDef(type, 'core'); return x.includes('Prod') && !x.includes('Dev') ? x : null; }, 20000);
+        return pass(got, `defined ${await singletonDef(type, 'core')} ${await toastText()}`);
+      });
+      await check(`${tabName} › Select Definition Prod › ⋮ Remove Override`, async () => {
+        try {
+          if (!(await singletonDef(type, 'Prod')).includes('Prod')) await api('POST', '/mode-override', { type, mode: 'Prod' });
+          await singletonTab(tabName, 'Prod');
+          await platItem('Remove Override').click();
+          await confirm('Remove Override');
+          const got = await until(async () => (await singletonDef(type, 'core')).join() === 'core', 20000);
+          return pass(got, `defined ${await singletonDef(type, 'core')} ${await toastText()}`);
+        } finally {
+          for (const m of ['Dev', 'Prod']) await api('POST', '/mode-reset', { type, mode: m });
+        }
+      });
+    }
+
+    await check('Projects › ⋮ Move Definition › Cancel leaves it in Dev', async () => {
+      await api('POST', '/delivery', { project: PB, delivery: 'sync-pull', branch: 'main', intervalSeconds: 3600 });
+      const syncDef = async (c) => (await api('GET', `/definition?type=sync&project=${PB}&collection=${c}`)).json.defined || [];
+      await api('POST', '/mode-override', { type: 'sync', project: PB, mode: 'Dev' });
+      const had = await syncDef('Dev');
+      await open('Projects');
+      await button('Edit', row(PB)).click();
+      const d = drawer();
+      await d.getByRole('tab', { name: 'Delivery' }).click();
+      await choose(d, 'Select Definition to Configure', 'Dev');
+      await defMenu().click();
+      await menuItem('Move Definition').click();
+      await choose(modal(), 'Collection', 'Prod');
+      await cancelModal();
+      const now = await syncDef('Dev');
+      return pass(had.includes('Dev') && now.includes('Dev') && !now.includes('Prod'), `defined ${had} → ${now}`);
     });
 
     await check('Projects › row ⋮ Move Definition moves a delivery from Dev to Prod', async () => {
@@ -1087,6 +1663,81 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const got = await until(async () => (await status()).layout === 'separate', 60000);
       const kept = got && rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/projects/${PA} cat-file -e ${preA} && echo y || echo n`, { allowFail: true });
       return pass(got && kept === 'y', `layout=${(await status()).layout} earlier ${preA} kept=${kept} ${await toastText()}`);
+    });
+
+    const layoutTab = async () => {
+      await open();
+      await button('Configure versioning').click();
+      const d = drawer();
+      await d.getByRole('tab', { name: 'Layout' }).click();
+      return d;
+    };
+    const toCombined = async () => {
+      await inSync();
+      await api('POST', '/layout', { layout: 'combined', restoreHistory: true });
+      return until(async () => (await status()).layout === 'combined', 60000);
+    };
+    const ARCHIVE_BOX = 'Archive leftover .git folders in project folders (to var/git-archive)';
+    const RESTORE_BOX = 'Restore each project\'s earlier history, where one was kept';
+    const leftovers = () => dexec(`ls -d ${DATA}/var/git-archive/${PB}-leftover-* 2>/dev/null | wc -l`);
+
+    await check('Configure versioning › Layout › Switch to Combined… › Cancel keeps the layout', async () => {
+      await inSync();
+      const before = head();
+      const d = await layoutTab();
+      await button('Switch to Combined…', d).click();
+      await cancelModal();
+      return pass((await status()).layout === 'separate' && head() === before && !tracked(`projects/${PA}/project.json`),
+        `layout=${(await status()).layout} head ${before}→${head()}`);
+    });
+
+    await check('Configure versioning › Layout › Archive leftovers unticked: a project\'s own .git refuses the switch and stays', async () => {
+      const comb = await toCombined();
+      // A project folder with its own .git again, marked so it can be found wherever it ends up.
+      cgit(`projects/${PB}`, 'init -q');
+      dexec(`echo ${RUN} > ${DATA}/projects/${PB}/.git/web-leftover`);
+      const n = leftovers();
+      const d = await layoutTab();
+      const unticked = !(await d.getByLabel(ARCHIVE_BOX).isChecked());
+      await button('Switch to Separate…', d).click();
+      await confirm('Switch');
+      const refused = await pg.getByText(/already has its own \.git folder/).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+      const layout = (await status()).layout;
+      return pass(comb && unticked && refused && layout === 'combined' && onDisk(`projects/${PB}/.git/web-leftover`) && leftovers() === n,
+        `combined=${comb} unticked=${unticked} refused=${refused} layout=${layout} archived ${n}→${leftovers()} ${await toastText()}`);
+    });
+
+    await check('Configure versioning › Layout › Archive leftovers ticked moves a project\'s own .git to var/git-archive', async () => {
+      if ((await status()).layout !== 'combined') await toCombined();
+      if (!onDisk(`projects/${PB}/.git/web-leftover`)) {
+        cgit(`projects/${PB}`, 'init -q');
+        dexec(`echo ${RUN} > ${DATA}/projects/${PB}/.git/web-leftover`);
+      }
+      const d = await layoutTab();
+      await d.getByLabel(ARCHIVE_BOX).check();
+      await button('Switch to Separate…', d).click();
+      await confirm('Switch');
+      const got = await until(async () => (await status()).layout === 'separate', 60000);
+      const moved = dexec(`cat ${DATA}/var/git-archive/${PB}-leftover-*/web-leftover 2>/dev/null || true`);
+      return pass(got && moved.split('\n').includes(RUN) && !onDisk(`projects/${PB}/.git/web-leftover`) && onDisk(`projects/${PB}/.git/HEAD`),
+        `layout=${(await status()).layout} archived marker=${JSON.stringify(moved)} ${await toastText()}`);
+    });
+
+    await check('Configure versioning › Layout › Restore history unticked gives each project a new repository', async () => {
+      const comb = await toCombined();
+      // The project's own history from before Combined: the newest archived copy holds it.
+      const kept = rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c 'g=$(ls -td ${DATA}/var/git-archive/${PA}-*.git | head -1); git -c safe.directory="*" --git-dir=$g rev-parse HEAD'`);
+      const d = await layoutTab();
+      await d.getByLabel(RESTORE_BOX).uncheck();
+      await button('Switch to Separate…', d).click();
+      await confirm('Switch');
+      const got = await until(async () => (await status()).layout === 'separate', 60000);
+      const rel = `projects/${PA}`;
+      const count = got ? cgit(rel, 'rev-list --count HEAD') : '';
+      const subject = got ? cgit(rel, 'log -1 --format=%s') : '';
+      const has = rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/${rel} cat-file -e ${kept} && echo y || echo n`, { allowFail: true });
+      return pass(comb && got && count === '1' && /^Initial commit/.test(subject) && has === 'n',
+        `combined=${comb} layout=${(await status()).layout} commits=${count} "${subject}" has earlier ${kept}=${has} ${await toastText()}`);
     });
 
     await check('Configure versioning › Delete › Cancel keeps versioning', async () => {

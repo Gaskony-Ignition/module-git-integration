@@ -132,7 +132,7 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
   sed -n '/^CA-BEGIN$/,/^CA-END$/p' <<<"$out" | sed '1d;$d' > "$ST/ca.crt"
   [ -s "$ST/ca.crt" ] || { echo "git servers failed: $out" >&2; exit 1; }
   # The test CA goes into the gateway JVM's truststore; the module install's restart loads it.
-  K=/usr/local/bin/ignition/lib/runtime/jre-nix
+  K=/usr/local/bin/ignition/lib/runtime/jre   # links to jre-nix or jre-aarch64 (the oci rig is ARM)
   { echo "cat > /tmp/gitreg-$NAME/ca.pem <<'PEM'"; cat "$ST/ca.crt"; echo PEM
     echo "docker cp /tmp/gitreg-$NAME/ca.pem $CONTAINER:/tmp/gitreg-ca.pem && docker exec -u 0 $CONTAINER $K/bin/keytool -importcert -noprompt -alias gitreg-ca -file /tmp/gitreg-ca.pem -cacerts -storepass changeit"; } | hsh >/dev/null
   # A throwaway signing key stands in for GitHub's web-flow key: the gateway trusts it instead

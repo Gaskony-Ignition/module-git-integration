@@ -1,6 +1,8 @@
 // Git Integration regression checks, run by run.sh against one rig gateway. Phases run in order
 // (sep1 → comb → sep2 → sep3 → audit → merged → modes; ONLY=comma list picks some) and each check is one PASS/FAIL row.
-// `web` (web.js, the Versioning page in a browser) is not in that list: run it alone on a fresh gateway.
+// `web` (web.js, the Versioning page in a browser) and `designer` (designer.js, the real Designer) are
+// not in that list: run each alone on a fresh gateway.
+// Nor is `scheduled` (the module's timers and start-up migrations; it restarts this suite's gateway).
 // Env from run.sh: GW_URL GW_PASS CONTAINER LOCAL RIG_TOOL RIG_NAME RIG_RIG GIT_PORT LANIP W_PW R_PW STATE_DIR.
 const path = require('path');
 const fs = require('fs');
@@ -131,7 +133,17 @@ async function events() { return (await api('GET', '/events')).json.log || []; }
 async function restart(mode) {
   // A mode is set only in ignition.conf; the restart is of this suite's own rig gateway.
   dexec(`sed -i '/ignition.config.mode/d' ${DATA}/ignition.conf` + (mode ? ` && echo 'wrapper.java.additional.90=-Dignition.config.mode=${mode}' >> ${DATA}/ignition.conf` : ''));
-  rsh(`docker restart ${E.CONTAINER} >/dev/null`);
+  await bounce();
+}
+// Restarts this suite's own gateway; offline() runs while it is stopped.
+async function bounce(offline) {
+  if (offline) {
+    rsh(`docker stop ${E.CONTAINER} >/dev/null`);
+    offline();
+    rsh(`docker start ${E.CONTAINER} >/dev/null`);
+  } else {
+    rsh(`docker restart ${E.CONTAINER} >/dev/null`);
+  }
   const up = await until(async () => {
     const r = spawnSync('curl', ['-s', '-m3', GW + '/system/gwinfo'], { encoding: 'utf8' });
     return /ContextStatus=RUNNING/.test(r.stdout || '');
@@ -549,6 +561,32 @@ async function comb() {
     const del = await plat('DELETE', '/projects/Example_C');
     await sleep(4000);
     return pass(ok(d) && ok(s) && kept === 'yes' && got.includes('replaced') && w && del.status < 300, `delivery ${d.status} sync ${s.text.slice(0, 150)} kept=${kept} warn=${!!w}`);
+  });
+  await check('Sync — replace refuses a branch with no .gitignore and leaves the gateway\'s data alone', async () => {
+    const BB = `no-ignore-${Date.now()}`;
+    remoteCommit('dev', 'gateway', `git checkout -q --orphan ${BB} && git rm -rqf . && mkdir -p config && echo x > config/regtest-bare.txt && git add -A && git commit -qm "no .gitignore"`, `git push -q origin ${BB}`);
+    const before = cgit('.', 'rev-parse HEAD');
+    const d = await api('POST', '/config-delivery', { mode: 'replace', branch: BB, intervalSeconds: 3600 });
+    const s = await api('POST', '/config-sync-now', {});
+    const left = dexec(`cd ${DATA} && ls -d db ignition.conf .gitignore 2>/dev/null; true`).trim().split('\n').filter(Boolean);
+    const after = cgit('.', 'rev-parse HEAD');
+    await api('POST', '/config-delivery', { mode: 'off', branch: 'main', intervalSeconds: 3600 });
+    rsh(`git -C ${D}/dev/gateway.git branch -D ${BB} >/dev/null`);
+    return pass(ok(d) && /no \.gitignore/.test(s.text) && left.length === 3 && after === before,
+      `sync ${s.text.slice(0, 200)} left=${left.join(',')} head ${before.slice(0, 7)}→${after.slice(0, 7)}`);
+  });
+  await check('Update from remote refuses a branch with no .gitignore and leaves the gateway\'s data alone', async () => {
+    const orig = rsh(`git -C ${D}/dev/gateway.git rev-parse main`).trim();
+    // A commit on main that deletes .gitignore: shared history, so only the guard stands in the way.
+    remoteCommit('dev', 'gateway', `git rm -q .gitignore && git commit -qm "no .gitignore"`);
+    const before = cgit('.', 'rev-parse HEAD');
+    const u = await api('POST', '/update-from-remote', {});
+    const left = dexec(`cd ${DATA} && ls -d db ignition.conf .gitignore config/resources/core/ignition/user-source/*/users.json 2>/dev/null; true`).trim().split('\n').filter(Boolean);
+    const after = cgit('.', 'rev-parse HEAD');
+    rsh(`git -C ${D}/dev/gateway.git update-ref refs/heads/main ${orig}`);
+    await api('POST', '/config-fetch', {});
+    return pass(/no \.gitignore/.test(u.text) && ['db', 'ignition.conf', '.gitignore'].every((p) => left.includes(p)) && left.some((p) => p.endsWith('/users.json')) && after === before,
+      `${u.status} ${u.text.slice(0, 200)} left=${left.join(',')} head ${before.slice(0, 7)}→${after.slice(0, 7)}`);
   });
   await check('Sync — pull merges the branch in (Combined)', async () => {
     remoteCommit('dev', 'gateway', 'echo pulled > projects/Example_A/NOTES-pull.md && git add -A && git commit -qm "pull me"');
@@ -1337,13 +1375,241 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
   });
 }
 
+// The module's own timers and start-up work, each left to run by itself: no *-now route is called.
+// The config auto-commit's sweeps, the project and gateway deliveries' timer, the credential check
+// at start, on add and on attach, and the one-time start-up migrations on an older repository
+// (seeded, then this suite's gateway restarted).
+async function scheduled() {
+  phase = 'scheduled';
+  const T = Date.now().toString(36).slice(-6);
+  const gwMs = () => +dexec('date +%s%3N');
+  // Commit time (ms) of the commit that added rel to the gateway repository, or 0.
+  const addedAt = (rel) => +(cgit('.', `log -1 --diff-filter=A --format=%ct -- ${rel}`) || 0) * 1000;
+  const asGw = (cmd) => rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c ${JSON.stringify(cmd)}`);
+  const creds = async () => (await api('GET', '/credentials')).json.credentials || [];
+  const clean = () => until(async () => (await api('GET', '/status')).json.dirty === false, 60000, 2000);
+  // When the module last started, from its own log line, on the gateway's clock.
+  const startupAt = () => {
+    const line = rsh(`docker logs ${E.CONTAINER} 2>&1 | grep 'c.o.i.g.GatewayHook' | grep 'startup()' | tail -1`);
+    const m = /\| (\d{4})\/(\d\d)\/(\d\d) [\d:]+ \|.*\[(\d\d:\d\d:\d\d\.\d{3})\]/.exec(line);
+    if (!m) throw new Error('no startup() line in the gateway log: ' + line.slice(0, 200));
+    return +dexec(`date -d '${m[1]}-${m[2]}-${m[3]} ${m[4]}' +%s%3N`);
+  };
+
+  // ── set-up: Separate, a remote, the writer credential, Example_A linked to dev ──
+  await api('POST', '/policy', OPEN_POLICY);
+  if (!(await api('GET', '/status')).json.initialized) await api('POST', '/init', {});
+  if ((await api('GET', '/status')).json.layout !== 'separate') throw new Error('the scheduled phase needs the Separate layout');
+  dexec(`echo '{}' > ${DATA}/.git/git-module-protected.json`);
+  if (!credId.writer) {
+    const w = await api('POST', '/credentials', { type: 'HTTPS', host: BR, username: 'writer', mode: 'inline', password: E.W_PW });
+    credId.writer = w.json.id;
+  }
+  const rem = (await api('GET', '/remote')).json;
+  if (!rem.configured || rem.uri !== `${SRV.dev}/gateway.git`) {
+    await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+  }
+  await api('POST', '/config-delivery', { mode: 'off', branch: '', intervalSeconds: 300 });
+  const A = await project('Example_A');
+  if (!A || !A.versioned) {
+    await api('POST', '/project-init', { project: 'Example_A', url: `${SRV.dev}/example-a.git`, httpsCredentialId: credId.writer, branch: 'main' });
+  } else if (A.remoteUrl !== `${SRV.dev}/example-a.git`) {
+    await api('POST', '/project-remote', { project: 'Example_A', url: `${SRV.dev}/example-a.git` });
+  }
+  await api('POST', '/project-credential', { project: 'Example_A', remoteName: 'origin', httpsCredentialId: credId.writer });
+  await api('POST', '/delivery', { project: 'Example_A', delivery: 'off' });
+  if (cgit('projects/Example_A', 'rev-parse --abbrev-ref HEAD') !== 'main') await api('POST', '/branch-checkout', { project: 'Example_A', branch: 'main' });
+
+  await check('periodic sweep commits a file no listener reports (15 s timer)', async () => {
+    await clean();
+    // Wait until no auto-commit is pending (init and set-up leave one), or that commit takes the file.
+    let quiet = 0;
+    const idle = await until(async () => { quiet = (await api('GET', '/remote')).json.commitInMs < 0 ? quiet + 1 : 0; return quiet >= 3; }, 60000, 1000);
+    const rel = `config/regtest-sweep-${T}.txt`;
+    const t0 = gwMs();
+    asGw(`echo sweep > ${DATA}/${rel}`);
+    const at = await until(async () => addedAt(rel), 50000, 2000);
+    // The sweep runs every 15 s and then waits the 2 s quiet period.
+    return pass(idle && at && at >= t0 - 1000 && at - t0 <= 35000, `idle=${!!idle} committed ${at ? (at - t0) / 1000 + ' s after the write' : 'never'}`);
+  });
+
+  await check('Sync — replace: the timer runs a due project replace by itself', async () => {
+    const mark = `sched-replace-${T}`;
+    remoteCommit('dev', 'example-a', `printf "def hello():\\n\\treturn '${mark}'\\n" > ${CODE} && git commit -qam "${mark}"`);
+    const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-replace', branch: 'main', intervalSeconds: 30 });
+    const got = await until(async () => fileIn(`projects/Example_A/${CODE}`).includes(mark), 90000, 3000);
+    const same = cgit('projects/Example_A', 'rev-parse HEAD') === bareRev('dev', 'example-a', 'main');
+    await api('POST', '/delivery', { project: 'Example_A', delivery: 'off' });
+    return pass(ok(d) && got && same, `delivery ${d.status} ${d.text.slice(0, 100)}; replaced=${!!got} head=remote:${same}`);
+  });
+
+  await check('Sync — pull: the timer runs a due project pull by itself', async () => {
+    const mark = `sched-pull-${T}`;
+    remoteCommit('dev', 'example-a', `printf "def hello():\\n\\treturn '${mark}'\\n" > ${CODE} && git commit -qam "${mark}"`);
+    const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-pull', branch: 'main', intervalSeconds: 30 });
+    const got = await until(async () => fileIn(`projects/Example_A/${CODE}`).includes(mark), 90000, 3000);
+    const same = cgit('projects/Example_A', 'rev-parse HEAD') === bareRev('dev', 'example-a', 'main');
+    await api('POST', '/delivery', { project: 'Example_A', delivery: 'off' });
+    return pass(ok(d) && got && same, `delivery ${d.status} ${d.text.slice(0, 100)}; pulled=${!!got} head=remote:${same}`);
+  });
+
+  await check('Configure versioning delivery: the timer replaces the config from the branch, and again on its interval', async () => {
+    await clean();
+    // The followed branch starts as this gateway's own HEAD, so following it changes nothing else.
+    const FB = `follow-${T}`;
+    cgit('.', 'bundle create /tmp/sched.bundle HEAD');
+    rsh(`docker cp ${E.CONTAINER}:/tmp/sched.bundle ${D}/sched.bundle && git -C ${D}/dev/gateway.git fetch -q ${D}/sched.bundle HEAD:refs/heads/${FB} && rm -f ${D}/sched.bundle`);
+    const f = `config/regtest-follow-${T}.txt`;
+    remoteCommit('dev', 'gateway', `git checkout -q ${FB} && echo one > ${f} && git add -A && git commit -qm "follow one"`, `git push -q origin ${FB}`);
+    const s = await api('POST', '/config-delivery', { mode: 'replace', branch: FB, intervalSeconds: 30 });
+    const one = await until(async () => fileIn(f).trim() === 'one', 60000, 2000);
+    remoteCommit('dev', 'gateway', `git checkout -q ${FB} && echo two > ${f} && git commit -qam "follow two"`, `git push -q origin ${FB}`);
+    const t1 = Date.now();
+    const two = await until(async () => fileIn(f).trim() === 'two', 90000, 2000);
+    const waited = Math.round((Date.now() - t1) / 1000);
+    const last = (await api('GET', '/remote')).json.delivery || {};
+    await api('POST', '/config-delivery', { mode: 'off', branch: '', intervalSeconds: 300 });
+    const back = await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+    return pass(ok(s) && one && two && ok(back), `save ${s.status} ${s.text.slice(0, 100)}; first=${!!one} second=${!!two} after ${waited} s; back ${back.status}; delivery=${JSON.stringify(last).slice(0, 200)}`);
+  });
+
+  await check('a credential is checked when it is added, and again when it is attached to a project', async () => {
+    const t0 = gwMs();
+    const add = await api('POST', '/credentials', { type: 'HTTPS', host: BR, username: 'reader', mode: 'inline', password: E.R_PW });
+    const cid = add.json.id;
+    const mine = async () => (await creds()).find((c) => c.type === 'HTTPS' && c.id === cid);
+    const added = await until(async () => { const c = await mine(); return c && c.check && c.check.checkedAt >= t0 - 1000 ? c.check : null; }, 30000, 1000);
+    const n = logLines().length;
+    const at = await api('POST', '/project-credential', { project: 'Example_A', remoteName: 'origin', httpsCredentialId: cid });
+    const attached = await until(async () => {
+      const c = await mine();
+      return c && c.check && added && c.check.checkedAt > added.checkedAt && (c.check.reach || []).some((r) => r.target === 'Example_A') ? c.check : null;
+    }, 30000, 1000);
+    const lines = logLines().slice(n);
+    await api('POST', '/project-credential', { project: 'Example_A', remoteName: 'origin', httpsCredentialId: credId.writer });
+    await api('POST', '/credential-remove', { type: 'HTTPS', id: cid });
+    const reach = attached ? attached.reach.find((r) => r.target === 'Example_A') : null;
+    return pass(ok(add) && added && (added.reach || []).length === 0 && ok(at) && reach && reach.read && !reach.push
+      && lines.some((l) => /-dev reader .*example-a.* 200$/.test(l)),
+    `add ${add.status}; on add ${JSON.stringify(added).slice(0, 150)}; attach ${at.status}; on attach ${JSON.stringify(attached).slice(0, 200)}`);
+  });
+
+  // ── an older gateway: seeded, then restarted ──
+  await clean();
+  const ignoreBefore = fileIn('.gitignore');
+  const RECORDS = ['**/com.operametrix.ignition.git/*', '!**/com.operametrix.ignition.git/git-policy/'];
+  const ROOT_RULES = ['/*', '!/config/', '!/.gitignore', '# Only config/ is versioned by default; tick a data-root path on the Git ignore tab to add it.'];
+  const rootFile = `regtest-root-${T}.txt`;
+  // Before 3.9.12 there were no root rules (each other root entry is listed here so nothing else
+  // turns up untracked); before 4.1.0 one line kept every record of this module out, the policy too.
+  const others = dexec(`ls -A ${DATA}`).split('\n').filter((x) => x && !['.git', '.gitignore', 'config'].includes(x));
+  const older = ignoreBefore.split('\n').filter((l) => !ROOT_RULES.includes(l.trim()))
+    .map((l) => (l.trim() === RECORDS[0] ? '**/com.operametrix.ignition.git/' : l)).filter((l) => l.trim() !== RECORDS[1])
+    .concat(others.map((x) => `/${x}`)).join('\n') + '\n';
+  fs.writeFileSync(path.join(E.STATE_DIR, 'older.gitignore'), older);
+  rsh(`docker cp ${path.join(E.STATE_DIR, 'older.gitignore')} ${E.CONTAINER}:/tmp/older.gitignore`);
+  dexec(`cp /tmp/older.gitignore ${DATA}/.gitignore && echo root > ${DATA}/${rootFile} && chown 2003:2003 ${DATA}/.gitignore ${DATA}/${rootFile}`);
+  cgit('.', `add -f .gitignore ${rootFile}`);
+  cgit('.', 'commit -q -m "an older repository"');
+  dexec(`rm -f ${DATA}/.git-module-root-denied ${DATA}/.git-module-policy-versioned ${DATA}/.git-module-legacy-migrated`);
+  // A resource of a type retired in 3.0.0, with what one could hold: a token in a header.
+  const RET = `${DATA}/config/resources/core/com.operametrix.ignition.git/git-trigger/regtest-${T}`;
+  asGw(`mkdir -p ${RET} && printf '{"headers":"Authorization: Bearer regtest-not-a-token"}' > ${RET}/config.json && printf '{"scope":"A","version":1,"files":["config.json"],"attributes":{}}' > ${RET}/resource.json`);
+  // A pre-8.3 SimpleORM row: an SSH key, in the internal database's legacy table.
+  rsh(`docker exec -u 0 ${E.CONTAINER} sh -c 'command -v sqlite3 >/dev/null || { apt-get update -qq >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends sqlite3 >/dev/null 2>&1; }'`);
+  const IDB = `${DATA}/db/config.idb`;
+  const sql = (s) => rsh(`docker exec -u 2003 ${E.CONTAINER} sqlite3 ${IDB} ${JSON.stringify(s)}`);
+  const table = sql("SELECT name FROM sqlite_master WHERE type='table' AND lower(name)='gitusersshkeyrecord'");
+  if (!table) throw new Error('no legacy GitUserSshKeyRecord table in ' + IDB);
+  const info = sql(`PRAGMA table_info(${table})`).split('\n').map((l) => l.split('|'));
+  const col = (n) => { const c = info.find((x) => x[1].toLowerCase() === n.toLowerCase()); if (!c) throw new Error(`no ${n} column in ${table}: ${info.map((x) => x[1])}`); return c[1]; };
+  const idCol = (info.find((x) => x[5] === '1') || [])[1];
+  const LID = 900000 + Math.floor(Math.random() * 90000);
+  const KEY_TEXT = `regtest-legacy-key-${T}`;
+  sql(`INSERT INTO ${table} (${idCol}, ${col('IgnitionUser')}, ${col('KeyName')}, ${col('SSHKey')}) VALUES (${LID}, 'admin', 'legacy-${T}', '${KEY_TEXT}')`);
+  // Changed while the gateway is down: only the start-up sweep can see it.
+  const offline = `config/regtest-offline-${T}.txt`;
+  fs.writeFileSync(path.join(E.STATE_DIR, 'offline.txt'), 'offline\n');
+  await bounce(() => rsh(`docker cp ${path.join(E.STATE_DIR, 'offline.txt')} ${E.CONTAINER}:${DATA}/${offline}`));
+  const up = startupAt();
+
+  await check('start-up sweep commits a change made while the gateway was down (10 s after start)', async () => {
+    const at = await until(async () => addedAt(offline), 60000, 2000);
+    // Before the first periodic sweep could (15 s, then the quiet period).
+    return pass(at && at - up >= -1000 && at - up < 14000, `committed ${at ? (at - up) / 1000 + ' s after startup()' : 'never'}`);
+  });
+
+  await check('denyRootOnce: an older repository gets the root rules, and a tracked data-root file is untracked', async () => {
+    const lines = fileIn('.gitignore').split('\n').map((l) => l.trim());
+    const tracked = cgit('.', `ls-files -- ${rootFile}`);
+    const msg = cgit('.', `log --format=%s -n 30`).split('\n').find((s) => /^Only config\/ is versioned by default \(\d+ data-root files untracked\)/.test(s));
+    const marker = dexec(`test -f ${DATA}/.git-module-root-denied && echo y || echo n`);
+    const ev = (await events()).find((e) => /^Only config\/ is versioned by default/.test(e.message || ''));
+    return pass(lines.includes('/*') && lines.includes('!/config/') && !tracked && fileIn(rootFile).trim() === 'root' && msg && marker === 'y' && ev,
+      `rules=${lines.includes('/*')} tracked=${!!tracked} commit=${msg} marker=${marker} event=${ev ? ev.message.slice(0, 80) : 'none'}`);
+  });
+
+  await check('versionPolicyOnce: the 3.10 records rule is rewritten so the Git policy is versioned', async () => {
+    const lines = fileIn('.gitignore').split('\n').map((l) => l.trim());
+    const msg = cgit('.', `log --format=%s -n 30`).split('\n').includes('Version the Git policy with the config');
+    const marker = dexec(`test -f ${DATA}/.git-module-policy-versioned && echo y || echo n`);
+    return pass(RECORDS.every((r) => lines.includes(r)) && !lines.includes('**/com.operametrix.ignition.git/') && msg && marker === 'y',
+      `records=${RECORDS.map((r) => lines.includes(r))} old=${lines.includes('**/com.operametrix.ignition.git/')} commit=${msg} marker=${marker}`);
+  });
+
+  await check('GitLegacyImporter: a pre-8.3 SSH key row becomes an encrypted credential resource and leaves its table', async () => {
+    const c = await until(async () => (await creds()).find((x) => x.type === 'SSH' && x.id === LID), 30000, 2000);
+    const res = fileIn(`config/resources/core/com.operametrix.ignition.git/git-user-ssh-key/${LID}/config.json`);
+    const left = sql(`SELECT COUNT(*) FROM ${table} WHERE ${idCol}=${LID}`);
+    const marker = dexec(`test -f ${DATA}/.git-module-legacy-migrated && echo y || echo n`);
+    if (c) await api('POST', '/credential-remove', { type: 'SSH', id: LID });
+    return pass(c && c.name === `legacy-${T}` && res && !res.includes(KEY_TEXT) && left === '0' && marker === 'y',
+      `credential=${JSON.stringify(c || null).slice(0, 120)} resource=${res.length}B plaintext=${res.includes(KEY_TEXT)} rows=${left} marker=${marker}`);
+  });
+
+  await check('RetiredResourceCleanup: a retired git-trigger resource is deleted at start', async () => {
+    const gone = await until(async () => dexec(`test -e ${RET} && echo y || echo n`) === 'n', 20000, 2000);
+    return pass(gone, gone ? '' : 'still on disk');
+  });
+
+  await check('credential check runs by itself 30 s after start', async () => {
+    const c = await until(async () => { const x = (await creds()).find((y) => y.type === 'HTTPS' && y.id === credId.writer); return x && x.check ? x : null; }, 90000, 3000);
+    const reach = c ? (c.check.reach || []).find((r) => r.target === 'Example_A') : null;
+    const after = c ? c.check.checkedAt - up : 0;
+    return pass(c && after >= 25000 && after < 120000 && reach && reach.read && reach.push, `checked ${c ? after / 1000 + ' s after startup()' : 'never'} reach=${JSON.stringify(reach)}`);
+  });
+
+  await check('credential check: its next (daily) run is scheduled', async () => {
+    // The check's own thread, from a thread dump: a run waiting in the queue parks it with a timeout
+    // (TIMED_WAITING); an empty queue parks it without one (WAITING). The one-day period itself is
+    // not measured.
+    await sleep(5000);
+    const since = rsh('date +%s');
+    // Single-quoted, so the container's shell expands the loop, not this host's.
+    rsh(`docker exec ${E.CONTAINER} sh -c 'for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = java ] && kill -3 \${d#/proc/}; done; true'`);
+    await sleep(3000);
+    const dump = rsh(`docker logs --since ${since} ${E.CONTAINER} 2>&1`).split('\n');
+    const at = dump.findIndex((l) => l.includes('"git-credential-check"'));
+    const state = at < 0 ? '' : (dump.slice(at, at + 3).find((l) => l.includes('java.lang.Thread.State:')) || '');
+    return pass(/TIMED_WAITING/.test(state), at < 0 ? `no git-credential-check thread in ${dump.length} dump lines` : state.trim());
+  });
+
+  // Back to how the repository was, apart from the commits.
+  fs.writeFileSync(path.join(E.STATE_DIR, 'older.gitignore'), ignoreBefore.endsWith('\n') ? ignoreBefore : ignoreBefore + '\n');
+  rsh(`docker cp ${path.join(E.STATE_DIR, 'older.gitignore')} ${E.CONTAINER}:/tmp/older.gitignore`);
+  // The auto-commit's sweep commits these.
+  dexec(`cp /tmp/older.gitignore ${DATA}/.gitignore && chown 2003:2003 ${DATA}/.gitignore && rm -f ${DATA}/${rootFile} ${DATA}/${offline} ${DATA}/config/regtest-sweep-${T}.txt`);
+}
+
 const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, CODE, api, plat, call, ok, check, pass, until, sleep, rsh, cgit,
   dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, ctx: () => ctx, setPhase: (p) => { phase = p; } });
+const designer = require('./designer.js')({ E, GW, SRV, BR, D, DATA, CODE, api, plat, call, ok, check, pass, until, sleep, rsh,
+  cgit, dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, setPhase: (p) => { phase = p; } });
 
 (async () => {
   await login();
   measureSkew();
-  const want = (E.ONLY || 'sep1,comb,sep2,sep3,audit,merged,modes').split(',');
+  const want = (E.ONLY || 'sep1,comb,sep2,sep3,audit,merged,modes,sync').split(',');
   if (!want.includes('sep1')) {
     // A re-run against a kept gateway: the credentials sep1 saved are still there.
     for (const c of (await api('GET', '/credentials')).json.credentials || []) {
@@ -1351,11 +1617,11 @@ const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, CODE, api, plat, call
       if (c.type === 'HTTPS' && /reader$/.test(c.label) && !credId.reader) credId.reader = c.id;
     }
   }
-  if (!E.RUNNER_TOKEN && !want.includes('sep1') && want.some((w) => w !== 'web')) {
+  if (!E.RUNNER_TOKEN && !want.includes('sep1') && want.some((w) => w !== 'web' && w !== 'designer')) {
     const t = await api('POST', '/runner', { enabled: true, generateToken: true });
     E.RUNNER_TOKEN = t.json.token;
   }
-  for (const [n, f] of [['sep1', sep1], ['comb', comb], ['sep2', sep2], ['sep3', sep3], ['audit', audit], ['merged', merged], ['modes', modes], ['sync', sync], ['web', web]]) {
+  for (const [n, f] of [['sep1', sep1], ['comb', comb], ['sep2', sep2], ['sep3', sep3], ['audit', audit], ['merged', merged], ['modes', modes], ['sync', sync], ['scheduled', scheduled], ['web', web], ['designer', designer]]) {
     if (want.includes(n)) {
       try { await f(); } catch (e) { rows.push({ phase: n, name: 'phase aborted', res: 'FAIL', detail: e.message.slice(0, 300) }); console.log('FAIL phase ' + n + ': ' + e.message); }
     }
