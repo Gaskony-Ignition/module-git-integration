@@ -132,7 +132,7 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
   sed -n '/^CA-BEGIN$/,/^CA-END$/p' <<<"$out" | sed '1d;$d' > "$ST/ca.crt"
   [ -s "$ST/ca.crt" ] || { echo "git servers failed: $out" >&2; exit 1; }
   # The test CA goes into the gateway JVM's truststore; the module install's restart loads it.
-  K=/usr/local/bin/ignition/lib/runtime/jre-nix
+  K=/usr/local/bin/ignition/lib/runtime/jre
   { echo "cat > /tmp/gitreg-$NAME/ca.pem <<'PEM'"; cat "$ST/ca.crt"; echo PEM
     echo "docker cp /tmp/gitreg-$NAME/ca.pem $CONTAINER:/tmp/gitreg-ca.pem && docker exec -u 0 $CONTAINER $K/bin/keytool -importcert -noprompt -alias gitreg-ca -file /tmp/gitreg-ca.pem -cacerts -storepass changeit"; } | hsh >/dev/null
   # A throwaway signing key stands in for GitHub's web-flow key: the gateway trusts it instead
@@ -147,6 +147,8 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
   else "$RIG" modl "$NAME" "$MODL" --project "$HERE/fixtures/Example_A" --project "$HERE/fixtures/Example_B"; fi
   # git inside the throwaway container, so the suite can stage states (dirty files, a lone master,
   # fetched branches) in the gateway's own repositories.
+  # The oci host's containers get no answer from the host's resolver; apt needs one.
+  [ -n "$LOCAL" ] || echo "docker exec -u 0 $CONTAINER sh -c 'echo nameserver 1.1.1.1 > /etc/resolv.conf'" | hsh >/dev/null
   echo "docker exec -u 0 $CONTAINER sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git >/dev/null 2>&1'" | hsh
 fi
 . "$ST/env"
