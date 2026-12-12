@@ -3,7 +3,7 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
-## [4.9.2] - 2026-12-10
+## [4.9.3] - 2026-12-12
 
 ### Security
 - Switching the gateway to a branch with no history in common with its own is refused, pointing to
@@ -23,6 +23,8 @@ upstream's; everything below is this fork.
 - The unused `getLocalBranches` RPC is removed; the Designer lists branches with `getLocalBranchInfo`.
 
 ### Fixed
+- Editing a credential on a gateway with deployment modes: a name typed straight after the drawer
+  opened was overwritten when the definition's reply arrived, so the rename saved the old name.
 - History's search box filters the commits (it ignored what was typed).
 - A project's saved tag, image and theme snapshots survive a Pull, branch switch, sync or Themes
   snapshot. Once a gateway project scan had seen the `tags/` folder, the next of these deleted it.

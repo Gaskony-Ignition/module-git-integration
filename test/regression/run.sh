@@ -33,7 +33,7 @@ ST=$HOME/.cache/rig/gitreg-$NAME; mkdir -p "$ST"; chmod 700 "$ST"
 if [ -n "$LOCAL" ]; then
   CONTAINER=gitreg-local
   hsh() { bash -s; }                       # commands for the gateway's host
-  LANIP=$(hostname -I | awk '{print $1}'); GW_URL=http://localhost:$LPORT; PORT=9480
+  GW_URL=http://localhost:$LPORT; PORT=9480
 else
   CONTAINER=rig-$NAME
   RIGNAME=
@@ -43,7 +43,7 @@ fi
 cleanup() {
   local rc=$?
   if [ -z "$KEEP" ]; then
-    echo "pkill -f 'gitserver[.]py $NAME-'; GNUPGHOME=/tmp/gitreg-$NAME/gnupg gpgconf --kill gpg-agent 2>/dev/null; rm -rf /tmp/gitreg-$NAME; true" | hsh >/dev/null 2>&1 || true
+    echo "docker rm -f -v gitreg-$NAME-srv gitreg-$NAME-sink; GNUPGHOME=/tmp/gitreg-$NAME/gnupg gpgconf --kill gpg-agent 2>/dev/null; rm -rf /tmp/gitreg-$NAME; true" | hsh >/dev/null 2>&1 || true
     if [ -n "$LOCAL" ]; then docker rm -f -v "$CONTAINER" >/dev/null 2>&1 || true; else "$RIG" down "$NAME" || true; fi
     rm -rf "$ST"
   else
@@ -112,7 +112,6 @@ else
   RIGNAME=$(cat "$HOME/.cache/rig/$NAME.rig")
   trap cleanup EXIT INT TERM
   [ "$RIGNAME" = oci ] || { echo "rig-$NAME is on $RIGNAME; rig mode needs the oci rig (or use --local)" >&2; exit 2; }
-  LANIP=$("$RIG" sh --rig oci "hostname -I | awk '{print \$1}'")
   SLOT=$("$RIG" sh --rig oci "docker inspect -f '{{index .Config.Labels \"rig.slot\"}}' $CONTAINER")
   GW_URL=http://127.0.0.1:812$SLOT   # the ssh forward `rig up` opened
   PORT=$((9400 + SLOT * 10))
@@ -125,10 +124,11 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
   printf 'W_PW=%s\nR_PW=%s\n' "$(openssl rand -hex 12)" "$(openssl rand -hex 12)" > "$ST/env"
   umask 022
   . "$ST/env"
-  out=$({ printf 'NAME=%q PORT=%q LANIP=%q W_PW=%q R_PW=%q\n' "$NAME" "$PORT" "$LANIP" "$W_PW" "$R_PW"
+  out=$({ printf 'NAME=%q PORT=%q W_PW=%q R_PW=%q\n' "$NAME" "$PORT" "$W_PW" "$R_PW"
           printf 'FIXTURES=%q\n' "$(tar -C "$HERE/fixtures" -cf - Example_A Example_B | base64 -w0)"
           printf 'GITSERVER=%q\n' "$(base64 -w0 < "$HERE/gitserver.py")"
           cat "$HERE/rig-servers.sh"; } | hsh) || { echo "git servers failed: $out" >&2; exit 1; }
+  grep '^BR=[0-9.]*$' <<<"$out" >> "$ST/env" || { echo "git servers failed: $out" >&2; exit 1; }
   sed -n '/^CA-BEGIN$/,/^CA-END$/p' <<<"$out" | sed '1d;$d' > "$ST/ca.crt"
   [ -s "$ST/ca.crt" ] || { echo "git servers failed: $out" >&2; exit 1; }
   # The test CA goes into the gateway JVM's truststore; the module install's restart loads it.
@@ -147,10 +147,12 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
   else "$RIG" modl "$NAME" "$MODL" --project "$HERE/fixtures/Example_A" --project "$HERE/fixtures/Example_B"; fi
   # git inside the throwaway container, so the suite can stage states (dirty files, a lone master,
   # fetched branches) in the gateway's own repositories.
+  # The oci host's containers get no answer from the host's resolver; apt needs one.
+  [ -n "$LOCAL" ] || echo "docker exec -u 0 $CONTAINER sh -c 'echo nameserver 1.1.1.1 > /etc/resolv.conf'" | hsh >/dev/null
   echo "docker exec -u 0 $CONTAINER sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git >/dev/null 2>&1'" | hsh
 fi
 . "$ST/env"
 
 export GW_URL GW_PASS RIG_TOOL="$RIG" RIG_NAME="$NAME" RIG_RIG="${RIGNAME:-}" CONTAINER LOCAL \
-  GIT_PORT=$PORT LANIP W_PW R_PW ONLY STATE_DIR="$ST" MODL_VERSION=$VER
+  GIT_PORT=$PORT BR W_PW R_PW ONLY STATE_DIR="$ST" MODL_VERSION=$VER
 node "$HERE/suite.js"

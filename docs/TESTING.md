@@ -1,7 +1,9 @@
 # Testing
 
-`./gradlew test` covers the pure logic (branches, layout, Git ignore, policy, URLs, paths) and the
-Designer's panels and actions. Everything that needs a running gateway is in the regression suite.
+`./gradlew test` runs the gateway's unit tests (branches, layout, Git ignore, policy, URLs, paths,
+sync and delivery records) and the Designer's panels and actions against a mocked RPC. Everything that
+needs a running gateway is in the regression suite. Unit tests are extra: no row of the action
+inventory below counts as covered by one, because a mock stands in for the thing the row names.
 
 ## Designer unit tests
 
@@ -38,9 +40,9 @@ test/regression/run.sh gitreg            # any free rig slot name
 
 `run.sh` schedules `rig-<name>` (or uses it if it is already up), installs
 `build/GitIntegration-<version>.modl` (or `$MODL`) with the neutral fixtures `Example_A` and
-`Example_B`, and on the rig host starts five smart-HTTP git servers over TLS on the docker
-bridge: `dev` and `prod` (users `writer` and `reader`; a reader cannot push), `untrusted`
-(a self-signed certificate), `redirect` (302 to `sink` on the rig's LAN address) and `sink`.
+`Example_B`, and starts five smart-HTTP git servers over TLS in two sidecar containers on the docker
+bridge (a rig gateway cannot reach its host; `run.sh` removes the sidecars on exit): `dev` and `prod` (users `writer` and `reader`; a reader cannot push), `untrusted`
+(a self-signed certificate), `redirect` (302 to `sink`, which is the second container) and `sink`.
 Their test CA goes into the gateway JVM's truststore. Every request is logged with the
 server and user, which is how the suite proves a credential reached only its own server.
 
@@ -61,8 +63,12 @@ key on the gateway's host, the gateway trusts it in place of GitHub's
 commits with it. It prints a PASS/FAIL
 table and exits 1 on any FAIL.
 
+The `web` phase is the only thing that clicks the page. Routes in it are used to set a check up or to
+read the result, never in place of the click: every check ends at the commit, file, git server request
+or record the click should have produced.
+
 The rig slot and the servers are always released. `--keep` leaves both up, and
-`--only comb,sep2` re-runs some phases against that state. The admin password is read with
+`--only comb,sep2` re-runs some phases against that state; `--only web` runs the page checks alone. The admin password is read with
 `rig pass` at run time; the server passwords are made per run and kept in
 `~/.cache/rig/gitreg-<name>/` (0700) until the run ends.
 

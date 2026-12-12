@@ -1,9 +1,9 @@
 // Git Integration regression checks, run by run.sh against one rig gateway. Phases run in order
-// (sep1 → comb → sep2 → sep3 → audit → merged → modes; ONLY=comma list picks some) and each check is one PASS/FAIL row.
+// (sep1 → comb → sep2 → sep3 → audit → merged → modes → sync; ONLY=comma list picks some) and each check is one PASS/FAIL row.
 // `web` (web.js, the Versioning page in a browser) and `designer` (designer.js, the real Designer) are
 // not in that list: run each alone on a fresh gateway.
 // Nor is `scheduled` (the module's timers and start-up migrations; it restarts this suite's gateway).
-// Env from run.sh: GW_URL GW_PASS CONTAINER LOCAL RIG_TOOL RIG_NAME RIG_RIG GIT_PORT LANIP W_PW R_PW STATE_DIR.
+// Env from run.sh: GW_URL GW_PASS CONTAINER LOCAL RIG_TOOL RIG_NAME RIG_RIG GIT_PORT BR W_PW R_PW STATE_DIR.
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
@@ -15,7 +15,7 @@ const E = process.env;
 const GW = E.GW_URL.replace(/\/+$/, '');
 const NAME = E.RIG_NAME;
 const PORT = +E.GIT_PORT;
-const BR = '172.17.0.1';
+const BR = E.BR;
 const SRV = { dev: `https://${BR}:${PORT}`, prod: `https://${BR}:${PORT + 1}`,
   untrusted: `https://${BR}:${PORT + 2}`, redirect: `https://${BR}:${PORT + 3}` };
 const D = `/tmp/gitreg-${NAME}`;
@@ -66,8 +66,11 @@ async function login() {
   if (browser) await browser.close().catch(() => {});
   browser = await chromium.launch();
   ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+  // The Create token page is on the git server, which a rig keeps on its own docker network; the check is the URL the
+  // button opens, so serve a stub for that path where this browser cannot reach the server.
+  if (!E.LOCAL) await ctx.route(`https://${BR}:${PORT}/settings/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'token page' }));
   const pg = await ctx.newPage();
-  await pg.goto(GW + '/web/home', { waitUntil: 'networkidle', timeout: 90000 });
+  await pg.goto(GW + '/web/home', { waitUntil: 'load', timeout: 90000 });
   const btn = pg.locator('text=Log In').first();
   await btn.waitFor({ state: 'visible', timeout: 30000 }); await pg.waitForTimeout(1500); await btn.click();
   const u = pg.locator('input').first(); await u.waitFor({ timeout: 30000 }); await u.fill('admin'); await u.press('Enter');
@@ -1209,6 +1212,11 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     // A kept gateway has earlier runs' commits on both sides: start level with the remote.
     await api('POST', '/config-fetch', {});
     await matchRemote();
+    // Match remote brings back what the remote's history holds, including the Prod policy override
+    // the modes phase committed and later removed. Left in place, every policy save after this phase
+    // (the web page's included) lands in that override, not in core.
+    const back = (await api('GET', '/status')).json.policy;
+    if (back.from && back.from !== 'core') await api('POST', '/mode-reset', { type: 'policy' });
     // The remote's policy (versioned) may still protect main from an earlier run.
     await setPolicy({});
     await sleep(4000);
