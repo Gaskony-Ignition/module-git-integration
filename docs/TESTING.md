@@ -63,9 +63,9 @@ key on the gateway's host, the gateway trusts it in place of GitHub's
 commits with it. It prints a PASS/FAIL
 table and exits 1 on any FAIL.
 
-The `web` phase is the only thing that clicks the page. Routes in it are used to set a check up or to
-read the result, never in place of the click: every check ends at the commit, file, git server request
-or record the click should have produced.
+The `web` phase is the only thing that clicks the page. Routes in it set a check up or read the
+result, never stand in for the click: every check ends at the commit, file, git server request or
+record the click should have produced.
 
 The rig slot and the servers are always released. `--keep` leaves both up, and
 `--only comb,sep2` re-runs some phases against that state; `--only web` runs the page checks alone. The admin password is read with
