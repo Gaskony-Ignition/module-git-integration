@@ -35,6 +35,11 @@
       "rule": "focus-ring-contrast",
       "within": "nav.main-nav",
       "reason": "Ignition 8.3.10 gateway chrome, verified 03/11/2026: the Platform icon rail (Home, Platform, Connections, Network, Services, Diagnostics) and side navigation (focus ring 1.00:1 to 1.20:1), all inside nav.main-nav. That includes the Versioning menu entry, which the platform draws for this module's page; the page content itself (.gitcfg) is not inside nav.main-nav."
+    },
+    {
+      "rule": "label-content-name-mismatch",
+      "match": "app-header-user-menu-button",
+      "reason": "Ignition 8.3.10 gateway chrome, verified 12/12/2026: the top header's signed-in user menu button. Platform-drawn; nothing in web-ui/src renders it, and the module's page mounts below the header."
     }
   ]
 }
