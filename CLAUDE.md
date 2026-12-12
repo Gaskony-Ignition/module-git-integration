@@ -7,8 +7,8 @@ resource types, manager classes and Designer popups.
 
 An Ignition 8.3 module: a Git client in the Designer (commit, push, pull,
 conflicts, branches, tag/theme/image snapshots) and versioning of the gateway
-**data directory** from Platform → System → Versioning (auto-commit, history,
-restore). Gaskony's fork of AXONE-IO and Operametrix's module.
+**data directory** from Platform → System → Versioning. Gaskony's fork of
+AXONE-IO and Operametrix's module.
 
 ## Build commands
 
@@ -16,7 +16,7 @@ restore). Gaskony's fork of AXONE-IO and Operametrix's module.
 rm -rf build/moduleContent && ./gradlew build   # -> build/GitIntegration-<ver>.modl
 ```
 
-Clear `build/moduleContent` first, or old jars ship too. Prettier violations fail webpack: run
+Clear `build/moduleContent` first or old jars ship. Prettier violations fail webpack: run
 `node_modules/.bin/prettier --write "src/**/*.{ts,tsx}"` in `web-ui/`.
 
 Tests: `./gradlew test` covers the pure branch, layout, Git ignore, policy and
@@ -67,14 +67,13 @@ No Vision client scope.
 - **`Radio` is a radio GROUP** (a `radios` array; a single `label`/`checked`
   blanks the page). `SelectInput` needs `values`, and its `onChange` hands back
   MUI's event — sweep every form in a browser before releasing.
-- **Ignition rewrites the JSON it imports** (no final newline, escaped
-  apostrophes, `"parent": ""`, reordered `files`), so git sees those files
-  modified with identical content. Count changes through `IgnitionReformat`,
-  never raw `Status`, or Pull refuses for ever.
+- **Ignition rewrites the JSON it imports** (final newline, apostrophes, `"parent"`,
+  `files` order), so git sees those files modified with identical content. Count changes through `IgnitionReformat`,
+  never raw `Status`, or Pull always refuses.
 - **Delivery is opt-in per project, only pulls in, and is only set from the
   Projects drawer** — never add a migration that writes one. Off refuses the
-  runner; `POST /delivery` keeps runner mode and sync record exclusive. See `docs/AUTOMATION.md`.
-- **Drawers render outside `.gitcfg`**: their body needs the `gitcfg` class.
+  runner; `POST /delivery` keeps runner mode and sync record exclusive (`docs/AUTOMATION.md`).
+- **Drawers render outside `.gitcfg`**: add `gitcfg` to their body.
 - **A release replaces the project folder but carries `.git` and
   `global-props/data.bin` across**, or it destroys the repository and the
   gateway's project properties.

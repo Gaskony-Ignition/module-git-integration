@@ -326,6 +326,26 @@ async function sep1() {
     const b = await api('POST', '/branch-checkout', { project: 'Example_A', branch: 'main' });
     return pass(/deleted there/.test(s.json.result || '') && b.json.ok, `sync: ${s.text.slice(0, 250)}; back to main: ${b.text.slice(0, 100)}`);
   });
+  await check('a project scan does not make the next import delete the tags snapshot', async () => {
+    const TAGS = '{"tags":[{"name":"snapTag","tagType":"AtomicTag","valueSource":"memory","dataType":"Int4","value":3}]}';
+    // Two branches that both carry the snapshot: only the import itself could take it away.
+    remoteCommit('dev', 'example-a', `git checkout -qb snap-a && mkdir -p tags && printf '%s' '${TAGS}' > tags/default.json && git add -A && git commit -qm "snap a"`, 'git push -q origin snap-a');
+    remoteCommit('dev', 'example-a', `git checkout -qb snap-b origin/snap-a && printf "def hello():\\n\\treturn 'snap-b'\\n" > ${CODE} && git commit -qam "snap b"`, 'git push -q origin snap-b');
+    // A sync fetches the new branches, as in 'switch branch refused against the followed branch'.
+    await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-pull', branch: 'main', intervalSeconds: 3600 });
+    await api('POST', '/sync-now', { project: 'Example_A' });
+    await api('POST', '/delivery', { project: 'Example_A', delivery: 'off' });
+    const a = await api('POST', '/branch-checkout', { project: 'Example_A', branch: 'origin/snap-a' });
+    const afterA = dexec(`test -f ${DATA}/projects/Example_A/tags/default.json && echo y || echo n`);
+    await scanProjects();
+    const b = await api('POST', '/branch-checkout', { project: 'Example_A', branch: 'origin/snap-b' });
+    await sleep(3000);
+    const afterB = dexec(`test -f ${DATA}/projects/Example_A/tags/default.json && echo y || echo n`);
+    const st = cgit('projects/Example_A', 'status --porcelain -- tags');
+    const back = await api('POST', '/branch-checkout', { project: 'Example_A', branch: 'main' });
+    return pass(a.json.ok && b.json.ok && afterA === 'y' && afterB === 'y' && st === '' && back.json.ok,
+      `snap-a ${a.text.slice(0, 80)} tags=${afterA}; snap-b ${b.text.slice(0, 80)} tags=${afterB} status=${JSON.stringify(st)}; main ${back.json.ok}`);
+  });
   await check("Sync — replace keeps or takes the project properties", async () => {
     const PROPS = `projects/Example_A/ignition/global-props/data.bin`;
     const fx = (n) => fs.readFileSync(path.join(__dirname, '../../gateway/src/test/resources/global-props', n)).toString('base64');

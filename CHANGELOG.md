@@ -24,6 +24,8 @@ upstream's; everything below is this fork.
 
 ### Fixed
 - History's search box filters the commits (it ignored what was typed).
+- A project's saved tag, image and theme snapshots survive a Pull, branch switch, sync or Themes
+  snapshot. Once a gateway project scan had seen the `tags/` folder, the next of these deleted it.
 - Pull and Import with Themes ticked imports the themes. Only themes kept the old way (a
   `<name>.css` file beside a folder) were imported; 8.3 themes, and what the Themes snapshot writes,
   are a folder only, and were silently skipped.

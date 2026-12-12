@@ -163,11 +163,46 @@ public class GitProjectManager {
 
             Set<Resource> resources = importFromFolder(projectDir, projectName);
             ResourceCollectionManifest projectManifest = loadProjectManifest(projectDir);
-            projectManager.createOrReplace(projectName, projectManifest, new ArrayList<>(resources));
+            // Once a project scan has seen the snapshot folders, replacing the project deletes
+            // them: they are not in the resources handed over. Put back what goes missing.
+            Path kept = Files.createTempDirectory("git-snapshots-");
+            try {
+                for (String dir : SNAPSHOT_DIRS) {
+                    File src = projectDir.resolve(dir).toFile();
+                    if (src.isDirectory()) {
+                        org.apache.commons.io.FileUtils.copyDirectory(src, kept.resolve(dir).toFile());
+                    }
+                }
+                projectManager.createOrReplace(projectName, projectManifest, new ArrayList<>(resources));
+                for (String dir : SNAPSHOT_DIRS) {
+                    restoreMissing(kept.resolve(dir), projectDir.resolve(dir));
+                }
+            } finally {
+                org.apache.commons.io.FileUtils.deleteQuietly(kept.toFile());
+            }
 
         } catch (ResourceCollectionInvalidException | ResourceCollectionImmutableException | IOException e) {
             logger.error("An error occurred while importing '" + projectName + "' project.", e);
             throw new RuntimeException(e);
+        }
+    }
+
+    /** Gateway-resource snapshots kept in a project folder; never project resources. */
+    private static final List<String> SNAPSHOT_DIRS = List.of("tags", "images", "themes");
+
+    /** Copies back every file under {@code from} that is no longer at the same place under {@code to}. */
+    private static void restoreMissing(Path from, Path to) throws IOException {
+        if (!Files.isDirectory(from)) {
+            return;
+        }
+        try (var walk = Files.walk(from)) {
+            for (Path f : (Iterable<Path>) walk.filter(Files::isRegularFile)::iterator) {
+                Path target = to.resolve(from.relativize(f).toString());
+                if (!Files.exists(target)) {
+                    Files.createDirectories(target.getParent());
+                    Files.copy(f, target);
+                }
+            }
         }
     }
 
