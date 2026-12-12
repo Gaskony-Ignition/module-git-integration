@@ -250,4 +250,22 @@ class GitActionManagerTest {
             assertThat(fx.dialogsSaying("origin   https://example.com/gw.git")).hasSize(1);
         }
     }
+
+    @Test
+    void credentialsThatCannotBeReadSaySoAndKeepTheListShown() throws Exception {
+        doThrow(new RuntimeException("gateway gone")).when(fx.rpc).listUserSshKeys(USER);
+        // The popup already open (a JDialog cannot be built headless): reopening it rereads the list.
+        com.operametrix.ignition.git.UserCredentialsPopup popup = mock(com.operametrix.ignition.git.UserCredentialsPopup.class);
+        java.lang.reflect.Field f = GitActionManager.class.getDeclaredField("userCredentialsPopup");
+        f.setAccessible(true);
+        f.set(null, popup);
+        try {
+            Edt.run(() -> GitActionManager.showCredentialsPopup(PROJECT, USER));
+            assertThat(fx.dialogsSaying("Could not read your credentials: gateway gone")).hasSize(1);
+            verify(popup, never()).setSshKeyData(any());
+            verify(popup, never()).setHttpsCredentialData(any());
+        } finally {
+            f.set(null, null);
+        }
+    }
 }

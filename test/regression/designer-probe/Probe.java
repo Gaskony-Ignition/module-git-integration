@@ -32,6 +32,7 @@ public final class Probe {
     public static void agentmain(String args, Instrumentation inst) { start(args); }
 
     private static final List<String> SEEN = new ArrayList<>();
+    private static final List<String> CLICKS = new ArrayList<>();
 
     private static void start(String args) {
         int port = args == null || args.isEmpty() ? 47999 : Integer.parseInt(args.trim());
@@ -42,6 +43,24 @@ public final class Probe {
                 synchronized (SEEN) { SEEN.add(title((Window) e.getSource())); }
             }
         }, AWTEvent.WINDOW_EVENT_MASK);
+        // Every mouse press the Designer receives and where it landed, so a test whose click had no
+        // effect can tell a click that never arrived from one that arrived and did nothing.
+        Toolkit.getDefaultToolkit().addAWTEventListener(e -> {
+            if (e.getID() == java.awt.event.MouseEvent.MOUSE_PRESSED) {
+                java.awt.event.MouseEvent m = (java.awt.event.MouseEvent) e;
+                Component c = m.getComponent();
+                Window w = c == null ? null : SwingUtilities.getWindowAncestor(c);
+                String text = c instanceof AbstractButton ? ((AbstractButton) c).getText() : "";
+                String tip = c instanceof JComponent ? ((JComponent) c).getToolTipText() : null;
+                String entry = System.currentTimeMillis() + " " + (w == null ? "?" : title(w)) + " | "
+                        + (c == null ? "?" : c.getClass().getSimpleName()) + " '" + text + "'"
+                        + (tip == null ? "" : " tip='" + tip + "'") + " @" + m.getXOnScreen() + "," + m.getYOnScreen();
+                synchronized (CLICKS) {
+                    CLICKS.add(entry);
+                    if (CLICKS.size() > 20) CLICKS.remove(0);
+                }
+            }
+        }, AWTEvent.MOUSE_EVENT_MASK);
         Thread t = new Thread(() -> serve(port), "dprobe");
         t.setDaemon(true);
         t.start();
@@ -77,6 +96,13 @@ public final class Probe {
         String cmd = a[0];
         if (cmd.equals("ping")) return "{\"ok\":true}";
         if (cmd.equals("pixels")) return pixels(a);
+        if (cmd.equals("clicks")) {
+            synchronized (CLICKS) {
+                StringBuilder b = new StringBuilder("[");
+                for (int i = 0; i < CLICKS.size(); i++) b.append(i == 0 ? "" : ",").append(q(CLICKS.get(i)));
+                return b.append("]").toString();
+            }
+        }
         if (cmd.equals("seen")) {
             // titles of every window opened since the last "seen"; reading clears the list
             synchronized (SEEN) {

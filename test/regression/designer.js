@@ -303,8 +303,16 @@ module.exports = (h) => {
   const stop = E.DZ_STOP ? new RegExp(E.DZ_STOP) : null;
   const dz = async (name, fn) => {
     if (only && !only.test(name)) return;
+    // On a failure, the last mouse presses the Designer received (where each landed), from the probe.
+    const lastClicks = () => { try { return ' clicks=' + JSON.stringify(probe('clicks').slice(-5)); } catch (e) { return ''; } };
     await check(name, async () => {
-      try { return await fn(); } finally {
+      try {
+        const r = await fn();
+        return r && !r.pass ? { ...r, detail: (r.detail || '') + lastClicks() } : r;
+      } catch (e) {
+        e.message += lastClicks();
+        throw e;
+      } finally {
         // A check that failed half way leaves its dialogs open; the next one starts clean.
         for (const w of windows()) if (w.title && w.title !== mainTitle && !/Ignition Designer$/.test(w.title)) closeWin(w.title);
       }
@@ -676,7 +684,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       dexec(`rm -rf '${DATA}/projects/${PL}/themes'`);
       await press(MAIN(), 'Themes', { cls: '^JButton ' });
       const wrote = await until(async () => (exists(PL, `themes/${theme}/index.css`) ? true : null), 30000, 1000);
-      return pass(wrote, dexec(`ls -R '${DATA}/projects/${PL}/themes' 2>&1 | head -5`));
+      // On a miss, whether the Designer showed anything (an error, a progress dialog left up).
+      const seen = wrote ? '' : ` theme=${theme} windows=${JSON.stringify(windows().map((w) => w.title))}`;
+      return pass(wrote, dexec(`ls -R '${DATA}/projects/${PL}/themes' 2>&1 | head -5`) + seen);
     });
 
     await dz('Commit panel › Tags snapshots the gateway tag providers into the project', async () => {
@@ -944,12 +954,14 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       const THEME = `dz-theme-${RUN}`;
       const IMG = `dz-${RUN}`;
       const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-      const remoteHead = remoteCommit('dev', RL, `mkdir -p tags themes/${THEME} images/${IMG}
+      // Builtin/icons/24 is already in the store: a pull must import into a folder that exists.
+      const remoteHead = remoteCommit('dev', RL, `mkdir -p tags themes/${THEME} images/${IMG} images/Builtin/icons/24
 printf '%s' '{"tags":[{"name":"${TAG}","tagType":"AtomicTag","valueSource":"memory","dataType":"Int4","value":7}]}' > tags/default.json
 for f in resource.json config.json index.css variables.css; do printf '/* dz */\\n' > themes/${THEME}/$f; done
 printf '%s' '{"scope":"A","version":1,"restricted":false,"overridable":true,"files":["config.json","index.css","variables.css"],"attributes":{}}' > themes/${THEME}/resource.json
 printf '%s' '{}' > themes/${THEME}/config.json
 echo ${png} | base64 -d > images/${IMG}/dz.png
+echo ${png} | base64 -d > images/Builtin/icons/24/${IMG}-in.png
 git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await openPull();
       await choose(PS, 0, '^origin$');
@@ -963,8 +975,9 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const tagged = dexec(`grep -rl '${TAG}' ${DATA}/config/resources/core/ignition/tag-definition 2>/dev/null | head -1`);
       const themed = dexec(`ls -d ${DATA}/config/resources/core/com.inductiveautomation.perspective/themes/${THEME} 2>/dev/null || true`);
       const imaged = dexec(`find ${DATA}/config/resources/core/ignition/images -path '*${IMG}*' 2>/dev/null | head -1`);
-      return pass(merged && exists(PL, 'dz-fetched.txt') && tagged && themed && imaged,
-        `merged=${merged} tag=${tagged} theme=${themed} image=${imaged}`);
+      const intoExisting = dexec(`find ${DATA}/config/resources/core/ignition/images -name '${IMG}-in.png*' 2>/dev/null | head -1`);
+      return pass(merged && exists(PL, 'dz-fetched.txt') && tagged && themed && imaged && intoExisting,
+        `merged=${merged} tag=${tagged} theme=${themed} image=${imaged} existing-folder=${intoExisting}`);
     });
 
     // Merge conflicts. Each round makes the local and remote branches change the same two files.
@@ -1116,9 +1129,12 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       remoteCommit('dev', RL, 'echo r > dz-remote.txt && git add dz-remote.txt && git commit -qm "dz remote branch"', 'git push -q origin HEAD:dz-remote');
       await openBranches();
       const before = !!remoteItem(/dz-remote/);
+      const n = logLines().length;
       click(...centre(refreshButtons()[1]));
       const after = await waitFor(() => remoteItem(/origin\/dz-remote/), 30000, 'origin/dz-remote').catch(() => null);
-      return pass(!before && after && gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote'), `before=${before} after=${!!after}`);
+      // On a miss: did the fetch reach the git server, did the gateway get the ref, what was on screen.
+      const seen = after ? '' : ` fetches=${newLog(n).length} ref=${!!gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote')} windows=${JSON.stringify(windows().map((w) => w.title))}`;
+      return pass(!before && after && gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote'), `before=${before} after=${!!after}${seen}`);
     });
     await dz('Branch popup › remote Checkout (row menu) checks out a tracking branch', async () => {
       await openBranches();

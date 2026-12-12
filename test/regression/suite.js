@@ -104,7 +104,7 @@ async function check(name, fn) {
     const out = await fn();
     res = out === true || (out && out.pass) ? 'PASS' : 'FAIL';
     detail = out && out.detail ? out.detail : (out === true ? '' : JSON.stringify(out).slice(0, 300));
-  } catch (e) { res = 'FAIL'; detail = 'error: ' + e.message.slice(0, 300); }
+  } catch (e) { res = 'FAIL'; detail = 'error: ' + e.message.slice(0, 1500); }
   rows.push({ phase, name, res, detail });
   console.log(`${res}  [${phase}] ${name}${res === 'FAIL' ? '  — ' + detail : ''}`);
 }

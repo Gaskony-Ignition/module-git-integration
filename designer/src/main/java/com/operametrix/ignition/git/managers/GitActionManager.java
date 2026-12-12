@@ -423,6 +423,10 @@ public class GitActionManager {
     private static void refreshUserCredentialsPopup(String userName) {
         if (userCredentialsPopup == null) return;
         Dataset[] creds = readCredentials(userName);
+        if (creds[0] == null && creds[1] == null) {
+            // The read failed (and said so): keep the list on screen rather than blank it.
+            return;
+        }
         userCredentialsPopup.setSshKeyData(creds[0]);
         userCredentialsPopup.setHttpsCredentialData(creds[1]);
     }
@@ -433,7 +437,9 @@ public class GitActionManager {
             return offEdt("Reading credentials", () -> new Dataset[] {
                     rpc.listUserSshKeys(userName), rpc.listUserHttpsCredentials(userName)});
         } catch (Exception e) {
+            // Shown: an empty list with no word why reads as "you have no credentials".
             logger.error("Error reading credentials", e);
+            ErrorUtil.showError("Could not read your credentials: " + e.getMessage(), e);
             return new Dataset[] {null, null};
         }
     }

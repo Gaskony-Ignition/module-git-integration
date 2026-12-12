@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -48,6 +49,28 @@ class DesignerHookTest {
         }
         assertThat(fx.rpcOnEdt).as("RPCs made on the EDT").isEmpty();
         assertThat(fx.dialogsOffEdt).as("dialogs shown off the EDT").isEmpty();
+    }
+
+    /** Fires the frame-visibility poll, which regroups Commit and History with the Project Browser. */
+    private void regroup(String activeFrame) {
+        doReturn(mock(com.jidesoft.docking.DockableFrame.class)).when(started.docking).getFrame("Project Browser");
+        doReturn(activeFrame).when(started.docking).getActiveFrameKey();
+        Edt.run(() -> started.hook.panelVisibilityTimer.getActionListeners()[0].actionPerformed(null));
+    }
+
+    @Test
+    void regroupingKeepsTheCommitTabTheUserPicked() throws Exception {
+        regroup("Commit");
+        // Past the 2 s grouping timer startup set going, which must leave the choice alone too.
+        Thread.sleep(2500);
+        Edt.run(() -> { });
+        verify(started.docking, never()).activateFrame("Project Browser");
+    }
+
+    @Test
+    void regroupingBringsTheProjectBrowserForwardOtherwise() {
+        regroup("Project Browser");
+        verify(started.docking).activateFrame("Project Browser");
     }
 
     @Test

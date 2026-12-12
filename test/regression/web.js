@@ -1380,10 +1380,14 @@ with zipfile.ZipFile(out, 'w') as z:
       const onTab = await tabSelected('Git ignore');
       await open('Gateway history');
       await pg.locator('.gitcfg-ignored-notice summary').click();
+      const acked = pg.waitForResponse((r) => r.url().includes('/ignored-changes-ack'), { timeout: 15000 }).then((r) => r.status(), () => 'no request');
       await button('Dismiss').click();
+      const ackStatus = await acked;
       const gone = await until(async () => (await api('GET', '/ignored-changes')).json.count === 0, 20000);
+      // On a miss: whether the click reached the gateway, and what is still listed (with change times).
+      const left = gone ? [] : ((await api('GET', '/ignored-changes')).json.items || []).map((i) => `${i.resource}@${i.time} by ${i.actor}`);
       await api('POST', '/ignore', { exclude: [], include: [HOL(name)] });
-      return pass(listed && onTab && gone, `listed=${listed} tab=${onTab} dismissed=${gone}`);
+      return pass(listed && onTab && gone, `listed=${listed} tab=${onTab} ack=${ackStatus} dismissed=${gone} left=${JSON.stringify(left)}`);
     });
 
     // ── Logs ──

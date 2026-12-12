@@ -43,6 +43,10 @@ fi
 cleanup() {
   local rc=$?
   if [ -z "$KEEP" ]; then
+    # A failed run's gateway log outlives the gateway, for the cause of a miss the suite only saw the effect of.
+    if [ "$rc" -ne 0 ] && [ -n "$LOCAL" ]; then
+      docker logs "$CONTAINER" > "${TMPDIR:-/tmp}/gitreg-$NAME-gateway-$(date +%Y%m%d-%H%M%S).log" 2>&1 || true
+    fi
     echo "docker rm -f -v gitreg-$NAME-srv gitreg-$NAME-sink; GNUPGHOME=/tmp/gitreg-$NAME/gnupg gpgconf --kill gpg-agent 2>/dev/null; rm -rf /tmp/gitreg-$NAME; true" | hsh >/dev/null 2>&1 || true
     if [ -n "$LOCAL" ]; then docker rm -f -v "$CONTAINER" >/dev/null 2>&1 || true; else "$RIG" down "$NAME" || true; fi
     rm -rf "$ST"

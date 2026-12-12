@@ -42,6 +42,11 @@ upstream's; everything below is this fork.
   secret fields back to their saved values, so a click on Referenced could be undone.
 - Manage Remotes in the Designer says so when it cannot reload the list after Add, Edit or Remove,
   instead of staying on the form.
+- Pull and Import with Images ticked imports images inside a folder the gateway's image store
+  already has (`Builtin/icons/24`, say). Creating that folder again failed, and every image under it
+  was skipped.
+- Clicking the Commit or History tab in the first two seconds after a project opens or is
+  initialised keeps that tab; the Project Browser was brought back in front of it.
 - Remove remote works after Delete versioning kept the remote (it failed with "Config versioning is
   not initialised").
 - Pull on the Versioning page merges into the checked-out branch. When that branch's push target had

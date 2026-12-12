@@ -443,7 +443,7 @@ public class DesignerHook extends AbstractDesignerModuleHook {
                 dockingManager.moveFrame(historyFrame.getKey(), PROJECT_BROWSER_KEY);
             }
             if (projectBrowser != null) {
-                dockingManager.activateFrame(PROJECT_BROWSER_KEY);
+                keepUsersTab(dockingManager);
             }
         });
         dockTimer.setRepeats(false);
@@ -598,6 +598,18 @@ public class DesignerHook extends AbstractDesignerModuleHook {
             }
         }
         if (projectBrowser != null) {
+            keepUsersTab(dm);
+        }
+    }
+
+    /**
+     * Bring the Project Browser forward after grouping, unless the user has already picked Commit
+     * or History: these run a second or two after Init, and a click on the tab in that time was
+     * otherwise undone.
+     */
+    private void keepUsersTab(DockingManager dm) {
+        String active = dm.getActiveFrameKey();
+        if (!"Commit".equals(active) && !"History".equals(active)) {
             dm.activateFrame(PROJECT_BROWSER_KEY);
         }
     }

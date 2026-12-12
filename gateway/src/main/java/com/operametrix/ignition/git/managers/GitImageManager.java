@@ -108,7 +108,12 @@ public class GitImageManager {
 
     protected static void uploadFolder(File dir, String path) {
         try {
-            getContext().getImageManager().insertImageFolder(dir.getName(), path.equals("") ? null : path);
+            // A pull re-imports folders the store already holds; inserting one again throws,
+            // and the files under it would then never be imported.
+            ImageManager manager = getContext().getImageManager();
+            if (!folderExists(manager, path, path + dir.getName())) {
+                manager.insertImageFolder(dir.getName(), path.equals("") ? null : path);
+            }
             File[] files = dir.listFiles();
             if (files != null) {
                 for (File file : files) {
@@ -122,6 +127,16 @@ public class GitImageManager {
         } catch (Exception ex) {
             logger.error(ex.getMessage(), ex);
         }
+    }
+
+    private static boolean folderExists(ImageManager manager, String parent, String folder) {
+        String listing = parent.endsWith("/") ? parent.substring(0, parent.length() - 1) : parent;
+        for (ImageResource entry : manager.getImages(listing)) {
+            if (entry.format() == null && entry.path().getPath().toString().equals(folder)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
