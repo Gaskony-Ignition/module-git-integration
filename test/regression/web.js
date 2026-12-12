@@ -349,7 +349,13 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await until(async () => (await pg.locator('#cfg-uri-input').inputValue()) !== '', 15000, 500);
       await pg.getByLabel('Referenced', { exact: true }).check();
       await pg.locator('#cfg-provider-input').fill('web-files');
-      await pg.getByRole('option', { name: 'web-files', exact: true }).first().click();
+      await pg.getByRole('option', { name: 'web-files', exact: true }).first().click({ timeout: 15000 }).catch(async (e) => {
+        // What the form showed instead, so a failure names its cause.
+        const referenced = await pg.getByLabel('Referenced', { exact: true }).isChecked().catch(() => 'gone');
+        const input = await pg.locator('#cfg-provider-input').inputValue().catch(() => 'gone');
+        const options = await pg.getByRole('option').allInnerTexts().catch(() => []);
+        throw new Error(`no web-files option: referenced=${referenced} input=${JSON.stringify(input)} options=${JSON.stringify(options)} (${e.message.split('\n')[0]})`);
+      });
       await pg.locator('#cfg-secretname-input').fill('web-writer');
       await pg.getByRole('option', { name: 'web-writer', exact: true }).first().click();
       await button('Save Changes').click();

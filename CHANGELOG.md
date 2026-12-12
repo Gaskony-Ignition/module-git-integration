@@ -35,6 +35,11 @@ upstream's; everything below is this fork.
   is now deepened.
 - The Remote tab's Embedded / Referenced choice changes how the token is stored (picking Referenced
   did nothing), and Cancel puts back a username or secret field that was hidden at the time.
+- The Remote tab keeps what you have changed while the page refreshes in the background. With
+  changes waiting to be committed it reloaded the remote every few seconds, and each reload put the
+  secret fields back to their saved values, so a click on Referenced could be undone.
+- Manage Remotes in the Designer says so when it cannot reload the list after Add, Edit or Remove,
+  instead of staying on the form.
 - Remove remote works after Delete versioning kept the remote (it failed with "Config versioning is
   not initialised").
 - Pull on the Versioning page merges into the checked-out branch. When that branch's push target had

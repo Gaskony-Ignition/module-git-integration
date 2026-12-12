@@ -561,7 +561,9 @@ public class GitActionManager {
                             setSavedCredentials(fresh[0], fresh[1]);
                             setData(freshRemotes);
                         } catch (Exception e) {
+                            // Shown, or the dialog keeps an out-of-date list with no word why.
                             logger.error("Error refreshing remotes", e);
+                            ErrorUtil.showError("Could not reload the remotes: " + e.getMessage(), e);
                         }
                     }
 

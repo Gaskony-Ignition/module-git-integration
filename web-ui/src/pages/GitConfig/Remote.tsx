@@ -1,5 +1,5 @@
 import React from "react";
-import { useFormContext } from "react-hook-form";
+import { useFormContext, useFormState } from "react-hook-form";
 import {
   Button,
   Card,
@@ -65,7 +65,10 @@ const payload = (c: { [k: string]: unknown }) => ({
 });
 
 const RemoteForm = () => {
-  const { watch, setValue, getValues, resetField } = useFormContext();
+  const { watch, setValue, getValues, resetField, getFieldState } =
+    useFormContext();
+  // Subscribes to dirtyFields, which getFieldState(...).isDirty reads.
+  useFormState();
   const collection: string = watch("collection") || "core";
   const uri: string = watch(n + "uri") || "";
   const mode: string = watch(n + "mode") || "inline";
@@ -92,13 +95,15 @@ const RemoteForm = () => {
   // set as the fields' saved values, so loading a definition does not count as an edit.
   React.useEffect(() => {
     if (!d || (def && def.collection !== collection)) return;
-    const saved = (name: string, v: string) =>
-      resetField(n + name, { defaultValue: v });
+    // The definition also carries the pending-commit countdown, so it is refetched while the user
+    // edits: never overwrite a field they have changed (a click on Referenced was undone).
+    const saved = (name: string, v: string | boolean) => {
+      if (!getFieldState(n + name).isDirty)
+        resetField(n + name, { defaultValue: v });
+    };
     saved("mode", d.secretMode || "inline");
     saved("username", d.username || "");
-    resetField(n + "customUser", {
-      defaultValue: !!d.username && d.username !== DEFAULT_USER,
-    });
+    saved("customUser", !!d.username && d.username !== DEFAULT_USER);
     saved("password", "");
     saved("key", "");
     saved("provider", "");

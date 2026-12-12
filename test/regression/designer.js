@@ -826,7 +826,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     await dz('Remotes › Add Remote (+) saves the remote with the credential picked', async () => {
       await addRemote('origin', URL1);
       const listed = await waitFor(() => remotesTable() && remotesTable().rows.some((r) => r.cells[0] === 'origin'), 15000, 'origin row').catch(() => false);
-      return pass(listed && gq(PL, 'remote get-url origin') === URL1, `url=${gq(PL, 'remote get-url origin')} listed=${listed}`);
+      // On a miss, what the dialog showed instead: the list's rows, or the form still up, and any other window.
+      const seen = listed ? '' : ` table=${JSON.stringify(remotesTable() && remotesTable().rows.map((r) => r.cells))} windows=${JSON.stringify(windows().map((w) => w.title))}`;
+      return pass(listed && gq(PL, 'remote get-url origin') === URL1, `url=${gq(PL, 'remote get-url origin')} listed=${listed}${seen}`);
     });
 
     // The credential it keeps is proved by the push below, which goes through as writer.
