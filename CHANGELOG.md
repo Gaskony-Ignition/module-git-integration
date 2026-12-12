@@ -47,6 +47,9 @@ upstream's; everything below is this fork.
   was skipped.
 - Clicking the Commit or History tab in the first two seconds after a project opens or is
   initialised keeps that tab; the Project Browser was brought back in front of it.
+- The Themes snapshot works on a project with no session props of its own, taking the default
+  theme Perspective uses for it (light-cool). It refused with "No Perspective session properties
+  found", although the Designer adds those only sometimes.
 - Remove remote works after Delete versioning kept the remote (it failed with "Config versioning is
   not initialised").
 - Pull on the Versioning page merges into the checked-out branch. When that branch's push target had

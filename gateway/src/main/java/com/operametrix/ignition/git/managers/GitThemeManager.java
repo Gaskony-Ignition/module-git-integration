@@ -75,17 +75,16 @@ public class GitThemeManager {
         Path sessionPropsPath = projectFolderPath.resolve("com.inductiveautomation.perspective")
                 .resolve("session-props")
                 .resolve("props.json");
-        if (!Files.exists(sessionPropsPath)) {
-            throw new RuntimeException("No Perspective session properties found for this project — "
-                    + "nothing to snapshot for themes.");
-        }
-
-        String theme;
+        // 8.3 ships light-cool/light-warm/dark-cool/dark-warm; "light" is gone. A project with no
+        // session props of its own (the Designer only sometimes adds them) runs on the default
+        // theme, the same as session props that name none.
+        String theme = "light-cool";
         try {
-            String content = Files.readString(sessionPropsPath);
-            JsonObject json = new Gson().fromJson(content, JsonObject.class);
-            // 8.3 ships light-cool/light-warm/dark-cool/dark-warm; "light" is gone.
-            theme = JsonUtilities.readString(json, "props.theme", "light-cool");
+            if (Files.exists(sessionPropsPath)) {
+                String content = Files.readString(sessionPropsPath);
+                JsonObject json = new Gson().fromJson(content, JsonObject.class);
+                theme = JsonUtilities.readString(json, "props.theme", "light-cool");
+            }
         } catch (IOException e) {
             throw new RuntimeException("Failed to read Perspective session properties: "
                     + e.getMessage(), e);
