@@ -40,6 +40,7 @@ import com.operametrix.ignition.git.managers.RepoHardening;
 import com.operametrix.ignition.git.managers.SafePaths;
 import com.operametrix.ignition.git.managers.LayoutSwitch;
 import com.operametrix.ignition.git.managers.LogSearch;
+import com.operametrix.ignition.git.managers.ViewDiff;
 import com.operametrix.ignition.git.managers.MasterRename;
 import com.operametrix.ignition.git.managers.PullGuard;
 import com.operametrix.ignition.git.managers.RepoLocator;
@@ -1731,19 +1732,25 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 // toRepoPath refuses a path outside the project (a leading /) in Combined.
                 List<String> d = GitManager.getCommitFileDiffContent(repo.root(), hash,
                         repo.toRepoPath(SafePaths.repoPath(path)));
-                JsonObject o = new JsonObject();
-                o.addProperty("old", d.get(0));
-                o.addProperty("new", d.get(1));
-                return o.toString();
+                return fileDiffJson(path, d.get(0), d.get(1));
             }
             List<String> diff = DataDirGitManager.fileDiff(hash, path);
-            JsonObject o = new JsonObject();
-            o.addProperty("old", diff.size() > 0 ? diff.get(0) : "");
-            o.addProperty("new", diff.size() > 1 ? diff.get(1) : "");
-            return o.toString();
+            return fileDiffJson(path, diff.size() > 0 ? diff.get(0) : "", diff.size() > 1 ? diff.get(1) : "");
         } catch (Exception e) {
             return error(resp, e);
         }
+    }
+
+    // old and new text; a Perspective view also gets components, its change by component.
+    private static String fileDiffJson(String path, String oldText, String newText) {
+        JsonObject o = new JsonObject();
+        o.addProperty("old", oldText);
+        o.addProperty("new", newText);
+        List<ViewDiff.Component> components = ViewDiff.isView(path) ? ViewDiff.compare(oldText, newText) : null;
+        if (components != null) {
+            o.add("components", ViewDiff.toJson(components));
+        }
+        return o.toString();
     }
 
     private Object handleGetRemote(RequestContext req, HttpServletResponse resp) {

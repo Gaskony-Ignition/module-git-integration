@@ -134,6 +134,25 @@ const fileIn = (rel) => dexec(`cat ${DATA}/${rel} 2>/dev/null || true`);
 const asGw = (cmd) => rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c ${JSON.stringify(cmd)}`);
 const shasOf = async (query) => (await api('GET', '/log-search?' + query)).json.shas || [];
 const ls = {};
+// The fixtures' Main view, edited as the Designer would save it: the Title label's text changed
+// and given a position, a label added. Answers the original bytes (base64), for a restore.
+const VIEW = 'com.inductiveautomation.perspective/views/Main/view.json';
+function editView(rel, text) {
+  const orig = dexec(`base64 -w0 ${DATA}/${rel}`);
+  const v = JSON.parse(Buffer.from(orig, 'base64').toString());
+  v.root.children[0].props.text = text;
+  v.root.children[0].position = { basis: '40px' };
+  v.root.children.push({ type: 'ia.display.label', meta: { name: 'DiffAdded' }, position: { basis: '20px' }, props: { text: 'added' } });
+  writeIn(rel, JSON.stringify(v, null, 2) + '\n');
+  return orig;
+}
+const writeB64 = (rel, b64) => asGw(`echo ${b64} | base64 -d > ${DATA}/${rel}`);
+const writeIn = (rel, text) => writeB64(rel, Buffer.from(text).toString('base64'));
+// What /file-diff must answer for editView's change.
+const viewWant = (was, text) => JSON.stringify([
+  { path: 'root/Title', type: 'ia.display.label', change: 'changed', values: [
+    { key: 'position.basis', old: null, new: '40px' }, { key: 'props.text', old: was, new: text }] },
+  { path: 'root/DiffAdded', type: 'ia.display.label', change: 'added', values: [] }]);
 const CODE = 'ignition/script-python/util/code.py';
 async function scanProjects() { await plat('POST', '/scan/projects'); await sleep(3000); }
 async function events() { return (await api('GET', '/events')).json.log || []; }
@@ -347,6 +366,26 @@ async function sep1() {
     return pass(h[0] && h[0].hash === ls.b && h[1] && h[1].hash === ls.a && JSON.stringify(paths) === '["ls-one/data.txt","ls-two/data.txt"]'
       && f.commit && f.commit.sha === ls.b && /^second lookup/.test(f.commit.message) && (d.old || '').trim() === 'one' && (d.new || '').trim() === 'one more',
     `history=${h.slice(0, 2).map((c) => c.hash).join(',')} files=${paths.join(',')} commit=${JSON.stringify(f.commit)} diff=${JSON.stringify(d)}`);
+  });
+  await check('file-diff of a view.json lists the components changed and added, with each value (project, Separate)', async () => {
+    const R = 'projects/Example_B';
+    const was = JSON.parse(fileIn(`${R}/${VIEW}`)).root.children[0].props.text;
+    const orig = editView(`${R}/${VIEW}`, 'view diff sep');
+    cgit(R, `add ${VIEW}`);
+    cgit(R, 'commit -qm "view diff"');
+    const c = cgit(R, 'rev-parse HEAD');
+    writeIn(`${R}/${VIEW}`, '{ "root": not json');
+    cgit(R, `commit -qm "broken view" -- ${VIEW}`);
+    const c2 = cgit(R, 'rev-parse HEAD');
+    const d = (await api('GET', `/file-diff?project=Example_B&hash=${c}&path=${q(VIEW)}`)).json;
+    const bad = (await api('GET', `/file-diff?project=Example_B&hash=${c2}&path=${q(VIEW)}`)).json;
+    const txt = (await api('GET', `/file-diff?project=Example_B&hash=${ls.b}&path=${q('ls-one/data.txt')}`)).json;
+    cgit(R, `reset -q --keep ${ls.b}`);
+    const back = dexec(`base64 -w0 ${DATA}/${R}/${VIEW}`) === orig;
+    const want = viewWant(was, 'view diff sep');
+    return pass(JSON.stringify(d.components) === want && /view diff sep/.test(d.new) && !('components' in bad) && /not json/.test(bad.new)
+      && !('components' in txt) && (txt.new || '').trim() === 'one more' && back,
+    `components=${JSON.stringify(d.components)} want ${want}; broken has components=${'components' in bad}; text file has components=${'components' in txt}; restored=${back}`);
   });
   await check('Sync — pull brings a remote commit in', async () => {
     const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-pull', branch: 'main', intervalSeconds: 3600 });
@@ -641,6 +680,20 @@ async function comb() {
     return pass(JSON.stringify(res) === JSON.stringify([both, cA]) && prefix.length === 0 && JSON.stringify(files) === '["lsc/data.txt"]'
       && (d.old || '').trim() === 'a' && (d.new || '').trim() === 'a2' && out.status === 400 && h[0] === both && h[1] === cA && !h.includes(cB),
     `resource=${JSON.stringify(res)} want [${both},${cA}] prefix=${prefix.length} files=${JSON.stringify(files)} diff=${JSON.stringify(d)} outside=${out.status} history=${h.join(',')}`);
+  });
+  await check('file-diff of a view.json lists its components with ?project= and on the gateway repository (Combined)', async () => {
+    const rel = `projects/Example_A/${VIEW}`;
+    const was = JSON.parse(fileIn(rel)).root.children[0].props.text;
+    const orig = editView(rel, 'view diff comb');
+    cgit('.', `commit -q -m "view diff comb" --only ${rel}`);
+    const c = cgit('.', 'rev-parse HEAD');
+    const p = (await api('GET', `/file-diff?project=Example_A&hash=${c}&path=${q(VIEW)}`)).json;
+    const g = (await api('GET', `/file-diff?hash=${c}&path=${q(rel)}`)).json;
+    writeB64(rel, orig);
+    cgit('.', `commit -q -m "view diff comb undone" --only ${rel}`);
+    const want = viewWant(was, 'view diff comb');
+    return pass(JSON.stringify(p.components) === want && JSON.stringify(g.components) === want && dexec(`base64 -w0 ${DATA}/${rel}`) === orig,
+      `project=${JSON.stringify(p.components)} gateway=${JSON.stringify(g.components)} want ${want}`);
   });
   await check('push the gateway repository main → main', async () => {
     const p = await api('POST', '/push', {});
