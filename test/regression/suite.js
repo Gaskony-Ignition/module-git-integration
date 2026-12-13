@@ -1015,6 +1015,34 @@ async function sep3() {
       && bad.status >= 400,
     `fetch ${f.text.slice(0, 140)}; prs ${prs.text.slice(0, 200)}; http base ${bad.status}`);
   });
+  await check('Delete versioning while the page reads the remote leaves no .git; Remove remote with no repository makes none', async () => {
+    // The page reads /remote every few seconds. A read that passed its "initialised?" check and
+    // then waited for the repository lock while the delete held it wrote origin into the .git the
+    // delete had just removed: a .git holding only config, initialised with no commits.
+    const gitDir = () => dexec(`ls -A ${DATA}/.git 2>/dev/null | tr '\\n' ' ' || true`).trim();
+    const left = [];
+    for (let round = 1; round <= 3; round++) {
+      let reading = true;
+      const readers = Array.from({ length: 6 }, async () => { while (reading) await api('GET', '/remote'); });
+      await sleep(500);
+      const d = await api('POST', '/deinit', {});
+      reading = false;
+      await Promise.all(readers);
+      const there = gitDir();
+      if (!ok(d) || there) left.push(`round ${round}: deinit ${d.status} .git=[${there}]`);
+      if (there) dexec(`rm -rf ${DATA}/.git`);
+      if (round < 3) await api('POST', '/init', {});
+    }
+    // The remote is kept; removing it must not make a repository either.
+    const had = (await api('GET', '/remote')).json.configured;
+    const rr = await api('POST', '/remote-remove', {});
+    const made = gitDir();
+    if (made) dexec(`rm -rf ${DATA}/.git`);
+    const back = await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+    const i = await api('POST', '/init', {});
+    return pass(!left.length && had && ok(rr) && !made && ok(back) && ok(i),
+      `${left.join('; ') || 'no .git after any delete'}; remote kept=${had}; remove ${rr.status} .git=[${made}]; remote again ${back.status} init ${i.status}`);
+  });
   await check('Delete versioning keeps the remote; a new repository joins the remote history', async () => {
     const d = await api('POST', '/deinit', {});
     const kept = (await api('GET', '/remote')).json.configured;

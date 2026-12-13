@@ -988,9 +988,12 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await d.getByLabel('Remote URL — empty for a local-only repository').fill(`${SRV.dev}/example-a.git`);
       await choose(d, 'Credential', `HTTPS — ${WRITER}`);
       await drawerSave();
-      const p = await until(async () => { const x = await project(PA); return x && x.versioned ? x : null; }, 60000);
+      // The drawer closes when the clone is done. .git exists from its first step, so "versioned"
+      // alone can be read before the repository has a commit.
+      const closed = await d.waitFor({ state: 'hidden', timeout: 60000 }).then(() => true, () => false);
+      const p = await until(async () => { const x = await project(PA); return x && x.versioned ? x : null; }, 5000);
       const lines = newLog(n);
-      return pass(p && p.remoteUrl === `${SRV.dev}/example-a.git` && p.credentialId === id.writer
+      return pass(closed && p && p.remoteUrl === `${SRV.dev}/example-a.git` && p.credentialId === id.writer
         && head(`projects/${PA}`) === bareRev('dev', 'example-a', 'main') && lines.some((l) => /-dev writer .*example-a.*upload-pack 200/.test(l)),
       `${JSON.stringify(p || {}).slice(0, 250)} ${await toastText()}`);
     });
@@ -2221,7 +2224,9 @@ with zipfile.ZipFile(out, 'w') as z:
       await button('Remove remote…').click();
       await confirm('Remove');
       const gone = await until(async () => !(await remote()).configured, 20000);
-      return pass(had && gone, `before=${had} after=${(await remote()).configured} ${await toastText()}`);
+      // With no repository there is no origin to drop; removing it must not write a .git.
+      const noRepo = !onDisk('.git') && !(await status()).initialized;
+      return pass(had && gone && noRepo, `before=${had} after=${(await remote()).configured} .git=${onDisk('.git')} ${await toastText()}`);
     });
 
     await check('Update from remote (blank page) re-attaches to the remote', async () => {

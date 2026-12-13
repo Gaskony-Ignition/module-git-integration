@@ -125,7 +125,7 @@ Three phases run only with `--only`:
 | POST /sync-now (project) | gateway | `test/regression/suite.js` "Sync — pull brings a remote commit in" | regression |
 | POST /restore | gateway | `test/regression/suite.js` "restore writes one row" | regression |
 | POST /init | gateway | `test/regression/suite.js` "init config versioning" | regression |
-| POST /deinit (removeRemote) | gateway | `test/regression/suite.js` "Delete versioning keeps the remote; a new repository joins the remote history" | regression |
+| POST /deinit (removeRemote) | gateway | `test/regression/suite.js` "Delete versioning keeps the remote; a new repository joins the remote history"; "Delete versioning while the page reads the remote leaves no .git; Remove remote with no repository makes none" | regression |
 | POST /config-delivery | gateway | `test/regression/suite.js` "Sync — replace keeps a gateway-only project and warns" | regression |
 | POST /config-sync-now | gateway | `test/regression/suite.js` "Sync — pull merges the branch in (Combined)" | regression |
 | POST /update-from-remote | gateway | `test/regression/suite.js` "Prod: update from remote uses the Prod reader on the prod server only" | regression |

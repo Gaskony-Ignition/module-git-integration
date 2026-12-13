@@ -903,10 +903,16 @@ public class DataDirGitManager {
     /** {@link #syncOrigin} from outside, after the effective record changed (a reset to core). */
     public static void resyncOrigin() {
         GitConfigRemoteRecord remote = ModeStore.effective(GitConfigRemoteRecord::get);
-        if (remote == null || !isInitialized()) {
+        if (remote == null) {
             return;
         }
         synchronized (DATA_DIR_LOCK) {
+            // Checked under the lock: a Delete versioning that ran while this waited for it has
+            // removed .git, and writing origin then would make a .git holding only a config file,
+            // which reads as initialised with no commits.
+            if (!isInitialized()) {
+                return;
+            }
             try (Git git = GitManager.getGit(dataDir())) {
                 syncOrigin(git, remote);
             } catch (IOException e) {
@@ -924,10 +930,14 @@ public class DataDirGitManager {
 
     public static void removeRemote() {
         synchronized (DATA_DIR_LOCK) {
-            try (Git git = GitManager.getGit(dataDir())) {
-                git.remoteRemove().setRemoteName(ORIGIN).call();
-            } catch (Exception e) {
-                logger.warn("Could not remove origin from the config repo", e);
+            // With no repository (a remote kept by Delete versioning) there is no origin to drop,
+            // and removing it would write a .git/config that makes one.
+            if (isInitialized()) {
+                try (Git git = GitManager.getGit(dataDir())) {
+                    git.remoteRemove().setRemoteName(ORIGIN).call();
+                } catch (Exception e) {
+                    logger.warn("Could not remove origin from the config repo", e);
+                }
             }
             GitConfigRemoteRecord record = GitConfigRemoteRecord.get();
             if (record != null) {
