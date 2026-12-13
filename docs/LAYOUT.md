@@ -15,23 +15,29 @@ either way at any time.
 
 **Branches.** One gateway has one checked-out branch per project (Combined: one for
 everything), shared by everyone editing it, so the gateway page shows it. The
-Projects tab has a Branch column with ↑/↓ against the upstream and a
-**Branches** button on each versioned project's row; the Versioning page has a
-**Branches** tab for the gateway config. With no remote set, the view says so and
-links to where it is set. Each draws the commit graph beside the branch list,
-with gone, merged, ahead and behind marked. In Combined the project view shows
-the gateway repository and dims commits that leave that project. **Switch to
-this branch** changes it from the page (Fetch on the Remote tab brings in every remote branch, so one made on the remote is listed); it is refused, with the files, while
-there is uncommitted work or while a sync or delivery follows another branch.
+Projects tab has a Branch column with ↑/↓ against the upstream. The Versioning
+page's **Graph** tab picks a repository at the top (Gateway configuration or any
+versioned project) and draws its commit graph, with a sidebar of local branches
+(gone, merged, ahead and behind marked), remote branches, tags and stashes. With
+no remote set, the view says so and links to where it is set. In Combined a
+project's view shows the gateway repository and dims commits that leave that
+project. The search box dims every commit that does not match, by message,
+author, SHA or resource (a path, in Combined within the project). Clicking a
+commit opens its message, author, date and SHA (**Copy SHA**) and the resources
+it changed, each with its old and new content. Double-clicking a branch in the
+sidebar switches to it after a confirm (Fetch on the Remote tab brings in every
+remote branch, so one made on the remote is listed; a remote-only one gets a
+tracking branch); it is refused, with the files, while there is uncommitted work
+or while a sync or delivery follows another branch.
 
-The gateway repository's Branches tab also has **Open pull request** for a pushed branch: it opens the host's
+The gateway repository's Graph also has **Open pull request** for a pushed branch: it opens the host's
 new pull request page with the title and description prefilled from the branch's commits (GitHub, GitLab,
 Bitbucket Cloud; a GitHub Enterprise host must be listed in the policy). The page needs no token; nothing is
 created until you confirm on the host.
 
-The gateway repository's Branches tab also has **Update <branch> from**, which merges a
+The gateway repository's Graph also has **Merge this branch in**, which merges a
 chosen remote branch (the remote's default one pre-selected) into the checked-out branch, for a
-pull request whose base has moved on; **Delete** on any branch that is not checked out or
+pull request whose base has moved on; **Delete** in the sidebar on any branch that is not checked out or
 protected (unmerged or unpushed work is refused, then offered as Delete anyway). Next to Fetch,
 **Delete merged branches** (on unless you turn it off) makes Fetch remove a local branch only when the
 remote no longer has it and its tip is already in the remote's default branch; a branch whose remote

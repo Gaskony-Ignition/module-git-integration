@@ -3,6 +3,26 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.10.0] - 2026-12-13
+
+### Added
+- A **Graph** tab on the Versioning page, in place of the Branches tab and the Projects › Branches
+  drawer. A picker at the top chooses the repository: Gateway configuration or any versioned project
+  (in Combined a project's view is the gateway repository, commits that leave the project dimmed).
+- Search over the graph by message, author, SHA or resource (a path; in Combined within the project).
+  Commits that do not match are dimmed, so the lanes stay where they were.
+- A sidebar of local branches, remote branches, tags and stashes. Double-click a branch to check it
+  out, with the same confirm and the same refusals as before (uncommitted work, a followed branch,
+  unrelated history); Delete stays on each local branch that is not checked out or protected.
+- Click a commit for its message, author, date and SHA (with **Copy SHA**) and the resources it
+  changed, each with its old and new content.
+- Routes `GET /log-search` and `GET /stashes`; `/history`, `/commit-files` and `/file-diff` take
+  `?project=` (paths project-relative; in Combined only that project's files).
+
+### Removed
+- The Branches tab and the Branches button and drawer on the Projects tab: the Graph tab does both.
+  A project's **Set this project's remote** now opens the Projects tab.
+
 ## [4.9.3] - 2026-12-12
 
 ### Security

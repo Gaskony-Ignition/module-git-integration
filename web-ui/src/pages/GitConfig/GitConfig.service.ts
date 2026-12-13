@@ -111,6 +111,31 @@ export interface CommitFile {
 }
 export interface CommitFilesResp {
   files: CommitFile[];
+  commit?: {
+    sha: string;
+    author: string;
+    email: string;
+    time: string;
+    message: string;
+  };
+}
+// The Graph tab's repository: the gateway's (config) or one project's.
+export interface RepoArg {
+  project?: string;
+  config?: boolean;
+}
+const repoQuery = ({ project, config }: RepoArg) =>
+  config || !project ? "repo=config" : `project=${encodeURIComponent(project)}`;
+export type SearchField = "message" | "author" | "sha" | "resource";
+export interface LogSearchResp {
+  shas: string[];
+  truncated: boolean;
+}
+export interface Stash {
+  ref: string;
+  sha: string;
+  message: string;
+  time: string;
 }
 export interface FileDiffResp {
   old: string;
@@ -466,17 +491,42 @@ export const gitConfigApi = baseApi.injectEndpoints({
       query: ({ skip, limit }) => `${BASE}/history?skip=${skip}&limit=${limit}`,
       providesTags: ["history"],
     }),
-    getCommitFiles: builder.query<CommitFilesResp, string>({
-      query: (hash) => `${BASE}/commit-files?hash=${encodeURIComponent(hash)}`,
+    // With a project: that project's repository (Combined: its folder of the gateway's), paths
+    // project-relative.
+    getCommitFiles: builder.query<
+      CommitFilesResp,
+      { hash: string; project?: string }
+    >({
+      query: ({ hash, project }) =>
+        `${BASE}/commit-files?hash=${encodeURIComponent(hash)}${
+          project ? `&project=${encodeURIComponent(project)}` : ""
+        }`,
     }),
     // Without a hash the gateway diffs HEAD vs the working tree (uncommitted changes).
-    getFileDiff: builder.query<FileDiffResp, { hash?: string; path: string }>({
-      query: ({ hash, path }) =>
-        hash
-          ? `${BASE}/file-diff?hash=${encodeURIComponent(
-              hash,
-            )}&path=${encodeURIComponent(path)}`
-          : `${BASE}/file-diff?path=${encodeURIComponent(path)}`,
+    getFileDiff: builder.query<
+      FileDiffResp,
+      { hash?: string; path: string; project?: string }
+    >({
+      query: ({ hash, path, project }) =>
+        `${BASE}/file-diff?${
+          hash ? `hash=${encodeURIComponent(hash)}&` : ""
+        }path=${encodeURIComponent(path)}${
+          project ? `&project=${encodeURIComponent(project)}` : ""
+        }`,
+    }),
+    logSearch: builder.query<
+      LogSearchResp,
+      RepoArg & { q: string; field: SearchField }
+    >({
+      query: ({ q, field, ...repo }) =>
+        `${BASE}/log-search?${repoQuery(repo)}&field=${field}&q=${encodeURIComponent(
+          q,
+        )}`,
+      providesTags: ["branches"],
+    }),
+    getStashes: builder.query<{ stashes: Stash[] }, RepoArg>({
+      query: (repo) => `${BASE}/stashes?${repoQuery(repo)}`,
+      providesTags: ["branches"],
     }),
     getRemote: builder.query<RemoteResp, void>({
       query: () => `${BASE}/remote`,
@@ -1106,6 +1156,8 @@ export const {
   useCheckCredentialMutation,
   useGetProjectsQuery,
   useGetBranchGraphQuery,
+  useLogSearchQuery,
+  useGetStashesQuery,
   useCheckoutBranchMutation,
   useInitProjectMutation,
   useSetProjectRemoteMutation,

@@ -88,6 +88,57 @@ module.exports = (h) => {
     await pg.route(glob, handler);
     return { freeze: () => { frozen = true; }, release: () => pg.unroute(glob, handler).catch(() => {}) };
   }
+  // The Graph tab on one repository (the picker's label: 'Gateway configuration' or a project's
+  // name), once the commit at tip is drawn.
+  async function graph(repoName, tip) {
+    await open('Graph');
+    if (repoName) await choose(pg, 'Repository', repoName);
+    await pg.locator(`.gitcfg-graph-rows li${tip ? `[data-sha="${tip}"]` : ''}`).first().waitFor({ timeout: 30000 });
+  }
+  // A sidebar row: kind local, remote, tag or stash, by its ref name.
+  const side = (kind, name) => pg.locator(`.gitcfg-side li[data-ref="${kind}:${name}"]`);
+  const sideNames = (kind) => pg.locator(`.gitcfg-side li[data-ref^="${kind}:"]`)
+    .evaluateAll((els, k) => els.map((e) => e.dataset.ref.slice(k.length + 1)), kind);
+  // Double-clicks a sidebar branch: the name, not the row's Delete button.
+  const dbl = (kind, name) => side(kind, name).locator('.gitcfg-side-name').dblclick();
+  // Searches the graph and answers the SHAs it shows as matching, once the count is in.
+  async function search(field, text) {
+    await choose(pg, 'Search in', field);
+    await pg.getByLabel('Search commits', { exact: true }).fill(text);
+    const status = pg.locator('.gitcfg-graph-search [role="status"]');
+    await until(async () => /shown commits match/.test(await status.innerText().catch(() => '')), 20000, 300);
+    const lit = await pg.locator('.gitcfg-graph-rows li.is-match').evaluateAll((els) => els.map((e) => e.dataset.sha));
+    const dim = await pg.locator('.gitcfg-graph-rows li.is-nomatch').count();
+    const all = await pg.locator('.gitcfg-graph-rows li').count();
+    return { lit, dimmedRest: lit.length + dim === all };
+  }
+  // As the gateway's own user, so the gateway can later change or delete what it writes.
+  const asGw = (cmd) => rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c ${JSON.stringify(cmd)}`);
+  // Page scroll or a scroll bar on anything but the panes allowed one, at the size given.
+  async function scrolls(width, height) {
+    await pg.setViewportSize({ width, height });
+    await sleep(800);
+    const r = await pg.evaluate(() => {
+      const scrolling = (el) => {
+        const cs = getComputedStyle(el);
+        return (/(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1)
+          || (/(auto|scroll)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1);
+      };
+      const root = document.querySelector('.gitcfg');
+      const page = [];
+      const se = document.scrollingElement;
+      if (se.scrollHeight > se.clientHeight + 1 || se.scrollWidth > se.clientWidth + 1) page.push('document');
+      for (let el = root && root.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+        if (el !== document.body && scrolling(el)) page.push(el.tagName + '.' + el.className);
+      }
+      const panes = ['gitcfg-side', 'gitcfg-graph-pane', 'gitcfg-commit-detail'];
+      const stray = [...root.querySelectorAll('*')].filter((el) => scrolling(el)
+        && !panes.some((c) => el.classList.contains(c))).map((el) => el.tagName + '.' + el.className);
+      return { page, stray };
+    });
+    await pg.setViewportSize({ width: 1440, height: 900 });
+    return r;
+  }
   // Local branches other than keep, deleted: master is renamed only when it is the only one.
   function onlyBranch(rel, keep) {
     for (const b of cgit(rel, "for-each-ref --format='%(refname:short)' refs/heads").split('\n')) {
@@ -182,8 +233,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(s && count >= 1 && tracked('config/'), `initialized=${!!s} commits=${count} ${await toastText()}`);
     });
 
-    await check('Branches › Set the gateway remote opens Configure versioning', async () => {
-      await open('Branches');
+    await check('Graph › Set the gateway remote opens Configure versioning', async () => {
+      await open('Graph');
       await button('Set the gateway remote').click();
       const d = drawer();
       await d.getByText('Configure versioning').first().waitFor({ timeout: 10000 });
@@ -690,28 +741,28 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
     });
     await inSync();
 
-    // ── Branches tab (gateway config) ──
-    await check('Branches › Check out a branch only on the remote', async () => {
+    // ── Graph tab (gateway repository) ──
+    await check('Graph › double-click a branch only on the remote checks it out', async () => {
       remoteCommit('dev', 'gateway', 'git checkout -qb web-remote && echo r > config/zz-web-remote.txt && git add -A && git commit -qm "web remote branch"', 'git push -q origin web-remote');
       await api('POST', '/config-fetch', {});
-      await open('Branches');
-      await button('Check out', row('remote only')).click();
+      await graph();
+      await dbl('remote', 'origin/web-remote');
       await confirm('Switch');
       const got = await until(async () => branchOf() === 'web-remote' && onDisk('config/zz-web-remote.txt'), 30000);
       return pass(got, `branch=${branchOf()} ${await toastText()}`);
     });
 
-    await check('Branches › Switch to this branch', async () => {
+    await check('Graph › double-click a local branch checks it out (gateway repository)', async () => {
       if (branchOf() === 'main') await api('POST', '/branch-checkout', { repo: 'config', branch: 'web-remote' });
-      await open('Branches');
-      await button('Switch to this branch', row('origin/main')).click();
+      await graph();
+      await dbl('local', 'main');
       await confirm('Switch');
       const got = await until(async () => branchOf() === 'main', 30000);
       return pass(got, `branch=${branchOf()} ${await toastText()}`);
     });
 
-    await check('Branches › a branch label in the graph switches to it', async () => {
-      await open('Branches');
+    await check('Graph › a branch label in the graph switches to it', async () => {
+      await graph();
       await pg.locator('button.gitcfg-ref', { hasText: /^web-remote$/ }).first().click();
       await confirm('Switch');
       const got = await until(async () => branchOf() === 'web-remote', 30000);
@@ -719,15 +770,15 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(got, `branch=${branchOf()}`);
     });
 
-    await check('Branches › Check out a branch with no history in common is refused and deletes nothing', async () => {
+    await check('Graph › Check out a branch with no history in common is refused and deletes nothing', async () => {
       // As a branch cut from an empty remote: switching the gateway to it made Ignition delete
       // every resource and the never-versioned users.json and config/local with them.
       const users = 'config/resources/core/ignition/user-source/default/users.json';
       const before = { users: onDisk(users), local: onDisk('config/local'), head: head() };
       remoteCommit('dev', 'gateway', 'git checkout -q --orphan web-orphan && git rm -rqf . && echo o > README.md && git add -A && git commit -qm "web orphan"', 'git push -q origin web-orphan');
       await api('POST', '/config-fetch', {});
-      await open('Branches');
-      await button('Check out', row('web-orphan')).click();
+      await graph();
+      await dbl('remote', 'origin/web-orphan');
       await confirm('Switch');
       const refused = await pg.getByText(/shares no history/).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
       const after = { users: onDisk(users), local: onDisk('config/local'), head: head(), branch: branchOf() };
@@ -737,21 +788,21 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         && after.head === before.head && after.branch === 'main', `before=${JSON.stringify(before)} after=${JSON.stringify(after)} ${await toastText()}`);
     });
 
-    await check('Branches › Delete a merged branch', async () => {
+    await check('Graph › Delete a merged branch', async () => {
       cgit('.', 'branch -f web-merged HEAD');
-      await open('Branches');
-      await button('Delete', row('web-merged')).click();
+      await graph();
+      await button('Delete', side('local', 'web-merged')).click();
       await confirm('Delete');
       const gone = await until(async () => cgit('.', 'branch --list web-merged') === '', 20000);
       return pass(gone, 'web-merged still there');
     });
 
-    await check('Branches › Delete anyway removes an unmerged branch', async () => {
+    await check('Graph › Delete anyway removes an unmerged branch', async () => {
       const tree = cgit('.', 'rev-parse HEAD^{tree}');
       const c = cgit('.', `commit-tree ${tree} -p HEAD -m "web unmerged"`);
       cgit('.', `branch -f web-unmerged ${c}`);
-      await open('Branches');
-      await button('Delete', row('web-unmerged')).click();
+      await graph();
+      await button('Delete', side('local', 'web-unmerged')).click();
       await confirm('Delete');
       await modal().getByText('Delete web-unmerged anyway?').waitFor({ timeout: 15000 });
       const still = cgit('.', 'branch --list web-unmerged') !== '';
@@ -760,34 +811,34 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(still && gone, `kept after first ask=${still} gone=${gone}`);
     });
 
-    await check('Branches › Check out › Cancel stays on the branch', async () => {
+    await check('Graph › Check out › Cancel stays on the branch', async () => {
       remoteCommit('dev', 'gateway', 'git checkout -qb web-nocheckout && echo n > config/zz-web-nocheckout.txt && git add -A && git commit -qm "web no checkout"', 'git push -q origin web-nocheckout');
       await api('POST', '/config-fetch', {});
       const before = { head: head(), branch: branchOf() };
-      await open('Branches');
-      await button('Check out', row('web-nocheckout')).click();
+      await graph();
+      await dbl('remote', 'origin/web-nocheckout');
       await cancelModal();
       const local = cgit('.', 'branch --list web-nocheckout');
       return pass(head() === before.head && branchOf() === before.branch && local === '' && !onDisk('config/zz-web-nocheckout.txt'),
         `before=${JSON.stringify(before)} now ${branchOf()} ${head()} local=${local}`);
     });
 
-    await check('Branches › Delete › Cancel keeps the branch', async () => {
+    await check('Graph › Delete › Cancel keeps the branch', async () => {
       cgit('.', 'branch -f web-keep HEAD');
-      await open('Branches');
-      await button('Delete', row('web-keep')).click();
+      await graph();
+      await button('Delete', side('local', 'web-keep')).click();
       await cancelModal();
       const kept = cgit('.', 'branch --list web-keep') !== '';
       if (kept) cgit('.', 'branch -D web-keep');
       return pass(kept, 'web-keep was deleted');
     });
 
-    await check('Branches › Delete anyway? › Keep it keeps the unmerged branch', async () => {
+    await check('Graph › Delete anyway? › Keep it keeps the unmerged branch', async () => {
       const tree = cgit('.', 'rev-parse HEAD^{tree}');
       const c = cgit('.', `commit-tree ${tree} -p HEAD -m "web keep unmerged"`);
       cgit('.', `branch -f web-keep2 ${c}`);
-      await open('Branches');
-      await button('Delete', row('web-keep2')).click();
+      await graph();
+      await button('Delete', side('local', 'web-keep2')).click();
       await confirm('Delete');
       await modal().getByText('Delete web-keep2 anyway?').waitFor({ timeout: 15000 });
       await cancelModal('Keep it');
@@ -796,11 +847,11 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(at === c, `web-keep2 at "${at}", want ${c}`);
     });
 
-    await check('Branches › Merge this branch in', async () => {
+    await check('Graph › Merge this branch in', async () => {
       await inSync();
       const tip = remoteCommit('dev', 'gateway', 'git checkout -qb web-feature && echo m > config/zz-web-merge.txt && git add -A && git commit -qm "web feature"', 'git push -q origin web-feature');
       await api('POST', '/config-fetch', {});
-      await open('Branches');
+      await open('Graph');
       await choose(pg, 'Merge into main from', 'origin/web-feature');
       await button('Merge this branch in').click();
       const got = await until(async () => onDisk('config/zz-web-merge.txt'), 30000);
@@ -808,7 +859,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(got && anc === 'y' && branchOf() === 'main', `file=${got} ancestor=${anc} ${await toastText()}`);
     });
 
-    await check('Branches › Open pull request opens the host\'s compare page', async () => {
+    await check('Graph › Open pull request opens the host\'s compare page', async () => {
       // A GitHub-shaped remote (owner/repo) on a host the policy names as GitHub.
       rsh(`ln -sfn . ${D}/dev/web`);
       const synced = await inSync();
@@ -821,7 +872,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await api('POST', '/branch-checkout', { repo: 'config', branch: 'origin/web-pr' });
       // After the checkout: the policy is versioned config, so the branch's own copy replaces it.
       const pol = await api('POST', '/policy', { githubHosts: [BR] });
-      await open('Branches');
+      await open('Graph');
       const compare = (await api('GET', '/branch-graph?repo=config')).json.compare;
       let url = '';
       try {
@@ -839,14 +890,14 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         url.startsWith(`https://${BR}/web/gateway/compare/main...web-pr?expand=1&title=web+pr+subject`), url);
     });
 
-    await check('Branches › Set up pull request status opens Credentials', async () => {
-      await open('Branches');
+    await check('Graph › Set up pull request status opens Credentials', async () => {
+      await open('Graph');
       await pg.getByRole('button', { name: 'Set up pull request status' }).click();
       return pass(await until(async () => tabSelected('Credentials'), 5000, 300), 'Credentials tab not selected');
     });
 
-    await check('Branches › ? shows the branch actions help', async () => {
-      await open('Branches');
+    await check('Graph › ? shows the branch actions help', async () => {
+      await open('Graph');
       await pg.getByRole('button', { name: 'About branch actions' }).click();
       return pass(await pg.getByText(/is not a branch switcher/).first().isVisible(), 'help not shown');
     });
@@ -861,13 +912,10 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(p && !p.remoteUrl && onDisk(`projects/${PB}/.git`), `${JSON.stringify(p || {}).slice(0, 200)} ${await toastText()}`);
     });
 
-    await check('Projects › Branches › Set this project\'s remote opens its Edit drawer', async () => {
-      await open('Projects');
-      await button('Branches', row(PB)).click();
-      await button('Set this project\'s remote', drawer()).click();
-      const d = drawer();
-      const ok2 = await d.getByLabel('Remote URL', { exact: true }).waitFor({ timeout: 10000 }).then(() => true, () => false);
-      return pass(ok2 && await d.getByRole('heading', { name: PB, exact: true }).isVisible(), 'Edit drawer for the project not open');
+    await check('Graph › Set this project\'s remote opens the Projects tab', async () => {
+      await graph(PB, head(`projects/${PB}`));
+      await button('Set this project\'s remote').click();
+      return pass(await until(async () => tabSelected('Projects'), 5000, 300), 'Projects tab not selected');
     });
 
     await check('Projects › Edit › version a project with a remote and credential', async () => {
@@ -1051,29 +1099,130 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(set && wrote, `prefix=${(await project(PA)).imagePrefix} wrote=${wrote} ${toast}`);
     });
 
-    await check('Projects › Branches › switch the project\'s branch', async () => {
-      cgit(`projects/${PA}`, 'branch -f web-pb HEAD');
-      await open('Projects');
-      await button('Branches', row(PA)).click();
-      await button('Switch to this branch', drawer().locator('tr').filter({ hasText: 'web-pb' })).click();
-      await confirm('Switch');
-      const got = await until(async () => branchOf(`projects/${PA}`) === 'web-pb', 30000);
-      await api('POST', '/branch-checkout', { project: PA, branch: 'main' });
-      return pass(got, `branch=${branchOf(`projects/${PA}`)} ${await toastText()}`);
+    // ── Graph tab on a project (Separate): two commits of its own, a tag, a stash ──
+    const RA = `projects/${PA}`;
+    const gc = {};
+    await check('Graph › the repository picker loads the gateway repository, then a project', async () => {
+      asGw(`cd ${DATA}/${RA} && mkdir -p web-graph/alpha && printf 'alpha one\n' > web-graph/alpha/data.txt`);
+      cgit(RA, 'add web-graph');
+      cgit(RA, `commit -qm "graph alpha ${RUN}" --author="Graph Author ${RUN} <ga@example.com>"`);
+      gc.c1 = head(RA);
+      asGw(`cd ${DATA}/${RA} && mkdir -p web-graph/beta-${RUN} && printf 'beta\n' > web-graph/beta-${RUN}/data.txt && printf 'alpha two\n' > web-graph/alpha/data.txt`);
+      cgit(RA, 'add web-graph');
+      cgit(RA, `commit -qm "graph beta ${RUN}"`);
+      gc.c2 = head(RA);
+      const gw = head();
+      await graph('Gateway configuration', gw);
+      const cfgShown = await pg.locator(`.gitcfg-graph-rows li[data-sha="${gw}"]`).count();
+      await choose(pg, 'Repository', PA);
+      const projShown = await pg.locator(`.gitcfg-graph-rows li[data-sha="${gc.c2}"]`).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+      const cfgGone = await pg.locator(`.gitcfg-graph-rows li[data-sha="${gw}"]`).count();
+      return pass(cfgShown === 1 && projShown && cfgGone === 0, `config head shown=${cfgShown} project head shown=${projShown} config head after=${cfgGone}`);
     });
 
-    await check('Projects › Branches › Switch › Cancel stays on the branch', async () => {
-      const rel = `projects/${PA}`;
-      cgit(rel, 'branch -f web-pc HEAD');
-      const before = branchOf(rel);
-      await open('Projects');
-      await button('Branches', row(PA)).click();
-      await button('Switch to this branch', drawer().locator('tr').filter({ hasText: 'web-pc' })).click();
+    for (const [field, label, text, want] of [
+      ['message', 'Message', () => `graph alpha ${RUN}`, () => [gc.c1]],
+      ['author', 'Author', () => `Graph Author ${RUN}`, () => [gc.c1]],
+      ['SHA', 'SHA', () => gc.c2.slice(0, 12), () => [gc.c2]],
+      ['resource', 'Resource', () => `beta-${RUN}`, () => [gc.c2]],
+    ]) {
+      await check(`Graph › search by ${field} shows exactly the commits that match`, async () => {
+        await graph(PA, gc.c2);
+        const r = await search(label, text());
+        return pass(r.dimmedRest && JSON.stringify(r.lit) === JSON.stringify(want()), `matching=${JSON.stringify(r.lit)} want ${JSON.stringify(want())} rest dimmed=${r.dimmedRest}`);
+      });
+    }
+
+    await check('Graph › the sidebar lists the branches, tags and stashes on disk', async () => {
+      cgit(RA, `tag web-tag-${RUN} ${gc.c1}`);
+      asGw(`printf 'stashed\n' > ${DATA}/${RA}/web-graph/alpha/data.txt`);
+      cgit(RA, `stash push -q -m "web stash ${RUN}"`);
+      const want = {
+        local: cgit(RA, "for-each-ref --format='%(refname:short)' refs/heads").split('\n').filter(Boolean).sort(),
+        remote: cgit(RA, "for-each-ref --format='%(refname:short)' refs/remotes").split('\n').filter((n) => n && !/\/HEAD$|^origin$/.test(n)).sort(),
+        tag: cgit(RA, "for-each-ref --format='%(refname:short)' refs/tags").split('\n').filter(Boolean).sort(),
+        stash: cgit(RA, "stash list --format='%gs'").split('\n').filter(Boolean),
+      };
+      await graph(PA, gc.c2);
+      const got = { local: (await sideNames('local')).sort(), remote: (await sideNames('remote')).sort(), tag: (await sideNames('tag')).sort(),
+        stash: await pg.locator('.gitcfg-side li[data-ref^="stash:"] .gitcfg-side-name').allInnerTexts() };
+      cgit(RA, 'stash drop -q');
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      return pass(same(got.local, want.local) && same(got.remote, want.remote) && want.remote.length > 0 && same(got.tag, want.tag)
+        && got.tag.includes(`web-tag-${RUN}`) && same(got.stash, want.stash) && got.stash.some((t) => t.includes(`web stash ${RUN}`)),
+      `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
+    });
+
+    await check('Graph › a commit opens its detail; Copy SHA puts the SHA on the clipboard', async () => {
+      await h.ctx().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: GW });
+      await graph(PA, gc.c2);
+      await pg.locator(`.gitcfg-graph-rows li[data-sha="${gc.c2}"] .gitcfg-graph-subject`).click();
+      const sha = pg.locator('.gitcfg-commit-detail .gitcfg-commit-sha code');
+      await sha.waitFor({ timeout: 15000 });
+      const shown = await sha.innerText();
+      const msg = await pg.locator('.gitcfg-commit-detail .gitcfg-commit-message').innerText();
+      await button('Copy SHA').click();
+      const clip = await until(async () => pg.evaluate(() => navigator.clipboard.readText()).then((t) => t === gc.c2 ? t : null), 5000, 300);
+      return pass(shown === gc.c2 && msg.includes(`graph beta ${RUN}`) && clip === gc.c2, `shown=${shown} message="${msg}" clipboard=${clip} want ${gc.c2}`);
+    });
+
+    await check('Graph › a changed resource in the commit detail shows its old and new content', async () => {
+      await graph(PA, gc.c2);
+      await pg.locator(`.gitcfg-graph-rows li[data-sha="${gc.c2}"] .gitcfg-graph-subject`).click();
+      const d = pg.locator('.gitcfg-commit-detail');
+      await button('web-graph/alpha', d).click();
+      await d.locator('.gitcfg-diff-new').waitFor({ timeout: 15000 });
+      const t = { title: await d.locator('.gitcfg-diff-title').innerText(), old: await d.locator('.gitcfg-diff-old').innerText(), now: await d.locator('.gitcfg-diff-new').innerText() };
+      return pass(t.title === 'web-graph/alpha/data.txt' && t.old.trim() === 'alpha one' && t.now.trim() === 'alpha two', JSON.stringify(t));
+    });
+
+    await check('Graph › no page scroll and no stray scroll bars at 1366×640', async () => {
+      await graph(PA, gc.c2);
+      await pg.locator(`.gitcfg-graph-rows li[data-sha="${gc.c2}"] .gitcfg-graph-subject`).click();
+      await button('web-graph/alpha', pg.locator('.gitcfg-commit-detail')).click();
+      await pg.locator('.gitcfg-commit-detail .gitcfg-diff-new').waitFor({ timeout: 15000 });
+      const proj = await scrolls(1366, 640);
+      await graph('Gateway configuration', head());
+      const cfg = await scrolls(1366, 640);
+      return pass(!proj.page.length && !proj.stray.length && !cfg.page.length && !cfg.stray.length, `project ${JSON.stringify(proj)} config ${JSON.stringify(cfg)}`);
+    });
+
+    await check('Graph › double-click a local branch checks it out (project)', async () => {
+      cgit(RA, `branch -f web-gb ${gc.c1}`);
+      await graph(PA, gc.c2);
+      await dbl('local', 'web-gb');
+      await confirm('Switch');
+      const got = await until(async () => branchOf(RA) === 'web-gb' && head(RA) === gc.c1 && !onDisk(`${RA}/web-graph/beta-${RUN}`), 30000);
+      await api('POST', '/branch-checkout', { project: PA, branch: 'main' });
+      return pass(got, `branch=${branchOf(RA)} head=${head(RA)} want ${gc.c1} ${await toastText()}`);
+    });
+
+    await check('Graph › double-click › Cancel stays on the branch', async () => {
+      const before = { branch: branchOf(RA), head: head(RA) };
+      await graph(PA, before.head);
+      await dbl('local', 'web-gb');
       await cancelModal();
-      const after = branchOf(rel);
-      if (after !== 'main') await api('POST', '/branch-checkout', { project: PA, branch: 'main' });
-      cgit(rel, 'branch -D web-pc');
-      return pass(before === 'main' && after === 'main', `branch ${before}→${after}`);
+      return pass(before.branch === 'main' && branchOf(RA) === 'main' && head(RA) === before.head, `branch ${before.branch}→${branchOf(RA)}`);
+    });
+
+    await check('Graph › double-click on a dirty tree is refused with the files and moves nothing', async () => {
+      asGw(`printf 'dirty\n' > ${DATA}/${RA}/web-graph/alpha/data.txt`);
+      const before = { branch: branchOf(RA), head: head(RA) };
+      let shown = '';
+      let after = {};
+      // A dirty tree left behind would refuse the later layout switches.
+      try {
+        await graph(PA, before.head);
+        await dbl('local', 'web-gb');
+        await confirm('Switch');
+        const ref = pg.locator('.gitcfg-refusal');
+        shown = await ref.waitFor({ timeout: 30000 }).then(() => ref.innerText(), () => '');
+        after = { branch: branchOf(RA), head: head(RA), file: asGw(`cat ${DATA}/${RA}/web-graph/alpha/data.txt`) };
+      } finally {
+        cgit(RA, 'checkout -q -- web-graph/alpha/data.txt');
+      }
+      return pass(/Uncommitted changes/.test(shown) && shown.includes('web-graph/alpha/data.txt') && after.branch === before.branch
+        && after.head === before.head && after.file === 'dirty', `refusal="${shown}" before=${JSON.stringify(before)} after=${JSON.stringify(after)}`);
     });
 
     await check('Projects › Rename to main (offered when the automatic rename failed)', async () => {
@@ -1650,16 +1799,37 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(r && r.intervalSeconds === 1800, JSON.stringify((await remote()).delivery));
     });
 
-    await check('Branches (Combined) › checking out a branch switches every project', async () => {
+    await check('Graph (Combined) › checking out a branch switches every project', async () => {
       await inSync();
       remoteCommit('dev', 'gateway', `git checkout -qb web-comb && printf "def hello():\\n\\treturn 'web-comb'\\n" > projects/${PA}/${h.CODE} && git commit -qam "web comb"`, 'git push -q origin web-comb');
       await api('POST', '/config-fetch', {});
-      await open('Branches');
-      await button('Check out', row('remote only')).click();
+      await graph();
+      await dbl('remote', 'origin/web-comb');
       await confirm('Switch');
       const got = await until(async () => branchOf() === 'web-comb' && dexec(`cat ${DATA}/projects/${PA}/${h.CODE}`).includes('web-comb'), 30000);
       await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
       return pass(got, `branch=${branchOf()} ${await toastText()}`);
+    });
+
+    await check('Graph (Combined) › a project\'s search and commit detail see only that project, paths project-relative', async () => {
+      const dirA = `projects/${PA}/web-comb-${RUN}`;
+      const dirB = `projects/${PB}/web-comb-${RUN}`;
+      asGw(`mkdir -p ${DATA}/${dirA} ${DATA}/${dirB} && printf 'a\n' > ${DATA}/${dirA}/data.txt && printf 'b\n' > ${DATA}/${dirB}/data.txt`);
+      cgit('.', `add ${dirB}`);
+      cgit('.', `commit -q -m "web comb B ${RUN}" --only ${dirB}`);
+      const cB = head();
+      cgit('.', `add ${dirA}`);
+      cgit('.', `commit -q -m "web comb A ${RUN}" --only ${dirA}`);
+      const cA = head();
+      await graph(PA, cA);
+      const r = await search('Resource', `web-comb-${RUN}`);
+      await pg.locator(`.gitcfg-graph-rows li[data-sha="${cA}"] .gitcfg-graph-subject`).click();
+      const d = pg.locator('.gitcfg-commit-detail');
+      await button(`web-comb-${RUN}`, d).click();
+      await d.locator('.gitcfg-diff-new').waitFor({ timeout: 15000 });
+      const t = { title: await d.locator('.gitcfg-diff-title').innerText(), now: (await d.locator('.gitcfg-diff-new').innerText()).trim() };
+      return pass(JSON.stringify(r.lit) === JSON.stringify([cA]) && r.dimmedRest && t.title === `web-comb-${RUN}/data.txt` && t.now === 'a',
+        `matching=${JSON.stringify(r.lit)} want [${cA}] (not ${cB}) detail=${JSON.stringify(t)}`);
     });
 
     await check('Configure versioning › Layout › Switch to Separate… with earlier history restored', async () => {

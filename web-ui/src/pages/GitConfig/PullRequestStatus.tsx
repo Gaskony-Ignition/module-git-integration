@@ -9,10 +9,10 @@ import {
 import { errorToast } from "./errors";
 import { selectValue } from "./selectValue";
 
-// Where the Branches tab reads pull request state from. A connection setting like the rest of this
+// Where the Graph tab reads pull request state from. A connection setting like the rest of this
 // tab, so it sits with the credentials: the API address, and the token that may read pull requests
 // (the remote's own HTTPS credential when it has one, else a separate one). Optional: with nothing
-// set the Branches tab simply shows no pull request state, and Fetch, Pull and Push never use it.
+// set the Graph tab simply shows no pull request state, and Fetch, Pull and Push never use it.
 const PullRequestStatus = () => {
   const { data: prs } = useGetBranchPrsQuery();
   const { data: creds } = useGetCredentialsQuery();
@@ -82,7 +82,7 @@ const PullRequestStatus = () => {
       </div>
       <p className="gitcfg-hint">
         Shows each branch&apos;s pull request (open, merged or closed) on the
-        Branches tab. Fetch, Pull and Push never use it. Over SSH, add an HTTPS
+        Graph tab. Fetch, Pull and Push never use it. Over SSH, add an HTTPS
         credential here for this (host github.com, or your server), then pick it
         as the token. Least privilege: a fine-grained token limited to the one
         repository, read-only for Pull requests and for Commit statuses and

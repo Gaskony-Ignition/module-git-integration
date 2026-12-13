@@ -19,7 +19,7 @@ checked-out branch to the remote. It never pushes.
 The gateway does not auto-commit onto a branch the host protects (it asks GitHub, and remembers a
 branch that refused a push): its changes wait, and carry to whichever branch you switch to. On the
 Policy tab, **Branches and commits** sets whether Pull only fast-forwards and the auto-commit delay. Branches that exist only on the remote
-are listed on the Branches tab with a **Check out** button.
+are listed under Remote branches on the Graph tab; double-click one to check it out.
 
 ![Fast-forward-only Pull and the auto-commit delay](images/versioning-policy-branches.png)
 

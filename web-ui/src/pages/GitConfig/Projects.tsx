@@ -21,7 +21,6 @@ import {
 import { errorToast } from "./errors";
 import { credentialKey, selectValue } from "./selectValue";
 import SettingsDrawer from "./SettingsDrawer";
-import BranchesView from "./BranchesView";
 import Definitions, {
   DefinitionMenu,
   OverrideTag,
@@ -64,9 +63,6 @@ const Projects = () => {
 
   const [target, setTarget] = React.useState<ProjectStatus | null>(null);
   const [open, setOpen] = React.useState(false);
-  // The project whose Branches drawer is open (the row's Branches button).
-  const [branchesOf, setBranchesOf] = React.useState<string | null>(null);
-  const [branchesOpen, setBranchesOpen] = React.useState(false);
   const [version, setVersion] = React.useState(false);
   const [url, setUrl] = React.useState("");
   const [credId, setCredId] = React.useState("");
@@ -368,17 +364,6 @@ const Projects = () => {
                     >
                       Edit
                     </Button>
-                    {p.versioned ? (
-                      <Button
-                        colorClass="secondary"
-                        onClick={() => {
-                          setBranchesOf(p.name);
-                          setBranchesOpen(true);
-                        }}
-                      >
-                        Branches
-                      </Button>
-                    ) : null}
                     {isSync(p.delivery) && !combined ? (
                       <Button
                         colorClass="secondary"
@@ -638,27 +623,6 @@ const Projects = () => {
               </>
             )}
           </>
-        ) : null}
-      </SettingsDrawer>
-
-      <SettingsDrawer
-        open={branchesOpen}
-        title={branchesOf ? `${branchesOf} — Branches` : ""}
-        onClose={() => setBranchesOpen(false)}
-        onSave={async () => undefined}
-        large
-        readOnly
-      >
-        {branchesOf ? (
-          <BranchesView
-            project={branchesOf}
-            compact
-            onConfigureRemote={() => {
-              const p = projects.find((x) => x.name === branchesOf);
-              setBranchesOpen(false);
-              if (p) openTarget(p);
-            }}
-          />
         ) : null}
       </SettingsDrawer>
     </div>

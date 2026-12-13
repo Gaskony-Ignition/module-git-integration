@@ -958,62 +958,146 @@ ul.gitcfg-hint {
   font: inherit;
 }
 
-.gitcfg-branches-body {
-  display: flex;
-  gap: var(--gitcfg-space-4);
-  align-items: flex-start;
+// Search, then the sidebar, the graph and the commit picked side by side. The body is sized to
+// the rest of the window (GraphView), and each pane scrolls inside it, so the page never does.
+.gitcfg-graph-picker {
+  max-width: 22rem;
+  margin-bottom: var(--gitcfg-space-2);
 
+  > .gitcfg-field {
+    margin-bottom: 0;
+  }
+}
+
+.gitcfg-graph-search {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--gitcfg-space-3);
+  margin-bottom: var(--gitcfg-space-2);
+
+  > .gitcfg-field {
+    margin-bottom: 0;
+  }
+
+  .gitcfg-hint {
+    margin: 0 0 var(--gitcfg-space-2);
+  }
+}
+
+.gitcfg-graph-body {
+  display: flex;
+  gap: var(--gitcfg-space-3);
+  min-height: 0;
+
+  .gitcfg-side-wrap {
+    flex: 0 0 15rem;
+    min-width: 0;
+  }
+
+  .gitcfg-graph-wrap {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .gitcfg-detail-wrap {
+    flex: 0 0 42%;
+    min-width: 0;
+  }
+
+  .gitcfg-scroll-wrap {
+    height: 100%;
+  }
+
+  .gitcfg-side,
   .gitcfg-graph-pane,
-  .gitcfg-branch-list {
+  .gitcfg-commit-detail {
     @include gitcfg-surface;
-    max-height: calc(100vh - 20rem);
-    min-height: 10rem;
+    height: 100%;
     overflow: auto;
     min-width: 0;
   }
+}
 
-  // ScrollBox wraps each pane, so the flex rules sit on the wrappers.
-  .gitcfg-graph-wrap {
-    flex: 3 1 0;
+.gitcfg-side {
+  padding: 0 var(--gitcfg-space-2) var(--gitcfg-space-2);
+
+  h4 {
+    margin: var(--gitcfg-space-3) 0 var(--gitcfg-space-1);
+    font-size: var(--gitcfg-text-sm);
+    color: var(--neutral-70);
+  }
+}
+
+.gitcfg-side-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--gitcfg-space-2);
+    padding: 2px var(--gitcfg-space-1);
+    border-radius: var(--gitcfg-radius);
+    cursor: default;
+
+    &[tabindex="0"] {
+      cursor: pointer;
+    }
+
+    &[tabindex="0"]:hover {
+      background: var(--neutral-10);
+    }
+
+    &.is-current {
+      font-weight: var(--font-weight-bold);
+    }
+  }
+
+  .gitcfg-side-name {
+    flex: 1 1 auto;
     min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .gitcfg-branch-wrap {
-    flex: 2 1 0;
-    min-width: 0;
+  .gitcfg-badges {
+    flex-basis: 100%;
   }
+}
 
-  .gitcfg-branch-list {
-    padding: 0 var(--gitcfg-space-3);
+.gitcfg-commit-detail {
+  padding: 0 var(--gitcfg-space-3) var(--gitcfg-space-3);
+
+  .gitcfg-diff-cols pre {
+    max-height: none;
+    overflow: visible;
   }
+}
 
-  // The pane is two fifths of the page, so a row's buttons stack instead of widening the table.
-  .gitcfg-branch-list .gitcfg-table-act {
-    > * {
-      display: block;
-      margin-left: auto;
-    }
+.gitcfg-commit-detail-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
 
-    > * + * {
-      margin-top: var(--gitcfg-space-1);
-    }
+  h4 {
+    margin: var(--gitcfg-space-3) 0 var(--gitcfg-space-2);
   }
+}
 
-  // The drawer has less height than the page.
-  &.is-compact {
-    flex-direction: column;
+.gitcfg-commit-message {
+  margin: 0 0 var(--gitcfg-space-2);
+  font: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
-    .gitcfg-graph-wrap,
-    .gitcfg-branch-wrap {
-      width: 100%;
-      flex: none;
-    }
-
-    .gitcfg-graph-pane,
-    .gitcfg-branch-list {
-      max-height: calc((100vh - 17rem) / 2);
-    }
-  }
+.gitcfg-commit-sha code {
+  font-family: var(--gitcfg-font-mono);
+  word-break: break-all;
 }
 
 .gitcfg-graph {
@@ -1038,8 +1122,21 @@ ul.gitcfg-hint {
     white-space: nowrap;
     padding-right: var(--gitcfg-space-3);
 
-    &.is-dim {
+    &.is-dim,
+    &.is-nomatch {
       opacity: 0.4;
+    }
+
+    &[tabindex="0"] {
+      cursor: pointer;
+    }
+
+    &:hover {
+      background: var(--neutral-10);
+    }
+
+    &.is-selected {
+      background: var(--primary-10);
     }
   }
 }

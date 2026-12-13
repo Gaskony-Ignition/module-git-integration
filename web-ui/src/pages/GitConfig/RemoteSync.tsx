@@ -187,7 +187,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
               disabled={pulling || !!pullRefused}
               title={
                 pullRefused ||
-                `Merges the remote copy of the checked-out branch (${remote?.pushTo ?? "its upstream"}) into this gateway. To bring in a different branch, use Update from… on the Branches tab.`
+                `Merges the remote copy of the checked-out branch (${remote?.pushTo ?? "its upstream"}) into this gateway. To bring in a different branch, use Merge this branch in on the Graph tab.`
               }
               onClick={() =>
                 pull()

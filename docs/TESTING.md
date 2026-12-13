@@ -101,6 +101,12 @@ Three phases run only with `--only`:
 | GET /tree | gateway | `test/regression/suite.js` "Git ignore tree below the root" | regression |
 | GET /ignore | gateway | `test/regression/suite.js` "Git ignore tab writes only inside the managed block" | regression |
 | GET /branch-graph | gateway | `test/regression/suite.js` "Branches graph for a project" | regression |
+| GET /log-search (message, author, sha, resource; project or repo=config) | gateway | `test/regression/suite.js` "log-search: message, author, SHA and resource each find exactly their commits (project, Separate)" | regression |
+| GET /log-search resource on the gateway repository | gateway | `test/regression/suite.js` "log-search: resource on the gateway repository finds the commit of a config change" | regression |
+| GET /stashes | gateway | `test/regression/suite.js` "stashes: lists a stash made on disk" | regression |
+| GET /history, /commit-files, /file-diff with ?project= (Separate) | gateway | `test/regression/suite.js` "history, commit-files and file-diff take ?project= (Separate)" | regression |
+| GET /history, /commit-files, /file-diff, /log-search with ?project= (Combined: that project only, project-relative) | gateway | `test/regression/suite.js` "?project= routes in Combined see only that project, paths project-relative" | regression |
+| ?project= read routes refuse bad project names and paths outside the project | gateway | `test/regression/suite.js` "traversal project names refused", "file-diff: absolute, .., .git and never-versioned paths refused (with and without hash)" | regression |
 | GET /definition (one collection's definition) | gateway | `test/regression/suite.js` "Create Override for Prod from core (page route)" | regression |
 | GET /ignored-changes | gateway | `test/regression/suite.js` "a person's change to an ignored resource is reported, and dismissed until changed again" | regression |
 | GET /branch-prs | gateway | `test/regression/suite.js` "Fetch reports a deleted checked-out branch as information; pull request state says why it is off" | regression |
@@ -204,7 +210,7 @@ Three phases run only with `--only`:
 | RPC getRemoteCredentialRef (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History › Push (one remote) pushes the branch, as the remote's saved credential" | designer |
 | Blank page: Initialize versioning | web | `test/regression/web.js` "Initialize versioning (blank page)" | web |
 | Blank page: Update from remote | web | `test/regression/web.js` "Update from remote (blank page) re-attaches to the remote" | web |
-| Page tabs open (Remote, Git ignore, Projects, Credentials, Runner, Policy, Logs, Branches, History) | web | `test/regression/web.js` "Configure versioning › Open the Remote tab" | web |
+| Page tabs open (Remote, Git ignore, Projects, Credentials, Runner, Policy, Logs, Graph, History) | web | `test/regression/web.js` "Configure versioning › Open the Remote tab" | web |
 | Header: Fetch | web | `test/regression/web.js` "Header › Fetch updates origin and changes no files" | web |
 | Header: Pull | web | `test/regression/web.js` "Header › Pull merges the remote branch in" | web |
 | Header: Delete merged branches tick | web | `test/regression/web.js` "Header › Delete merged branches tick is saved both ways" | web |
@@ -217,7 +223,7 @@ Three phases run only with `--only`:
 | Header: Rename local master to main | web | `test/regression/web.js` "Header › Rename local master to main (offered when the automatic rename failed)" | web |
 | Header: Join remote history… confirm | web | `test/regression/web.js` "Header › Join remote history… puts this gateway on top of an unrelated remote" | web |
 | Header: Join remote history… Cancel | web | `test/regression/web.js` "Header › Join remote history… › Cancel changes nothing" | web |
-| Header: Configure versioning button (opens drawer) | web | `test/regression/web.js` "Branches › Set the gateway remote opens Configure versioning" | web |
+| Header: Configure versioning button (opens drawer) | web | `test/regression/web.js` "Graph › Set the gateway remote opens Configure versioning" | web |
 | Configure versioning drawer: Set up remote link | web | `test/regression/web.js` "Configure versioning › Open the Remote tab" | web |
 | Configure versioning drawer: Delivery select, branch, interval, Save | web | `test/regression/web.js` "Configure versioning › Delivery saved (Sync — replace, branch, interval)" | web |
 | Configure versioning drawer: Sync now | web | `test/regression/web.js` "Configure versioning › Sync now brings the branch in" | web |
@@ -270,30 +276,41 @@ Three phases run only with `--only`:
 | Projects: Edit, Images folder and Snapshot images now | web | `test/regression/web.js` "Projects › Edit › Images folder, then Snapshot images now" | web |
 | Projects: Edit, Runner — release (Combined) | web | `test/regression/web.js` "Projects (Combined) › Edit › Runner — release with properties from the branch" | web |
 | Projects: Sync now | web | `test/regression/web.js` "Projects › Sync now pulls the project's branch" | web |
-| Projects: Branches button (opens the project's branches drawer) | web | `test/regression/web.js` "Projects › Branches › switch the project's branch" | web |
-| Projects: Branches, Set this project's remote | web | `test/regression/web.js` "Projects › Branches › Set this project's remote opens its Edit drawer" | web |
-| Projects: Branches, switch confirm | web | `test/regression/web.js` "Projects › Branches › switch the project's branch" | web |
-| Projects: Branches, switch Cancel | web | `test/regression/web.js` "Projects › Branches › Switch › Cancel stays on the branch" | web |
 | Projects: Rename to main | web | `test/regression/web.js` "Projects › Rename to main (offered when the automatic rename failed)" | web |
 | Projects: Add from repository (Read repository, clone) | web | `test/regression/web.js` "Projects › Add from repository clones a new project" | web |
 | Projects: Add from repository Cancel | web | `test/regression/web.js` "Projects › Add from repository › Cancel adds nothing" | web |
 | Projects (Combined): Add from repository hidden | web | `test/regression/web.js` "Projects (Combined) › Add from repository is off" | web |
 | Projects: row ⋮ Move Definition confirm | web | `test/regression/web.js` "Projects › row ⋮ Move Definition moves a delivery from Dev to Prod" | web |
 | Projects: row ⋮ Move Definition Cancel | web | `test/regression/web.js` "Projects › ⋮ Move Definition › Cancel leaves it in Dev" | web |
-| Branches: Check out a branch only on the remote | web | `test/regression/web.js` "Branches › Check out a branch only on the remote" | web |
-| Branches: Switch to this branch (confirm) | web | `test/regression/web.js` "Branches › Switch to this branch" | web |
-| Branches: graph label click switches | web | `test/regression/web.js` "Branches › a branch label in the graph switches to it" | web |
-| Branches: Check out Cancel | web | `test/regression/web.js` "Branches › Check out › Cancel stays on the branch" | web |
-| Branches: checkout refused for unrelated history | web | `test/regression/web.js` "Branches › Check out a branch with no history in common is refused and deletes nothing" | web |
-| Branches: Delete (merged) confirm | web | `test/regression/web.js` "Branches › Delete a merged branch" | web |
-| Branches: Delete Cancel | web | `test/regression/web.js` "Branches › Delete › Cancel keeps the branch" | web |
-| Branches: Delete anyway (unmerged) | web | `test/regression/web.js` "Branches › Delete anyway removes an unmerged branch" | web |
-| Branches: Delete anyway? Keep it | web | `test/regression/web.js` "Branches › Delete anyway? › Keep it keeps the unmerged branch" | web |
-| Branches: Merge this branch in (Update from…) | web | `test/regression/web.js` "Branches › Merge this branch in" | web |
-| Branches: Open pull request | web | `test/regression/web.js` "Branches › Open pull request opens the host's compare page" | web |
-| Branches: Set up pull request status | web | `test/regression/web.js` "Branches › Set up pull request status opens Credentials" | web |
-| Branches: ? help | web | `test/regression/web.js` "Branches › ? shows the branch actions help" | web |
-| Branches (Combined): checkout switches every project | web | `test/regression/web.js` "Branches (Combined) › checking out a branch switches every project" | web |
+| Graph: Set the gateway remote (no remote) | web | `test/regression/web.js` "Graph › Set the gateway remote opens Configure versioning" | web |
+| Graph: Set this project's remote (opens Projects) | web | `test/regression/web.js` "Graph › Set this project's remote opens the Projects tab" | web |
+| Graph: repository picker (gateway, project) | web | `test/regression/web.js` "Graph › the repository picker loads the gateway repository, then a project" | web |
+| Graph: search by message | web | `test/regression/web.js` "Graph › search by message shows exactly the commits that match" | web |
+| Graph: search by author | web | `test/regression/web.js` "Graph › search by author shows exactly the commits that match" | web |
+| Graph: search by SHA | web | `test/regression/web.js` "Graph › search by SHA shows exactly the commits that match" | web |
+| Graph: search by resource | web | `test/regression/web.js` "Graph › search by resource shows exactly the commits that match" | web |
+| Graph: sidebar local and remote branches, tags, stashes | web | `test/regression/web.js` "Graph › the sidebar lists the branches, tags and stashes on disk" | web |
+| Graph: double-click a local branch (gateway repository) | web | `test/regression/web.js` "Graph › double-click a local branch checks it out (gateway repository)" | web |
+| Graph: double-click a local branch (project) | web | `test/regression/web.js` "Graph › double-click a local branch checks it out (project)" | web |
+| Graph: double-click a branch only on the remote | web | `test/regression/web.js` "Graph › double-click a branch only on the remote checks it out" | web |
+| Graph: double-click, Cancel (project) | web | `test/regression/web.js` "Graph › double-click › Cancel stays on the branch" | web |
+| Graph: double-click, Cancel (remote branch) | web | `test/regression/web.js` "Graph › Check out › Cancel stays on the branch" | web |
+| Graph: checkout refused on a dirty tree | web | `test/regression/web.js` "Graph › double-click on a dirty tree is refused with the files and moves nothing" | web |
+| Graph: checkout refused for unrelated history | web | `test/regression/web.js` "Graph › Check out a branch with no history in common is refused and deletes nothing" | web |
+| Graph: graph label click switches | web | `test/regression/web.js` "Graph › a branch label in the graph switches to it" | web |
+| Graph: commit detail and Copy SHA | web | `test/regression/web.js` "Graph › a commit opens its detail; Copy SHA puts the SHA on the clipboard" | web |
+| Graph: commit detail resource diff | web | `test/regression/web.js` "Graph › a changed resource in the commit detail shows its old and new content" | web |
+| Graph: no page scroll at 1366×640 | web | `test/regression/web.js` "Graph › no page scroll and no stray scroll bars at 1366×640" | web |
+| Graph: Delete (merged) confirm | web | `test/regression/web.js` "Graph › Delete a merged branch" | web |
+| Graph: Delete Cancel | web | `test/regression/web.js` "Graph › Delete › Cancel keeps the branch" | web |
+| Graph: Delete anyway (unmerged) | web | `test/regression/web.js` "Graph › Delete anyway removes an unmerged branch" | web |
+| Graph: Delete anyway? Keep it | web | `test/regression/web.js` "Graph › Delete anyway? › Keep it keeps the unmerged branch" | web |
+| Graph: Merge this branch in (Update from…) | web | `test/regression/web.js` "Graph › Merge this branch in" | web |
+| Graph: Open pull request | web | `test/regression/web.js` "Graph › Open pull request opens the host's compare page" | web |
+| Graph: Set up pull request status | web | `test/regression/web.js` "Graph › Set up pull request status opens Credentials" | web |
+| Graph: ? help | web | `test/regression/web.js` "Graph › ? shows the branch actions help" | web |
+| Graph (Combined): checkout switches every project | web | `test/regression/web.js` "Graph (Combined) › checking out a branch switches every project" | web |
+| Graph (Combined): a project's search and commit detail | web | `test/regression/web.js` "Graph (Combined) › a project's search and commit detail see only that project, paths project-relative" | web |
 | History: expand a commit | web | `test/regression/web.js` "History › expanding a commit lists its resources" | web |
 | History: open a resource diff | web | `test/regression/web.js` "History › a resource opens its diff" | web |
 | History: row menu Restore this version, confirm | web | `test/regression/web.js` "History › Restore this version brings a deleted resource back" | web |

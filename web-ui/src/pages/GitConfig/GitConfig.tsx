@@ -19,7 +19,7 @@ import Projects from "./Projects";
 import Credentials from "./Credentials";
 import Logs from "./Logs";
 import ExcludedFiles from "./ExcludedFiles";
-import BranchesView from "./BranchesView";
+import GraphView from "./GraphView";
 import Policy from "./Policy";
 import Remote from "./Remote";
 import Runner from "./Runner";
@@ -28,7 +28,7 @@ import "./_styles.scss";
 
 type Tab =
   | "history"
-  | "branches"
+  | "graph"
   | "excluded"
   | "projects"
   | "credentials"
@@ -41,7 +41,7 @@ type Tab =
 // people arrive with, which is whether a given project is in git at all.
 const TABS: [Tab, string][] = [
   ["history", "Gateway history"],
-  ["branches", "Branches"],
+  ["graph", "Graph"],
   ["excluded", "Git ignore"],
   ["projects", "Projects"],
   ["credentials", "Credentials"],
@@ -74,7 +74,7 @@ const GitConfig = () => {
     // Credentials do not, and gating them on it put the credentials someone needs BEFORE setting
     // anything up behind the setup they cannot do without them.
     const needsRepo =
-      tab === "history" || tab === "branches" || tab === "excluded";
+      tab === "history" || tab === "graph" || tab === "excluded";
 
     const notInitialised = () => {
       return (
@@ -162,8 +162,8 @@ const GitConfig = () => {
           notInitialised()
         ) : tab === "history" ? (
           <HistoryList />
-        ) : tab === "branches" ? (
-          <BranchesView config />
+        ) : tab === "graph" ? (
+          <GraphView />
         ) : tab === "excluded" ? (
           <ExcludedFiles />
         ) : tab === "projects" ? (

@@ -16,9 +16,18 @@ const fileColor = (t: string) => {
 };
 
 // Rendered inside a History row's expand area: the gateway resources impacted by that commit,
-// click → historical diff of the resource's primary file.
-const CommitResources = ({ hash }: { hash: string }) => {
-  const { data, isFetching } = useGetCommitFilesQuery(hash, { skip: !hash });
+// click → historical diff of the resource's primary file. With a project, that project's files.
+const CommitResources = ({
+  hash,
+  project,
+}: {
+  hash: string;
+  project?: string;
+}) => {
+  const { data, isFetching } = useGetCommitFilesQuery(
+    { hash, project },
+    { skip: !hash },
+  );
   const [trigger, { data: diff, isFetching: diffLoading }] =
     useLazyGetFileDiffQuery();
   const [activePath, setActivePath] = useState<string | null>(null);
@@ -47,7 +56,7 @@ const CommitResources = ({ hash }: { hash: string }) => {
               colorClass="link"
               onClick={() => {
                 setActivePath(r.diffPath);
-                trigger({ hash, path: r.diffPath });
+                trigger({ hash, path: r.diffPath, project });
               }}
             >
               {displayName(r.resource)}

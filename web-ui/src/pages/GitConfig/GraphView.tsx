@@ -13,14 +13,19 @@ import {
   PullRequestInfo,
   useCheckoutBranchMutation,
   useDeleteBranchMutation,
+  SearchField,
   useGetBranchGraphQuery,
   useGetBranchPrsQuery,
+  useGetCommitFilesQuery,
   useGetProjectsQuery,
   useGetRemoteQuery,
+  useGetStashesQuery,
   useGetStatusQuery,
+  useLogSearchQuery,
   useUpdateFromBranchMutation,
 } from "./GitConfig.service";
-import { HelpButton, SelectInput } from "./fields";
+import { HelpButton, SelectInput, TextInput } from "./fields";
+import CommitResources from "./CommitResources";
 import { useOpenTab } from "./tabs";
 import { selectValue } from "./selectValue";
 import { errorToast } from "./errors";
@@ -99,14 +104,8 @@ const headline = (g: BranchGraphResp, project?: string): React.ReactNode => {
 interface Props {
   project?: string;
   config?: boolean;
-  // In a drawer: less height to spare than on the page.
-  compact?: boolean;
-  // Opens where this project's own remote is set (Separate); the gateway's is opened here.
-  onConfigureRemote?: () => void;
 }
 
-// Read-only commit graph and branch list for one repository, plus a switch for admins. The lanes
-// come from the gateway, so this only draws.
 // Says so when the checked-out branch is one the host protects: nothing to set, the gateway asks.
 const ProtectedBranches = () => {
   const { data: remote } = useGetRemoteQuery();
@@ -124,12 +123,98 @@ const ProtectedBranches = () => {
   );
 };
 
-const BranchesView = ({
+// The height left in the page's scrolling area (the gateway shell's main section) once everything
+// above this element (the tools row, a refusal) and below it (the page's padding) is laid out, so
+// that area never scrolls; the panes scroll inside.
+const useFillHeight = (ref: React.RefObject<HTMLElement>) => {
+  const [h, setH] = React.useState<number>(0);
+  React.useLayoutEffect(() => {
+    const measure = () => {
+      const el = ref.current;
+      if (!el) return;
+      let box: HTMLElement | null = el.parentElement;
+      while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) {
+        box = box.parentElement;
+      }
+      const r = el.getBoundingClientRect();
+      if (!box) {
+        setH(Math.max(160, Math.floor(window.innerHeight - r.top - 24)));
+        return;
+      }
+      const b = box.getBoundingClientRect();
+      const top = r.top - b.top + box.scrollTop;
+      const below = box.scrollHeight - (top + r.height);
+      setH(Math.max(160, Math.floor(box.clientHeight - top - below)));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  });
+  return h;
+};
+
+const SEARCH_FIELDS: { label: string; value: SearchField }[] = [
+  { label: "Message", value: "message" },
+  { label: "Author", value: "author" },
+  { label: "SHA", value: "sha" },
+  { label: "Resource", value: "resource" },
+];
+
+// One commit: what it says, who and when, its SHA to copy, and the resources it changed.
+const CommitDetail = ({
+  hash,
   project,
-  config,
-  compact,
-  onConfigureRemote,
-}: Props) => {
+  onClose,
+}: {
+  hash: string;
+  project?: string;
+  onClose: () => void;
+}) => {
+  const { data } = useGetCommitFilesQuery({ hash, project });
+  const toasts = useToastNotifications();
+  const c = data?.commit;
+  return (
+    <div className="gitcfg-commit-detail-body">
+      <div className="gitcfg-commit-detail-head">
+        <h4>Commit</h4>
+        <button type="button" className="gitcfg-linkbtn" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      {c ? (
+        <>
+          <pre className="gitcfg-commit-message">{c.message.trim()}</pre>
+          <p className="gitcfg-meta">
+            {c.author} &lt;{c.email}&gt; · {new Date(c.time).toLocaleString()}
+          </p>
+          <p className="gitcfg-commit-sha">
+            <code>{c.sha}</code>{" "}
+            <Button
+              colorClass="secondary"
+              onClick={() =>
+                navigator.clipboard
+                  ?.writeText(c.sha)
+                  .then(() => toasts.notifySuccess("SHA copied"))
+                  .catch(() =>
+                    toasts.notifyError(
+                      "Could not copy — select the text instead",
+                    ),
+                  )
+              }
+            >
+              Copy SHA
+            </Button>
+          </p>
+        </>
+      ) : null}
+      <CommitResources key={hash} hash={hash} project={project} />
+    </div>
+  );
+};
+
+// One repository's commit graph with search, its branches, tags and stashes beside it, and the
+// commit picked. The lanes come from the gateway, so this only draws.
+const RepoGraph = ({ project, config }: Props) => {
   const {
     data: g,
     isFetching,
@@ -171,6 +256,21 @@ const BranchesView = ({
     message: string;
     files: string[];
   } | null>(null);
+  const { data: stashData } = useGetStashesQuery({ project, config });
+  const [typed, setTyped] = React.useState("");
+  const [query, setQuery] = React.useState("");
+  const [field, setField] = React.useState<SearchField>("message");
+  React.useEffect(() => {
+    const t = setTimeout(() => setQuery(typed.trim()), 300);
+    return () => clearTimeout(t);
+  }, [typed]);
+  const { data: found, isFetching: searching } = useLogSearchQuery(
+    { project, config, q: query, field },
+    { skip: !query },
+  );
+  const [selected, setSelected] = React.useState<string | null>(null);
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const bodyHeight = useFillHeight(bodyRef);
 
   if (isFetching && !g) return <Loading isLoading={true} />;
   if (!g) {
@@ -191,6 +291,13 @@ const BranchesView = ({
   );
   const width = Math.max(1, g.lanes) * LANE + 6;
   const height = g.commits.length * ROW;
+  // Non-matches are dimmed, not hidden, so every lane still runs where it did.
+  const matches = query && found ? new Set(found.shas) : null;
+  const shown = matches
+    ? g.commits.filter((c) => matches.has(c.sha)).length
+    : 0;
+  const lit = (c: { sha: string; touches: boolean }) =>
+    c.touches && (!matches || matches.has(c.sha));
 
   const doSwitch = () => {
     const branch = target;
@@ -220,7 +327,10 @@ const BranchesView = ({
             type="button"
             className={`gitcfg-ref gitcfg-ref-${r.type}`}
             disabled={switching || !!switchRefused}
-            onClick={() => setTarget(r.name)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setTarget(r.name);
+            }}
           >
             {label}
           </button>
@@ -315,13 +425,6 @@ const BranchesView = ({
     .filter((r) => r.type === "remote" && !/\/HEAD$/.test(r.name))
     .map((r) => r.name.replace(/^[^/]+\//, ""))
     .filter((n) => n !== g.branch);
-  // A branch that exists only on the remote has no local row to switch from.
-  const remoteOnly = g.refs.filter(
-    (r) =>
-      r.type === "remote" &&
-      !/\/HEAD$/.test(r.name) &&
-      !localNames.has(r.name.replace(/^[^/]+\//, "")),
-  );
   const defaultName = (g.defaultBase || "").replace(/^origin\//, "");
   const sourceChoice =
     updateSource ??
@@ -364,10 +467,28 @@ const BranchesView = ({
   const hasRemote = gatewayRepo
     ? !!remote?.configured
     : !!projects?.projects.find((p) => p.name === project)?.remoteUrl;
-  const configureRemote =
-    gatewayRepo || !onConfigureRemote
-      ? () => setConfigOpen(true)
-      : onConfigureRemote;
+  // A project's own remote is set on the Projects tab (Edit).
+  const configureRemote = gatewayRepo
+    ? () => setConfigOpen(true)
+    : () => openTab("projects");
+  const localRefs = g.branches;
+  const remoteRefs = g.refs.filter(
+    (r) => r.type === "remote" && !/\/HEAD$/.test(r.name),
+  );
+  const tags = g.refs.filter((r) => r.type === "tag");
+  const stashes = stashData?.stashes ?? [];
+  // A double-click (or Enter) on a sidebar row checks that branch out, after the confirm.
+  const activate = (branch: string) => (e: React.SyntheticEvent) => {
+    // Enter on the row's own Delete button is that button's, not a checkout.
+    if (
+      "key" in e &&
+      ((e as React.KeyboardEvent).key !== "Enter" ||
+        e.target !== e.currentTarget)
+    )
+      return;
+    if (switching || switchRefused) return;
+    setTarget(branch);
+  };
 
   return (
     <div className="gitcfg-branches">
@@ -508,7 +629,132 @@ const BranchesView = ({
         </div>
       ) : null}
 
-      <div className={`gitcfg-branches-body${compact ? " is-compact" : ""}`}>
+      <div className="gitcfg-graph-search">
+        <TextInput
+          label="Search commits"
+          placeholder="Text to find"
+          value={typed}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+            setTyped(e.target.value)
+          }
+        />
+        <SelectInput
+          label="Search in"
+          value={field}
+          values={SEARCH_FIELDS}
+          onChange={(e: unknown) =>
+            setField((selectValue(e) as SearchField) || "message")
+          }
+        />
+        {query ? (
+          <span className="gitcfg-hint" role="status">
+            {searching
+              ? "Searching…"
+              : `${shown} of ${g.commits.length} shown commits match`}
+          </span>
+        ) : null}
+      </div>
+
+      <div
+        ref={bodyRef}
+        className="gitcfg-graph-body"
+        style={bodyHeight ? { height: bodyHeight } : undefined}
+      >
+        <ScrollBox className="gitcfg-side" wrapClassName="gitcfg-side-wrap">
+          <h4>Local branches</h4>
+          <ul className="gitcfg-side-list" aria-label="Local branches">
+            {localRefs.map((b) => {
+              const current = b.name === g.branch;
+              return (
+                <li
+                  key={b.name}
+                  data-ref={`local:${b.name}`}
+                  className={current ? "is-current" : ""}
+                  tabIndex={current ? -1 : 0}
+                  title={`${b.upstream || "no upstream"} · ${b.subject}${
+                    current ? "" : " — double-click to check out"
+                  }`}
+                  onDoubleClick={current ? undefined : activate(b.name)}
+                  onKeyDown={current ? undefined : activate(b.name)}
+                >
+                  <span className="gitcfg-side-name">
+                    {current ? "● " : ""}
+                    {b.name}
+                  </span>
+                  {!current && !b.protectedReason ? (
+                    <button
+                      type="button"
+                      className="gitcfg-linkbtn"
+                      disabled={deleting || !!switchRefused}
+                      title={
+                        switchRefused ||
+                        "Deletes the local branch only; the remote is not touched."
+                      }
+                      onClick={() => setDeleteTarget(b.name)}
+                    >
+                      Delete
+                    </button>
+                  ) : null}
+                  <span className="gitcfg-badges">{badges(b)}</span>
+                </li>
+              );
+            })}
+          </ul>
+          <h4>Remote branches</h4>
+          <ul className="gitcfg-side-list" aria-label="Remote branches">
+            {remoteRefs.map((r) => {
+              const short = r.name.replace(/^[^/]+\//, "");
+              const twin = localNames.has(short);
+              const current = twin && short === g.branch;
+              // Its local twin is the same switch; a remote-only one gets a tracking branch.
+              const branch = twin ? short : r.name;
+              return (
+                <li
+                  key={r.name}
+                  data-ref={`remote:${r.name}`}
+                  tabIndex={current ? -1 : 0}
+                  title={
+                    current
+                      ? "Checked out"
+                      : twin
+                        ? `Double-click to check out ${short}`
+                        : "Double-click to create a local branch that tracks it and check it out. Nothing is merged."
+                  }
+                  onDoubleClick={current ? undefined : activate(branch)}
+                  onKeyDown={current ? undefined : activate(branch)}
+                >
+                  <span className="gitcfg-side-name">{r.name}</span>
+                  {twin ? null : (
+                    <span className="gitcfg-badges">
+                      <Chip alt>remote only</Chip>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <h4>Tags</h4>
+          <ul className="gitcfg-side-list" aria-label="Tags">
+            {tags.map((t) => (
+              <li key={t.name} data-ref={`tag:${t.name}`}>
+                <span className="gitcfg-side-name">{t.name}</span>
+              </li>
+            ))}
+          </ul>
+          <h4>Stashes</h4>
+          <ul className="gitcfg-side-list" aria-label="Stashes">
+            {stashes.map((st) => (
+              <li
+                key={st.ref}
+                data-ref={`stash:${st.ref}`}
+                title={`${st.ref} · ${age(st.time)}`}
+              >
+                <span className="gitcfg-side-name">{st.message}</span>
+              </li>
+            ))}
+          </ul>
+        </ScrollBox>
+
         <ScrollBox
           className="gitcfg-graph-pane"
           wrapClassName="gitcfg-graph-wrap"
@@ -523,7 +769,7 @@ const BranchesView = ({
                   strokeWidth={2}
                   style={{
                     stroke: colour(e.lane),
-                    opacity: g.commits[e.from].touches ? 1 : 0.3,
+                    opacity: lit(g.commits[e.from]) ? 1 : 0.3,
                   }}
                 />
               ))}
@@ -537,7 +783,7 @@ const BranchesView = ({
                   style={{
                     fill: colour(c.lane),
                     stroke: "var(--neutral-100)",
-                    opacity: c.touches ? 1 : 0.3,
+                    opacity: lit(c) ? 1 : 0.3,
                   }}
                 />
               ))}
@@ -546,8 +792,23 @@ const BranchesView = ({
               {g.commits.map((c) => (
                 <li
                   key={c.sha}
-                  className={c.touches ? "" : "is-dim"}
+                  data-sha={c.sha}
+                  className={[
+                    c.touches ? "" : "is-dim",
+                    matches
+                      ? matches.has(c.sha)
+                        ? "is-match"
+                        : "is-nomatch"
+                      : "",
+                    c.sha === selected ? "is-selected" : "",
+                  ].join(" ")}
                   style={{ height: ROW }}
+                  tabIndex={0}
+                  aria-selected={c.sha === selected}
+                  onClick={() => setSelected(c.sha)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") setSelected(c.sha);
+                  }}
                 >
                   {(byCommit.get(c.sha) || []).map(chip)}
                   <span className="gitcfg-graph-subject">{c.subject}</span>
@@ -565,105 +826,18 @@ const BranchesView = ({
           ) : null}
         </ScrollBox>
 
-        <ScrollBox
-          className="gitcfg-branch-list"
-          wrapClassName="gitcfg-branch-wrap"
-        >
-          <table className="gitcfg-table">
-            <thead>
-              <tr>
-                <th>Branch</th>
-                <th>Last commit</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {g.branches.map((b) => {
-                const current = b.name === g.branch;
-                return (
-                  <tr key={b.name}>
-                    <td>
-                      <span className="gitcfg-proj-name">
-                        {current ? "● " : ""}
-                        {b.name}
-                      </span>
-                      <span className="gitcfg-proj-title">
-                        {b.upstream || "no upstream"}
-                      </span>
-                      <span className="gitcfg-badges">{badges(b)}</span>
-                    </td>
-                    <td>
-                      <span className="gitcfg-graph-subject">{b.subject}</span>
-                      <span className="gitcfg-proj-title">{age(b.time)}</span>
-                    </td>
-                    <td className="gitcfg-table-act">
-                      <Button
-                        colorClass="secondary"
-                        disabled={current || switching || !!switchRefused}
-                        onClick={() => setTarget(b.name)}
-                      >
-                        {current
-                          ? "Checked out"
-                          : switchRefused
-                            ? "Switch (not allowed by policy)"
-                            : "Switch to this branch"}
-                      </Button>
-                      {!current && !b.protectedReason ? (
-                        <Button
-                          colorClass="secondary"
-                          disabled={deleting || !!switchRefused}
-                          title={
-                            switchRefused ||
-                            "Deletes the local branch only; the remote is not touched."
-                          }
-                          onClick={() => setDeleteTarget(b.name)}
-                        >
-                          Delete
-                        </Button>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-              {remoteOnly.map((r) => {
-                const c = g.commits.find((x) => x.sha === r.sha);
-                return (
-                  <tr key={r.name}>
-                    <td>
-                      <span className="gitcfg-proj-name">
-                        {r.name.replace(/^[^/]+\//, "")}
-                      </span>
-                      <span className="gitcfg-proj-title">{r.name}</span>
-                      <span className="gitcfg-badges">
-                        <Chip alt>remote only</Chip>
-                      </span>
-                    </td>
-                    <td>
-                      <span className="gitcfg-graph-subject">
-                        {c?.subject ?? ""}
-                      </span>
-                      <span className="gitcfg-proj-title">
-                        {c ? age(c.time) : ""}
-                      </span>
-                    </td>
-                    <td className="gitcfg-table-act">
-                      <Button
-                        colorClass="secondary"
-                        disabled={switching || !!switchRefused}
-                        title="Creates a local branch that tracks it and checks it out. Nothing is merged."
-                        onClick={() => setTarget(r.name)}
-                      >
-                        {switchRefused
-                          ? "Check out (not allowed by policy)"
-                          : "Check out"}
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </ScrollBox>
+        {selected ? (
+          <ScrollBox
+            className="gitcfg-commit-detail"
+            wrapClassName="gitcfg-detail-wrap"
+          >
+            <CommitDetail
+              hash={selected}
+              project={project}
+              onClose={() => setSelected(null)}
+            />
+          </ScrollBox>
+        ) : null}
       </div>
 
       <Modal
@@ -722,4 +896,30 @@ const BranchesView = ({
   );
 };
 
-export default BranchesView;
+const CONFIG = "*config";
+
+// The Graph tab: the gateway repository or any versioned project, picked at the top.
+const GraphView = () => {
+  const { data: projects } = useGetProjectsQuery();
+  const [repo, setRepo] = React.useState(CONFIG);
+  const versioned = (projects?.projects ?? []).filter((p) => p.versioned);
+  const project = repo === CONFIG ? undefined : repo;
+  return (
+    <section className="gitcfg-graph-tab">
+      <div className="gitcfg-graph-picker">
+        <SelectInput
+          label="Repository"
+          value={repo}
+          values={[
+            { label: "Gateway configuration", value: CONFIG },
+            ...versioned.map((p) => ({ label: p.name, value: p.name })),
+          ]}
+          onChange={(e: unknown) => setRepo(selectValue(e) || CONFIG)}
+        />
+      </div>
+      <RepoGraph key={repo} project={project} config={!project} />
+    </section>
+  );
+};
+
+export default GraphView;
