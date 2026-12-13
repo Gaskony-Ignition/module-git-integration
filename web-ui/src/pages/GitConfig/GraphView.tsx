@@ -1,6 +1,8 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import {
   Button,
+  Checkbox,
   Chip,
   Loading,
   Modal,
@@ -12,7 +14,10 @@ import {
   GraphRef,
   PullRequestInfo,
   useCheckoutBranchMutation,
+  useCreateBranchAtMutation,
+  useCreateTagAtMutation,
   useDeleteBranchMutation,
+  useDeleteTagMutation,
   SearchField,
   useGetBranchGraphQuery,
   useGetBranchPrsQuery,
@@ -28,7 +33,7 @@ import { HelpButton, SelectInput, TextInput } from "./fields";
 import CommitResources from "./CommitResources";
 import { useOpenTab } from "./tabs";
 import { selectValue } from "./selectValue";
-import { errorToast } from "./errors";
+import { errorMessage, errorToast } from "./errors";
 import ConfigDrawer from "./ConfigDrawer";
 import ScrollBox from "./ScrollBox";
 
@@ -160,15 +165,116 @@ const SEARCH_FIELDS: { label: string; value: SearchField }[] = [
   { label: "Resource", value: "resource" },
 ];
 
+type Toasts = ReturnType<typeof useToastNotifications>;
+const copySha = (toasts: Toasts, sha: string) =>
+  navigator.clipboard
+    ?.writeText(sha)
+    .then(() => toasts.notifySuccess("SHA copied"))
+    .catch(() =>
+      toasts.notifyError("Could not copy — select the text instead"),
+    );
+
+interface MenuItem {
+  text: string;
+  onSelect: () => void;
+  disabled?: boolean;
+  title?: string;
+}
+
+// A commit's menu, at the pointer for a right-click or under the Actions button. It renders on
+// the page's body so no pane clips it, and is moved back inside the window if it would cross an
+// edge. Arrow keys move between items, Escape closes and gives focus back.
+const CommitMenu = ({
+  at,
+  items,
+  onClose,
+}: {
+  at: { x: number; y: number };
+  items: MenuItem[];
+  onClose: () => void;
+}) => {
+  const ref = React.useRef<HTMLUListElement>(null);
+  const [pos, setPos] = React.useState(at);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    setPos({
+      x: Math.max(4, Math.min(at.x, window.innerWidth - r.width - 4)),
+      y: Math.max(4, Math.min(at.y, window.innerHeight - r.height - 4)),
+    });
+    el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [at.x, at.y]);
+  React.useEffect(() => {
+    const away = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    document.addEventListener("mousedown", away);
+    window.addEventListener("resize", onClose);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const buttons = Array.from(
+      ref.current?.querySelectorAll<HTMLButtonElement>(
+        "button:not(:disabled)",
+      ) ?? [],
+    );
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      buttons[(i + step + buttons.length) % buttons.length]?.focus();
+    } else if (e.key === "Escape" || e.key === "Tab") {
+      e.preventDefault();
+      onClose();
+    }
+  };
+  return createPortal(
+    <div className="gitcfg">
+      <ul
+        ref={ref}
+        role="menu"
+        aria-label="Commit actions"
+        className="gitcfg-ctxmenu"
+        style={{ left: pos.x, top: pos.y }}
+        onKeyDown={onKeyDown}
+      >
+        {items.map((it) => (
+          <li key={it.text} role="none">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={it.disabled}
+              title={it.title}
+              onClick={() => {
+                onClose();
+                it.onSelect();
+              }}
+            >
+              {it.text}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>,
+    document.body,
+  );
+};
+
 // One commit: what it says, who and when, its SHA to copy, and the resources it changed.
 const CommitDetail = ({
   hash,
   project,
   onClose,
+  onActions,
 }: {
   hash: string;
   project?: string;
   onClose: () => void;
+  onActions: (at: HTMLElement) => void;
 }) => {
   const { data } = useGetCommitFilesQuery({ hash, project });
   const toasts = useToastNotifications();
@@ -177,9 +283,19 @@ const CommitDetail = ({
     <div className="gitcfg-commit-detail-body">
       <div className="gitcfg-commit-detail-head">
         <h4>Commit</h4>
-        <button type="button" className="gitcfg-linkbtn" onClick={onClose}>
-          Close
-        </button>
+        <span>
+          <button
+            type="button"
+            className="gitcfg-linkbtn"
+            aria-haspopup="menu"
+            onClick={(e) => onActions(e.currentTarget)}
+          >
+            Actions
+          </button>{" "}
+          <button type="button" className="gitcfg-linkbtn" onClick={onClose}>
+            Close
+          </button>
+        </span>
       </div>
       {c ? (
         <>
@@ -191,16 +307,7 @@ const CommitDetail = ({
             <code>{c.sha}</code>{" "}
             <Button
               colorClass="secondary"
-              onClick={() =>
-                navigator.clipboard
-                  ?.writeText(c.sha)
-                  .then(() => toasts.notifySuccess("SHA copied"))
-                  .catch(() =>
-                    toasts.notifyError(
-                      "Could not copy — select the text instead",
-                    ),
-                  )
-              }
+              onClick={() => copySha(toasts, c.sha)}
             >
               Copy SHA
             </Button>
@@ -269,6 +376,30 @@ const RepoGraph = ({ project, config }: Props) => {
     { skip: !query },
   );
   const [selected, setSelected] = React.useState<string | null>(null);
+  const [createBranch, { isLoading: creatingBranch }] =
+    useCreateBranchAtMutation();
+  const [createTag, { isLoading: creatingTag }] = useCreateTagAtMutation();
+  const [deleteTag, { isLoading: deletingTag }] = useDeleteTagMutation();
+  // The commit menu: which commit, where, and what to give focus back to when it closes.
+  const [menu, setMenu] = React.useState<{
+    sha: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [making, setMaking] = React.useState<{
+    kind: "branch" | "tag";
+    sha: string;
+  } | null>(null);
+  const [refName, setRefName] = React.useState("");
+  const [tagMessage, setTagMessage] = React.useState("");
+  const [checkoutAfter, setCheckoutAfter] = React.useState(false);
+  const [makeError, setMakeError] = React.useState<string | null>(null);
+  const [tagDelete, setTagDelete] = React.useState<string | null>(null);
+  const menuBack = React.useRef<HTMLElement | null>(null);
+  const closeMenu = React.useCallback(() => {
+    setMenu(null);
+    menuBack.current?.focus();
+  }, []);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const bodyHeight = useFillHeight(bodyRef);
 
@@ -489,6 +620,62 @@ const RepoGraph = ({ project, config }: Props) => {
     if (switching || switchRefused) return;
     setTarget(branch);
   };
+
+  const openMenu = (sha: string, el: HTMLElement, x?: number, y?: number) => {
+    const r = el.getBoundingClientRect();
+    setSelected(sha);
+    menuBack.current = el;
+    setMenu({ sha, x: x ?? r.left, y: y ?? r.bottom });
+  };
+  const startMaking = (kind: "branch" | "tag", sha: string) => {
+    setRefName("");
+    setTagMessage("");
+    setCheckoutAfter(false);
+    setMakeError(null);
+    setMaking({ kind, sha });
+  };
+  const doMake = () => {
+    if (!making) return;
+    const name = refName.trim();
+    const done = (r: { message: string }) => {
+      setMaking(null);
+      toasts.notifySuccess(r.message);
+      // The same confirm, dirty-tree refusal and switch as a double-click on the new branch.
+      if (making.kind === "branch" && checkoutAfter) setTarget(name);
+    };
+    const failed = (e: unknown) => setMakeError(errorMessage(e));
+    setMakeError(null);
+    if (making.kind === "branch") {
+      createBranch({ project, config, sha: making.sha, name })
+        .unwrap()
+        .then(done, failed);
+    } else {
+      createTag({
+        project,
+        config,
+        sha: making.sha,
+        name,
+        message: tagMessage.trim() || undefined,
+      })
+        .unwrap()
+        .then(done, failed);
+    }
+  };
+  const menuItems = (sha: string): MenuItem[] => [
+    {
+      text: "Create branch here…",
+      disabled: !!switchRefused,
+      title: switchRefused || undefined,
+      onSelect: () => startMaking("branch", sha),
+    },
+    {
+      text: "Create tag here…",
+      disabled: !!switchRefused,
+      title: switchRefused || undefined,
+      onSelect: () => startMaking("tag", sha),
+    },
+    { text: "Copy SHA", onSelect: () => copySha(toasts, sha) },
+  ];
 
   return (
     <div className="gitcfg-branches">
@@ -738,6 +925,18 @@ const RepoGraph = ({ project, config }: Props) => {
             {tags.map((t) => (
               <li key={t.name} data-ref={`tag:${t.name}`}>
                 <span className="gitcfg-side-name">{t.name}</span>
+                <button
+                  type="button"
+                  className="gitcfg-linkbtn"
+                  disabled={deletingTag || !!switchRefused}
+                  title={
+                    switchRefused ||
+                    "Deletes the tag here; a copy already pushed stays on the remote."
+                  }
+                  onClick={() => setTagDelete(t.name)}
+                >
+                  Delete
+                </button>
               </li>
             ))}
           </ul>
@@ -809,6 +1008,17 @@ const RepoGraph = ({ project, config }: Props) => {
                   onKeyDown={(e) => {
                     if (e.key === "Enter") setSelected(c.sha);
                   }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    // The menu key reports no pointer position: open it under the row.
+                    const pointer = e.clientX || e.clientY;
+                    openMenu(
+                      c.sha,
+                      e.currentTarget,
+                      pointer ? e.clientX : undefined,
+                      pointer ? e.clientY : undefined,
+                    );
+                  }}
                 >
                   {(byCommit.get(c.sha) || []).map(chip)}
                   <span className="gitcfg-graph-subject">{c.subject}</span>
@@ -835,6 +1045,7 @@ const RepoGraph = ({ project, config }: Props) => {
               hash={selected}
               project={project}
               onClose={() => setSelected(null)}
+              onActions={(el) => openMenu(selected, el)}
             />
           </ScrollBox>
         ) : null}
@@ -890,6 +1101,92 @@ const RepoGraph = ({ project, config }: Props) => {
           const b = deleteRefusal?.branch;
           setDeleteRefusal(null);
           if (b) doDelete(b, true);
+        }}
+      />
+      {menu ? (
+        <CommitMenu
+          at={{ x: menu.x, y: menu.y }}
+          items={menuItems(menu.sha)}
+          onClose={closeMenu}
+        />
+      ) : null}
+      <Modal
+        open={making !== null}
+        type="confirm"
+        title={
+          making?.kind === "tag"
+            ? `Create tag at ${making.sha.slice(0, 7)}`
+            : `Create branch at ${making?.sha.slice(0, 7) ?? ""}`
+        }
+        modalConfig={{
+          confirmationText: (
+            <div className="gitcfg gitcfg-form">
+              <TextInput
+                label={making?.kind === "tag" ? "Tag name" : "Branch name"}
+                value={refName}
+                autoFocus
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setRefName(e.target.value)
+                }
+              />
+              {making?.kind === "tag" ? (
+                <>
+                  <TextInput
+                    label="Message (optional)"
+                    value={tagMessage}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      setTagMessage(e.target.value)
+                    }
+                  />
+                  <p className="gitcfg-hint">
+                    With a message the tag is annotated (it records who and
+                    when); without one it is a plain name for the commit. The
+                    tag stays on this gateway until pushed.
+                  </p>
+                </>
+              ) : (
+                <Checkbox
+                  defaultValue={false}
+                  onChange={(_e: unknown, checked: boolean) =>
+                    setCheckoutAfter(checked)
+                  }
+                  label="Check out after creating"
+                />
+              )}
+              {makeError ? (
+                <p className="gitcfg-dialog-error" role="alert">
+                  {makeError}
+                </p>
+              ) : null}
+            </div>
+          ),
+          primaryText: making?.kind === "tag" ? "Create tag" : "Create branch",
+          secondaryText: "Cancel",
+          primaryDisabled: !refName.trim() || creatingBranch || creatingTag,
+        }}
+        onClose={() => setMaking(null)}
+        onConfirm={doMake}
+      />
+      <Modal
+        open={tagDelete !== null}
+        type="confirm"
+        title={`Delete tag ${tagDelete ?? ""}`}
+        modalConfig={{
+          confirmationText:
+            "Deletes the tag on this gateway. A copy already pushed stays on the remote.",
+          primaryText: "Delete",
+          secondaryText: "Cancel",
+          warningGeneral: true,
+        }}
+        onClose={() => setTagDelete(null)}
+        onConfirm={() => {
+          const name = tagDelete;
+          setTagDelete(null);
+          if (name)
+            deleteTag({ project, config, name })
+              .unwrap()
+              .then((r) => toasts.notifySuccess(r.message))
+              .catch(errorToast(toasts, "Could not delete the tag"));
         }}
       />
     </div>

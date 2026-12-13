@@ -99,6 +99,26 @@ module.exports = (h) => {
   const side = (kind, name) => pg.locator(`.gitcfg-side li[data-ref="${kind}:${name}"]`);
   const sideNames = (kind) => pg.locator(`.gitcfg-side li[data-ref^="${kind}:"]`)
     .evaluateAll((els, k) => els.map((e) => e.dataset.ref.slice(k.length + 1)), kind);
+  // A commit row of the graph, and the ref labels drawn on it.
+  const commitRow = (sha) => pg.locator(`.gitcfg-graph-rows li[data-sha="${sha}"]`);
+  const rowLabels = (sha) => commitRow(sha).locator('.gitcfg-ref').allInnerTexts();
+  const ctxMenu = () => pg.locator('ul.gitcfg-ctxmenu[role="menu"]');
+  // Right-click a commit row's subject and pick an item from the menu that opens there.
+  async function rowMenu(sha, item) {
+    await commitRow(sha).locator('.gitcfg-graph-subject').click({ button: 'right' });
+    await ctxMenu().getByRole('menuitem', { name: item, exact: true }).click();
+  }
+  // The create dialog: the name typed, a message or the checkout tick, then its primary button.
+  async function fillCreate(name, { message, checkout, submit } = {}) {
+    const m = modal();
+    await m.getByLabel(/^(Branch|Tag) name$/).fill(name);
+    if (message) await m.getByLabel('Message (optional)').fill(message);
+    if (checkout) await m.getByLabel('Check out after creating').check();
+    if (submit) await button(submit, m).click();
+  }
+  // A ref in a repository: the commit it names, peeled; '' when there is none.
+  const refAt = (rel, ref) => rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/${rel} rev-parse -q --verify '${ref}^{commit}' || true`);
+  const refType = (rel, ref) => rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/${rel} cat-file -t '${ref}' 2>/dev/null || true`);
   // Double-clicks a sidebar branch: the name, not the row's Delete button.
   const dbl = (kind, name) => side(kind, name).locator('.gitcfg-side-name').dblclick();
   // Searches the graph and answers the SHAs it shows as matching, once the count is in.
@@ -926,6 +946,23 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(await pg.getByText(/is not a branch switcher/).first().isVisible(), 'help not shown');
     });
 
+    await check('Graph › right-click › Create branch here… with Check out after creating switches the gateway to it', async () => {
+      const at = head();
+      await graph('Gateway configuration', at);
+      await rowMenu(at, 'Create branch here…');
+      await fillCreate(`web-here-${RUN}`, { checkout: true, submit: 'Create branch' });
+      // The same confirm as a double-click, then the switch.
+      await modal().getByText(`Switch to web-here-${RUN}`).waitFor({ timeout: 15000 });
+      await confirm('Switch');
+      const got = await until(async () => branchOf() === `web-here-${RUN}`, 30000);
+      await until(async () => (await rowLabels(at)).includes(`HEAD › web-here-${RUN}`), 15000, 500);
+      const labels = await rowLabels(at);
+      const ref = refAt('.', `refs/heads/web-here-${RUN}`);
+      await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+      cgit('.', `branch -D web-here-${RUN}`);
+      return pass(got && ref === at && labels.includes(`HEAD › web-here-${RUN}`), `branch=${got} ref=${ref} want ${at} labels=${JSON.stringify(labels)} ${await toastText()}`);
+    });
+
     // ── Projects tab ──
     await check('Projects › Edit › version a project local-only', async () => {
       await open('Projects');
@@ -1316,6 +1353,136 @@ with zipfile.ZipFile(out, 'w') as z:
       }
       return pass(/Uncommitted changes/.test(shown) && shown.includes('web-graph/alpha/data.txt') && after.branch === before.branch
         && after.head === before.head && after.file === 'dirty', `refusal="${shown}" before=${JSON.stringify(before)} after=${JSON.stringify(after)}`);
+    });
+
+    await check('Graph › right-click › Create branch here… makes the branch at that commit and labels its row (project)', async () => {
+      const before = { branch: branchOf(RA), head: head(RA) };
+      await graph(PA, gc.c2);
+      await rowMenu(gc.c1, 'Create branch here…');
+      await fillCreate(`web-br-${RUN}`, { submit: 'Create branch' });
+      const shown = await until(async () => (await rowLabels(gc.c1)).includes(`web-br-${RUN}`), 15000, 500);
+      const ref = refAt(RA, `refs/heads/web-br-${RUN}`);
+      return pass(shown && ref === gc.c1 && branchOf(RA) === before.branch && head(RA) === before.head,
+        `label on row=${!!shown} ${JSON.stringify(await rowLabels(gc.c1))} ref=${ref} want ${gc.c1} branch ${branchOf(RA)} ${await toastText()}`);
+    });
+
+    await check('Graph › Create branch here… with a name already taken says so and creates nothing', async () => {
+      const refs = cgit(RA, "for-each-ref --format='%(refname) %(objectname)'");
+      await graph(PA, gc.c2);
+      await rowMenu(gc.c2, 'Create branch here…');
+      await fillCreate(`web-br-${RUN}`, { submit: 'Create branch' });
+      const err = modal().locator('.gitcfg-dialog-error');
+      const said = await err.waitFor({ timeout: 15000 }).then(() => err.innerText(), () => '');
+      await fillCreate('has space', { submit: 'Create branch' });
+      const said2 = await until(async () => { const t = await err.innerText(); return /not a valid/.test(t) ? t : null; }, 15000, 300);
+      await cancelModal();
+      const same = cgit(RA, "for-each-ref --format='%(refname) %(objectname)'") === refs;
+      return pass(/already exists/.test(said) && said2 && same && refAt(RA, `refs/heads/web-br-${RUN}`) === gc.c1,
+        `taken="${said}" invalid="${said2}" refs unchanged=${same}`);
+    });
+
+    await check('Graph › Create branch here… › Cancel creates nothing', async () => {
+      await graph(PA, gc.c2);
+      await rowMenu(gc.c1, 'Create branch here…');
+      await fillCreate(`web-nobr-${RUN}`);
+      await cancelModal();
+      return pass(refAt(RA, `refs/heads/web-nobr-${RUN}`) === '', 'the branch was created');
+    });
+
+    await check('Graph › keyboard: a row, Enter, Actions › Create tag here… with a message makes an annotated tag', async () => {
+      await graph(PA, gc.c2);
+      await commitRow(gc.c1).focus();
+      await pg.keyboard.press('Enter');
+      const actions = button('Actions', pg.locator('.gitcfg-commit-detail'));
+      await actions.focus();
+      await pg.keyboard.press('Enter');
+      await ctxMenu().waitFor({ timeout: 10000 });
+      await pg.keyboard.press('ArrowDown');
+      const focused = await pg.evaluate(() => document.activeElement && document.activeElement.textContent);
+      await pg.keyboard.press('Enter');
+      const m = modal();
+      await m.getByLabel('Tag name').focus();
+      await pg.keyboard.type(`web-ann-${RUN}`);
+      await m.getByLabel('Message (optional)').focus();
+      await pg.keyboard.type(`web annotated ${RUN}`);
+      await button('Create tag', m).focus();
+      await pg.keyboard.press('Enter');
+      const shown = await until(async () => (await rowLabels(gc.c1)).includes(`web-ann-${RUN}`), 15000, 500);
+      const t = { at: refAt(RA, `refs/tags/web-ann-${RUN}`), type: refType(RA, `refs/tags/web-ann-${RUN}`),
+        msg: cgit(RA, `for-each-ref --format='%(contents:subject)' refs/tags/web-ann-${RUN}`) };
+      return pass(focused === 'Create tag here…' && shown && t.at === gc.c1 && t.type === 'tag' && t.msg === `web annotated ${RUN}`,
+        `focused="${focused}" label=${!!shown} tag=${JSON.stringify(t)} want ${gc.c1} ${await toastText()}`);
+    });
+
+    await check('Graph › right-click › Create tag here… without a message makes a lightweight tag', async () => {
+      await graph(PA, gc.c2);
+      await rowMenu(gc.c2, 'Create tag here…');
+      await fillCreate(`web-light-${RUN}`, { submit: 'Create tag' });
+      const shown = await until(async () => (await rowLabels(gc.c2)).includes(`web-light-${RUN}`), 15000, 500);
+      const t = { at: refAt(RA, `refs/tags/web-light-${RUN}`), type: refType(RA, `refs/tags/web-light-${RUN}`) };
+      return pass(shown && t.at === gc.c2 && t.type === 'commit', `label=${!!shown} tag=${JSON.stringify(t)} want ${gc.c2}`);
+    });
+
+    await check('Graph › right-click › Copy SHA puts that commit\'s SHA on the clipboard', async () => {
+      await h.ctx().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: GW });
+      await pg.evaluate(() => navigator.clipboard.writeText(''));
+      await graph(PA, gc.c2);
+      await rowMenu(gc.c1, 'Copy SHA');
+      const clip = await until(async () => pg.evaluate(() => navigator.clipboard.readText()).then((t) => t === gc.c1 ? t : null), 5000, 300);
+      return pass(clip === gc.c1, `clipboard=${clip} want ${gc.c1}`);
+    });
+
+    await check('Graph › sidebar › Delete a tag › Cancel keeps it', async () => {
+      await graph(PA, gc.c2);
+      await button('Delete', side('tag', `web-light-${RUN}`)).click();
+      await cancelModal();
+      return pass(refAt(RA, `refs/tags/web-light-${RUN}`) === gc.c2, 'the tag was deleted');
+    });
+
+    await check('Graph › sidebar › Delete a tag (confirmed) deletes only that tag; the confirm says a pushed copy stays on the remote', async () => {
+      await graph(PA, gc.c2);
+      await button('Delete', side('tag', `web-light-${RUN}`)).click();
+      const text = await modal().innerText();
+      await confirm('Delete');
+      const gone = await until(async () => refAt(RA, `refs/tags/web-light-${RUN}`) === '', 15000, 500);
+      const off = await until(async () => (await side('tag', `web-light-${RUN}`).count()) === 0 && !(await rowLabels(gc.c2)).includes(`web-light-${RUN}`), 15000, 500);
+      return pass(gone && off && /already pushed stays on the remote/.test(text) && refAt(RA, `refs/tags/web-ann-${RUN}`) === gc.c1,
+        `gone=${gone} off the page=${off} confirm="${text.replace(/\n/g, ' ')}"`);
+    });
+
+    await check('Graph › the commit menu and the create and delete dialogs fit at 1366×640 with no page scroll', async () => {
+      await graph(PA, gc.c2);
+      await pg.setViewportSize({ width: 1366, height: 640 });
+      await sleep(800);
+      // Every drawn box in it (the dialog's fields and buttons too) lies inside the window, and
+      // nothing in it scrolls.
+      const inside = (loc) => loc.evaluate((root) => [root, ...root.querySelectorAll('*')].every((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const scrolls = /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
+          && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+        return !scrolls && (!r.width || !r.height || (r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight));
+      }));
+      const out = {};
+      // At the right-hand end of a row, by the window's edge: the menu must move back inside it.
+      const rb = await commitRow(gc.c2).boundingBox();
+      await commitRow(gc.c2).click({ button: 'right', position: { x: rb.width - 3, y: rb.height / 2 } });
+      await ctxMenu().waitFor({ timeout: 10000 });
+      out.menu = { inside: await inside(ctxMenu()), items: await ctxMenu().getByRole('menuitem').count(), ...(await scrolls(1366, 640)) };
+      await pg.setViewportSize({ width: 1366, height: 640 });
+      for (const [item, kind] of [['Create branch here…', 'branch'], ['Create tag here…', 'tag']]) {
+        await sleep(500);
+        await rowMenu(gc.c2, item);
+        await modal().getByLabel(/^(Branch|Tag) name$/).waitFor({ timeout: 10000 });
+        out[kind] = { inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await cancelModal();
+      }
+      await button('Delete', side('tag', `web-ann-${RUN}`)).click();
+      out.deleteTag = { inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+      await cancelModal();
+      const all = Object.values(out);
+      return pass(out.menu.items === 3 && all.every((r) => r.inside && !r.page.length && !r.stray.length), JSON.stringify(out));
     });
 
     await check('Projects › Rename to main (offered when the automatic rename failed)', async () => {
@@ -1922,6 +2089,17 @@ with zipfile.ZipFile(out, 'w') as z:
       const t = { now: (await diffSide(d, 'new')).trim(), title: await d.locator('.gitcfg-diff-title > span').first().innerText() };
       return pass(JSON.stringify(r.lit) === JSON.stringify([cA]) && r.dimmedRest && t.title === `web-comb-${RUN}/data.txt` && t.now === 'a',
         `matching=${JSON.stringify(r.lit)} want [${cA}] (not ${cB}) detail=${JSON.stringify(t)}`);
+    });
+
+    await check('Graph (Combined) › right-click › Create tag here… on a project tags the gateway repository at that commit', async () => {
+      const at = head();
+      await graph(PA, at);
+      await rowMenu(at, 'Create tag here…');
+      await fillCreate(`web-comb-tag-${RUN}`, { message: 'combined tag', submit: 'Create tag' });
+      const shown = await until(async () => (await rowLabels(at)).includes(`web-comb-tag-${RUN}`), 15000, 500);
+      const t = { at: refAt('.', `refs/tags/web-comb-tag-${RUN}`), type: refType('.', `refs/tags/web-comb-tag-${RUN}`), own: onDisk(`projects/${PA}/.git`) };
+      cgit('.', `tag -d web-comb-tag-${RUN}`);
+      return pass(shown && t.at === at && t.type === 'tag' && !t.own, `label=${!!shown} tag=${JSON.stringify(t)} want ${at} ${await toastText()}`);
     });
 
     await check('Configure versioning › Layout › Switch to Separate… with earlier history restored', async () => {

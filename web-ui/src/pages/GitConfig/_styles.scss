@@ -1448,3 +1448,46 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
     padding-left: var(--gitcfg-space-4, 1.25rem);
   }
 }
+
+// The Graph tab's commit menu; on the page's body, above the panes and any drawer.
+.gitcfg-ctxmenu {
+  @include gitcfg-surface;
+  position: fixed;
+  z-index: 1400;
+  min-width: 12rem;
+  margin: 0;
+  padding: var(--gitcfg-space-1) 0;
+  list-style: none;
+  background: var(--neutral-10);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
+
+  button {
+    display: block;
+    width: 100%;
+    padding: var(--gitcfg-space-1) var(--gitcfg-space-3);
+    border: 0;
+    background: none;
+    color: var(--neutral-90);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover:not(:disabled),
+    &:focus-visible {
+      background: var(--neutral-20);
+    }
+
+    &:disabled {
+      color: var(--neutral-50);
+      cursor: default;
+    }
+  }
+}
+
+.gitcfg-dialog-error {
+  @include gitcfg-surface;
+  margin: var(--gitcfg-space-2) 0 0;
+  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+  border-color: var(--error);
+  background: var(--error-10);
+}

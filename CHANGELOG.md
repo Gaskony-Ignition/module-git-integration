@@ -24,6 +24,15 @@ upstream's; everything below is this fork.
   that differs, old and new. Anything else, or a view that does not parse, shows the text diff only.
 - A diff over 1000 lines draws the first 1000 and says how many there are, instead of stalling the
   browser; a changed block too big to line up is shown as removed, then added.
+- Right-click a commit in the graph (or use **Actions** in its detail, from the keyboard) for
+  **Create branch here…**, **Create tag here…** and **Copy SHA**. A new branch can be checked out
+  straight away, through the same confirm and refusals as a double-click. A tag with a message is
+  annotated, without one lightweight. A taken or invalid name is refused in the dialog with the
+  reason. Works on the gateway repository and any project, Separate or Combined; the Git policy's
+  branch switch turns it off.
+- **Delete** on each tag in the sidebar, after a confirm. It deletes the tag on this gateway only; a
+  copy already pushed stays on the remote.
+- Routes `POST /create-branch-at`, `/create-tag-at` and `/delete-tag`.
 - `GET /file-diff` carries `components` for a `view.json`.
 - Routes `GET /log-search` and `GET /stashes`; `/history`, `/commit-files` and `/file-diff` take
   `?project=` (paths project-relative; in Combined only that project's files).

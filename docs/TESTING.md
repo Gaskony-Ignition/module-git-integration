@@ -143,6 +143,12 @@ Three phases run only with `--only`:
 | POST /config-pull | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
 | POST /config-update-from | gateway | `test/regression/suite.js` "Update from main: merge commit, up to date, conflict undone; Delete refuses unpushed work" | regression |
 | POST /branch-delete | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
+| POST /create-branch-at (project Separate, config repository; taken, invalid and clashing names, unknown or short SHA refused, refs unchanged) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing", "create-branch-at, create-tag-at, delete-tag on the gateway config repository" | regression |
+| POST /create-tag-at (annotated with a message, lightweight without; same refusals) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing" | regression |
+| POST /delete-tag (only that tag; missing and `../` names refused) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing" | regression |
+| POST /create-branch-at, /create-tag-at, /delete-tag with a project in Combined (the gateway repository) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag with a project in Combined act on the gateway repository" | regression |
+| Ref routes refuse no session, no CSRF token, the Git policy (branch changes off) and traversal names | gateway | `test/regression/suite.js` "ref routes refuse a request with no session, one with no CSRF token, and one the Git policy forbids", "traversal project names refused" | regression |
+| Branch and tag at a commit, tag delete: name, SHA and existing-ref rules | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/RefCreateTest.java` | unit |
 | POST /branch-prune | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
 | POST /ignored-changes-ack | gateway | `test/regression/suite.js` "a person's change to an ignored resource is reported, and dismissed until changed again" | regression |
 | POST /config-match-remote (preview and confirm) | gateway | `test/regression/suite.js` "Match remote lists what it discards, then makes local equal the remote" | regression |
@@ -314,8 +320,19 @@ Three phases run only with `--only`:
 | Graph: Open pull request | web | `test/regression/web.js` "Graph › Open pull request opens the host's compare page" | web |
 | Graph: Set up pull request status | web | `test/regression/web.js` "Graph › Set up pull request status opens Credentials" | web |
 | Graph: ? help | web | `test/regression/web.js` "Graph › ? shows the branch actions help" | web |
+| Graph: right-click › Create branch here… (project) | web | `test/regression/web.js` "Graph › right-click › Create branch here… makes the branch at that commit and labels its row (project)" | web |
+| Graph: Create branch here… with Check out after creating (gateway repository) | web | `test/regression/web.js` "Graph › right-click › Create branch here… with Check out after creating switches the gateway to it" | web |
+| Graph: Create branch here… refused for a taken or invalid name | web | `test/regression/web.js` "Graph › Create branch here… with a name already taken says so and creates nothing" | web |
+| Graph: Create branch here… Cancel | web | `test/regression/web.js` "Graph › Create branch here… › Cancel creates nothing" | web |
+| Graph: keyboard: row Enter, Actions menu › Create tag here… (annotated) | web | `test/regression/web.js` "Graph › keyboard: a row, Enter, Actions › Create tag here… with a message makes an annotated tag" | web |
+| Graph: right-click › Create tag here… (lightweight) | web | `test/regression/web.js` "Graph › right-click › Create tag here… without a message makes a lightweight tag" | web |
+| Graph: right-click › Copy SHA | web | `test/regression/web.js` "Graph › right-click › Copy SHA puts that commit's SHA on the clipboard" | web |
+| Graph: sidebar tag Delete confirm | web | `test/regression/web.js` "Graph › sidebar › Delete a tag (confirmed) deletes only that tag; the confirm says a pushed copy stays on the remote" | web |
+| Graph: sidebar tag Delete Cancel | web | `test/regression/web.js` "Graph › sidebar › Delete a tag › Cancel keeps it" | web |
+| Graph: commit menu and create/delete dialogs at 1366×640 (menu inside the window, no page scroll) | web | `test/regression/web.js` "Graph › the commit menu and the create and delete dialogs fit at 1366×640 with no page scroll" | web |
 | Graph (Combined): checkout switches every project | web | `test/regression/web.js` "Graph (Combined) › checking out a branch switches every project" | web |
 | Graph (Combined): a project's search and commit detail | web | `test/regression/web.js` "Graph (Combined) › a project's search and commit detail see only that project, paths project-relative" | web |
+| Graph (Combined): right-click › Create tag here… on a project | web | `test/regression/web.js` "Graph (Combined) › right-click › Create tag here… on a project tags the gateway repository at that commit" | web |
 | History: expand a commit | web | `test/regression/web.js` "History › expanding a commit lists its resources" | web |
 | History: open a resource diff | web | `test/regression/web.js` "History › a resource opens its diff" | web |
 | History: row menu Restore this version, confirm | web | `test/regression/web.js` "History › Restore this version brings a deleted resource back" | web |

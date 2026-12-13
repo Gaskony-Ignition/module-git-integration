@@ -133,6 +133,47 @@ const fileIn = (rel) => dexec(`cat ${DATA}/${rel} 2>/dev/null || true`);
 // As the gateway's own user, so the gateway can later change or delete what it writes.
 const asGw = (cmd) => rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c ${JSON.stringify(cmd)}`);
 const shasOf = async (query) => (await api('GET', '/log-search?' + query)).json.shas || [];
+// A ref in a repository of the container: the commit it names (peeled), its object type, or ''.
+const refAt = (rel, ref) => rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/${rel} rev-parse -q --verify '${ref}^{commit}' || true`);
+const refType = (rel, ref) => rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/${rel} cat-file -t '${ref}' 2>/dev/null || true`);
+// The ref routes on one repository (body: project or repo), each refusal checked to leave the refs
+// as they were. rel is that repository's folder under the data directory.
+async function refRoutes(rel, body, tag) {
+  const refs = () => cgit(rel, "for-each-ref --format='%(refname) %(objectname)'");
+  const old = cgit(rel, 'rev-parse HEAD~1');
+  const before = { head: cgit(rel, 'rev-parse HEAD'), branch: cgit(rel, 'rev-parse --abbrev-ref HEAD') };
+  const br = await api('POST', '/create-branch-at', { ...body, sha: old, name: `rb-${tag}` });
+  const ann = await api('POST', '/create-tag-at', { ...body, sha: old, name: `rt-${tag}-ann`, message: `route tag ${tag}` });
+  const light = await api('POST', '/create-tag-at', { ...body, sha: old, name: `rt-${tag}-light` });
+  const made = { branch: refAt(rel, `refs/heads/rb-${tag}`), ann: refAt(rel, `refs/tags/rt-${tag}-ann`), annType: refType(rel, `refs/tags/rt-${tag}-ann`),
+    tagger: cgit(rel, `for-each-ref --format='%(taggername)|%(contents:subject)' refs/tags/rt-${tag}-ann`),
+    light: refAt(rel, `refs/tags/rt-${tag}-light`), lightType: refType(rel, `refs/tags/rt-${tag}-light`),
+    head: cgit(rel, 'rev-parse HEAD'), on: cgit(rel, 'rev-parse --abbrev-ref HEAD') };
+  const snap = refs();
+  const no = {
+    takenBranch: await api('POST', '/create-branch-at', { ...body, sha: before.head, name: `rb-${tag}` }),
+    takenMain: await api('POST', '/create-branch-at', { ...body, sha: old, name: before.branch }),
+    takenTag: await api('POST', '/create-tag-at', { ...body, sha: before.head, name: `rt-${tag}-light`, message: 'again' }),
+    space: await api('POST', '/create-branch-at', { ...body, sha: old, name: 'has space' }),
+    dots: await api('POST', '/create-tag-at', { ...body, sha: old, name: 'a..b' }),
+    lock: await api('POST', '/create-branch-at', { ...body, sha: old, name: 'x.lock' }),
+    nosha: await api('POST', '/create-branch-at', { ...body, sha: '0'.repeat(40), name: `rb-${tag}-nosha` }),
+    short: await api('POST', '/create-tag-at', { ...body, sha: old.slice(0, 10), name: `rt-${tag}-short` }),
+    delMissing: await api('POST', '/delete-tag', { ...body, name: `rt-${tag}-none` }),
+    delOut: await api('POST', '/delete-tag', { ...body, name: `../heads/${before.branch}` }),
+  };
+  const unchanged = refs() === snap;
+  const bad = Object.entries(no).filter(([, r]) => r.status !== 400).map(([k, r]) => `${k} ${r.status}`);
+  const words = /already exists/.test(no.takenBranch.json.error) && /already exists/.test(no.takenTag.json.error) && /not a valid/.test(no.space.json.error);
+  const del = await api('POST', '/delete-tag', { ...body, name: `rt-${tag}-light` });
+  const after = { light: refAt(rel, `refs/tags/rt-${tag}-light`), ann: refAt(rel, `refs/tags/rt-${tag}-ann`), branch: refAt(rel, `refs/heads/rb-${tag}`) };
+  cgit(rel, `branch -D rb-${tag}`);
+  cgit(rel, `tag -d rt-${tag}-ann`);
+  return pass(ok(br) && ok(ann) && ok(light) && ok(del) && made.branch === old && made.ann === old && made.annType === 'tag'
+    && made.tagger === `admin|route tag ${tag}` && made.light === old && made.lightType === 'commit' && made.head === before.head && made.on === before.branch
+    && !bad.length && words && unchanged && after.light === '' && after.ann === old && after.branch === old,
+  `made ${JSON.stringify(made)} want ${old}; not refused with 400: ${bad.join(', ') || 'none'}; messages ok=${words} (${no.takenBranch.json.error} / ${no.space.json.error}); refs unchanged by refusals=${unchanged}; after delete ${JSON.stringify(after)}`);
+}
 const ls = {};
 // The fixtures' Main view, edited as the Designer would save it: the Title label's text changed
 // and given a position, a label added. Answers the original bytes (base64), for a restore.
@@ -358,6 +399,31 @@ async function sep1() {
     return pass(r.length === 1 && r[0].sha === sha && r[0].ref === 'stash@{0}' && /route stash/.test(r[0].message) && after && after.length === 0,
       `listed ${JSON.stringify(r)} want ${sha}; after drop ${JSON.stringify(after)}`);
   });
+  await check('create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing', async () =>
+    refRoutes('projects/Example_B', { project: 'Example_B' }, 'sep'));
+  await check('create-branch-at, create-tag-at, delete-tag on the gateway config repository', async () =>
+    refRoutes('.', { repo: 'config' }, 'cfg'));
+  await check('ref routes refuse a request with no session, one with no CSRF token, and one the Git policy forbids', async () => {
+    const R = 'projects/Example_B';
+    const sha = cgit(R, 'rev-parse HEAD');
+    const routes = [['/create-branch-at', { project: 'Example_B', sha, name: 'perm-b' }], ['/create-tag-at', { project: 'Example_B', sha, name: 'perm-t' }],
+      ['/delete-tag', { project: 'Example_B', name: 'perm-keep' }]];
+    cgit(R, `tag perm-keep ${sha}`);
+    const got = [];
+    for (const [r, b] of routes) {
+      const anon = spawnSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', 'POST', '-H', 'Content-Type: application/json', '-d', JSON.stringify(b), `${GW}/data/git-config${r}`], { encoding: 'utf8' }).stdout;
+      const nocsrf = await ctx.request.fetch(`${GW}/data/git-config${r}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(b), failOnStatusCode: false });
+      got.push([r, +anon, nocsrf.status()]);
+    }
+    const lock = await api('POST', '/policy', { ...OPEN_POLICY, branchSwitch: false });
+    const pol = [];
+    for (const [r, b] of routes) pol.push([r, (await api('POST', r, b)).status]);
+    await api('POST', '/policy', OPEN_POLICY);
+    const refs = { b: refAt(R, 'refs/heads/perm-b'), t: refAt(R, 'refs/tags/perm-t'), keep: refAt(R, 'refs/tags/perm-keep') };
+    cgit(R, 'tag -d perm-keep');
+    return pass(got.every(([, a, n]) => a >= 400 && n >= 400) && ok(lock) && pol.every(([, st]) => st === 403) && refs.b === '' && refs.t === '' && refs.keep === sha,
+      `no session/no CSRF ${JSON.stringify(got)}; policy ${lock.status} → ${JSON.stringify(pol)}; refs ${JSON.stringify(refs)}`);
+  });
   await check('history, commit-files and file-diff take ?project= (Separate)', async () => {
     const h = (await api('GET', '/history?project=Example_B&skip=0&limit=5')).json.commits || [];
     const f = (await api('GET', `/commit-files?project=Example_B&hash=${ls.b}`)).json;
@@ -549,6 +615,10 @@ async function security(tag) {
       got.push([n, (await api('POST', '/project-init', { project: n })).status]);
       got.push([n + '(graph)', (await api('GET', '/branch-graph?project=' + q(n))).status]);
       got.push([n + '(delivery)', (await api('POST', '/delivery', { project: n, delivery: 'off' })).status]);
+      const sha = cgit('.', 'rev-parse HEAD');
+      for (const [r, b] of [['/create-branch-at', { sha, name: 'trav-b' }], ['/create-tag-at', { sha, name: 'trav-t' }], ['/delete-tag', { name: 'trav-t' }]]) {
+        got.push([n + `(${r})`, (await api('POST', r, { ...b, project: n })).status]);
+      }
       for (const r of ['/log-search?field=message&q=x&', '/stashes?', '/history?', '/commit-files?hash=HEAD&', '/file-diff?hash=HEAD&path=x&']) {
         got.push([n + `(${r.split('?')[0]})`, (await api('GET', r + 'project=' + q(n))).status]);
       }
@@ -681,6 +751,8 @@ async function comb() {
       && (d.old || '').trim() === 'a' && (d.new || '').trim() === 'a2' && out.status === 400 && h[0] === both && h[1] === cA && !h.includes(cB),
     `resource=${JSON.stringify(res)} want [${both},${cA}] prefix=${prefix.length} files=${JSON.stringify(files)} diff=${JSON.stringify(d)} outside=${out.status} history=${h.join(',')}`);
   });
+  await check('create-branch-at, create-tag-at, delete-tag with a project in Combined act on the gateway repository', async () =>
+    refRoutes('.', { project: 'Example_A' }, 'comb'));
   await check('file-diff of a view.json lists its components with ?project= and on the gateway repository (Combined)', async () => {
     const rel = `projects/Example_A/${VIEW}`;
     const was = JSON.parse(fileIn(rel)).root.children[0].props.text;

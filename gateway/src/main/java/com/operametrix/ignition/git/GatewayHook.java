@@ -14,6 +14,7 @@ import com.operametrix.ignition.git.records.GitPolicyRecord;
 import com.operametrix.ignition.git.records.GitRunnerRecord;
 import com.operametrix.ignition.git.records.ModeStore;
 import com.operametrix.ignition.git.managers.BranchHygiene;
+import com.operametrix.ignition.git.managers.RefCreate;
 import com.operametrix.ignition.git.managers.PolicyGate;
 import com.operametrix.ignition.git.managers.BranchProtection;
 import com.operametrix.ignition.git.managers.PullRequests;
@@ -565,6 +566,15 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/branch-delete").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchDelete).mount();
+        routes.newRoute("/create-branch-at").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleCreateBranchAt).mount();
+        routes.newRoute("/create-tag-at").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleCreateTagAt).mount();
+        routes.newRoute("/delete-tag").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleDeleteTag).mount();
         routes.newRoute("/branch-prune").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrune).mount();
@@ -794,6 +804,103 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 GitAudit.record(GitAudit.BRANCH, who, config ? null : project.trim(), branch.trim(), "",
                         "deleted local branch" + (force ? " (forced)" : ""));
             }
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** What a ref write from the Graph tab acts on: the request's {@code project} or {@code repo: "config"}. */
+    private record RefTarget(Path root, Object lock, String project) {
+    }
+
+    private static RefTarget refTarget(JsonObject body) {
+        String project = optString(body, "project");
+        boolean config = "config".equals(optString(body, "repo"));
+        if (!config && (project == null || project.isBlank())) {
+            throw new IllegalArgumentException("A project or repo=config is required.");
+        }
+        // repoFor checks the name through SafePaths; in Combined it is the gateway repository.
+        RepoLocator.Repo repo = config ? new RepoLocator.Repo(GitManager.getDataFolderPath(), "")
+                : GitManager.repoFor(project.trim());
+        if (!java.nio.file.Files.isDirectory(repo.root().resolve(".git"))) {
+            throw new IllegalArgumentException("That repository is not initialised.");
+        }
+        Object lock = config ? DataDirGitManager.lock() : GitManager.lockFor(repo);
+        return new RefTarget(repo.root(), lock, config ? null : project.trim());
+    }
+
+    /** A local branch at a commit picked on the Graph tab. Checking it out is /branch-checkout's. */
+    private Object handleCreateBranchAt(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse("Versioning page");
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
+            RefTarget t = refTarget(body);
+            String name = optString(body, "name");
+            String sha = optString(body, "sha");
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    RefCreate.branch(git, name, sha);
+                }
+            }
+            GitAudit.record(GitAudit.BRANCH, who, t.project(), name.trim(), sha.trim(), "created local branch");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("branch", name.trim());
+            o.addProperty("message", "Created branch " + name.trim() + " at " + sha.trim().substring(0, 7));
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** A tag at a commit picked on the Graph tab: annotated when the request carries a message. */
+    private Object handleCreateTagAt(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse("Versioning page");
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
+            RefTarget t = refTarget(body);
+            String name = optString(body, "name");
+            String sha = optString(body, "sha");
+            String message = optString(body, "message");
+            boolean annotated = message != null && !message.isBlank();
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    RefCreate.tag(git, name, sha, message,
+                            new org.eclipse.jgit.lib.PersonIdent(who, GitManager.resolveUserEmail(who)));
+                }
+            }
+            GitAudit.record(GitAudit.BRANCH, who, t.project(), "", sha.trim(),
+                    "created " + (annotated ? "annotated" : "lightweight") + " tag " + name.trim());
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("tag", name.trim());
+            o.addProperty("message", "Created tag " + name.trim() + " at " + sha.trim().substring(0, 7));
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Deletes a local tag; a copy already pushed stays on the remote. */
+    private Object handleDeleteTag(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse("Versioning page");
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
+            RefTarget t = refTarget(body);
+            String name = optString(body, "name");
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    RefCreate.deleteTag(git, name);
+                }
+            }
+            GitAudit.record(GitAudit.BRANCH, who, t.project(), "", "", "deleted local tag " + name.trim());
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("message", "Deleted tag " + name.trim() + " here; a copy already pushed stays on the remote.");
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);

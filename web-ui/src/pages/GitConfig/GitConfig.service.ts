@@ -613,6 +613,40 @@ export const gitConfigApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ["branches", "remote", "events"],
     }),
+    // A branch or tag at a commit the Graph tab picked; a refusal answers 400 with the reason.
+    createBranchAt: builder.mutation<
+      { ok: boolean; message: string },
+      RepoArg & { sha: string; name: string }
+    >({
+      query: ({ project, config, ...body }) => ({
+        url: `${BASE}/create-branch-at`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), ...body },
+      }),
+      invalidatesTags: ["branches", "events"],
+    }),
+    createTagAt: builder.mutation<
+      { ok: boolean; message: string },
+      RepoArg & { sha: string; name: string; message?: string }
+    >({
+      query: ({ project, config, ...body }) => ({
+        url: `${BASE}/create-tag-at`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), ...body },
+      }),
+      invalidatesTags: ["branches", "events"],
+    }),
+    deleteTag: builder.mutation<
+      { ok: boolean; message: string },
+      RepoArg & { name: string }
+    >({
+      query: ({ project, config, name }) => ({
+        url: `${BASE}/delete-tag`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), name },
+      }),
+      invalidatesTags: ["branches", "events"],
+    }),
     setBranchPrune: builder.mutation<{ ok: boolean }, { on: boolean }>({
       query: (body) => ({ url: `${BASE}/branch-prune`, method: "POST", body }),
       invalidatesTags: ["branches", "remote"],
@@ -1204,6 +1238,9 @@ export const {
   useFetchConfigMutation,
   useUpdateFromBranchMutation,
   useDeleteBranchMutation,
+  useCreateBranchAtMutation,
+  useCreateTagAtMutation,
+  useDeleteTagMutation,
   useSetBranchPruneMutation,
   useMatchRemoteMutation,
   useGetIgnoredChangesQuery,
