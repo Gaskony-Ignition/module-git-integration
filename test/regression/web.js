@@ -95,6 +95,9 @@ module.exports = (h) => {
     if (repoName) await choose(pg, 'Repository', repoName);
     await pg.locator(`.gitcfg-graph-rows li${tip ? `[data-sha="${tip}"]` : ''}`).first().waitFor({ timeout: 30000 });
   }
+  // The Graph tab's Fetch / Pull / Push toolbar, and the ↑↓ it shows.
+  const toolbar = () => pg.getByRole('toolbar', { name: 'Remote' });
+  const aheadBehind = () => toolbar().locator('.gitcfg-graph-ab').innerText().catch(() => '');
   // A sidebar row: kind local, remote, tag or stash, by its ref name.
   const side = (kind, name) => pg.locator(`.gitcfg-side li[data-ref="${kind}:${name}"]`);
   const sideNames = (kind) => pg.locator(`.gitcfg-side li[data-ref^="${kind}:"]`)
@@ -564,6 +567,19 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(got && onDisk('config/zz-web-match.txt'), `head=${head()} want ${tip} ${await toastText()}`);
     });
 
+    await check('Graph › toolbar Match remote… (gateway repository) discards local commits after the preview', async () => {
+      await inSync();
+      await holiday();
+      const tip = remoteCommit('dev', 'gateway', `echo match > config/zz-web-tbmatch-${RUN}.txt && git add -A && git commit -qm "web toolbar match"`);
+      await api('POST', '/config-fetch', {});
+      await graph(undefined, head());
+      await button('Match remote…', toolbar()).click();
+      await modal().getByText(/are discarded/).first().waitFor({ timeout: 15000 });
+      await confirm('Match remote');
+      const got = await until(async () => head() === tip, 30000);
+      return pass(got && onDisk(`config/zz-web-tbmatch-${RUN}.txt`), `head=${head()} want ${tip} ${await toastText()}`);
+    });
+
     await check('Header › Abort merge… puts the files back', async () => {
       await inSync();
       remoteCommit('dev', 'gateway', 'echo remote > config/zz-web-conflict.txt && git add -A && git commit -qm "web conflict remote"');
@@ -903,6 +919,37 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(got && anc === 'y' && branchOf() === 'main', `file=${got} ancestor=${anc} ${await toastText()}`);
     });
 
+    await check('Graph › toolbar Remote sync (gateway repository) pushes the branch and a new tag as writer', async () => {
+      await inSync();
+      await holiday();
+      const local = head();
+      cgit('.', `tag web-cfg-tag-${RUN}`);
+      await graph(undefined, local);
+      const n = logLines().length;
+      await toolbar().getByRole('button', { name: /^Remote sync/ }).click();
+      await confirm('Push');
+      const pushed = await until(async () => bareRev('dev', 'gateway', 'refs/heads/main') === local
+        && bareRev('dev', 'gateway', `refs/tags/web-cfg-tag-${RUN}`) === local, 30000);
+      const lines = newLog(n);
+      return pass(pushed && lines.some((l) => /-dev writer POST .*gateway.*git-receive-pack 200/.test(l)),
+        `remote main=${bareRev('dev', 'gateway', 'refs/heads/main')} local=${local} tag=${bareRev('dev', 'gateway', `refs/tags/web-cfg-tag-${RUN}`)} ${await toastText()}`);
+    });
+
+    await check('Graph › toolbar Fetch (gateway repository) shows ↓1 and changes no files; Pull brings the commit in and draws it', async () => {
+      await inSync();
+      const tip = remoteCommit('dev', 'gateway', `echo t > config/zz-web-tb-${RUN}.txt && git add -A && git commit -qm "web toolbar ${RUN}"`);
+      await graph(undefined, head());
+      await button('Fetch', toolbar()).click();
+      const shown = await until(async () => (await aheadBehind()) === '↑0 ↓1', 30000, 500);
+      const fetched = cgit('.', 'rev-parse refs/remotes/origin/main') === tip && !onDisk(`config/zz-web-tb-${RUN}.txt`);
+      await toolbar().getByRole('button', { name: /^Pull/ }).click();
+      const pulled = await until(async () => onDisk(`config/zz-web-tb-${RUN}.txt`), 30000);
+      const drawn = await commitRow(tip).first().waitFor({ timeout: 20000 }).then(() => true, () => false);
+      const after = await until(async () => (await aheadBehind()) === '↑0 ↓0', 15000, 500);
+      return pass(shown && fetched && pulled && drawn && after,
+        `↑↓ after Fetch "${await aheadBehind()}" (${!!shown}); origin/main ${cgit('.', 'rev-parse refs/remotes/origin/main')} want ${tip}, file before pull=${!fetched}; pulled=${pulled} drawn=${drawn} ↑↓ after=${!!after} ${await toastText()}`);
+    });
+
     await check('Graph › Open pull request opens the host\'s compare page', async () => {
       // A GitHub-shaped remote (owner/repo) on a host the policy names as GitHub.
       rsh(`ln -sfn . ${D}/dev/web`);
@@ -977,6 +1024,15 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await graph(PB, head(`projects/${PB}`));
       await button('Set this project\'s remote').click();
       return pass(await until(async () => tabSelected('Projects'), 5000, 300), 'Projects tab not selected');
+    });
+
+    await check('Graph › a project with no remote: Fetch, Pull and Push… are disabled and say why', async () => {
+      await graph(PB, head(`projects/${PB}`));
+      const tb = toolbar();
+      const off = [];
+      for (const b of ['Fetch', 'Pull', 'Push…']) off.push(await button(b, tb).isDisabled());
+      const note = await tb.getByRole('note').innerText().catch(() => '');
+      return pass(off.every(Boolean) && /No remote is set for this project/.test(note), `disabled ${JSON.stringify(off)} note "${note}"`);
     });
 
     await check('Projects › Edit › version a project with a remote and credential', async () => {
@@ -1314,10 +1370,16 @@ with zipfile.ZipFile(out, 'w') as z:
         await button(m, d).click();
         views['big ' + m] = await scrolls(1366, 640);
       }
+      const projBar = await toolbar().isVisible();
+      await button('Push…', toolbar()).click();
+      const pushDialog = await scrolls(1366, 640);
+      await cancelModal();
       await graph('Gateway configuration', head());
+      const cfgBar = await toolbar().isVisible();
       const cfg = await scrolls(1366, 640);
-      const all = [proj, cfg, ...Object.values(views)];
-      return pass(all.every((r) => !r.page.length && !r.stray.length), `project ${JSON.stringify(proj)} config ${JSON.stringify(cfg)} ${JSON.stringify(views)}`);
+      const all = [proj, cfg, pushDialog, ...Object.values(views)];
+      return pass(projBar && cfgBar && all.every((r) => !r.page.length && !r.stray.length),
+        `toolbar shown: project ${projBar} config ${cfgBar}; project ${JSON.stringify(proj)} config ${JSON.stringify(cfg)} push dialog ${JSON.stringify(pushDialog)} ${JSON.stringify(views)}`);
     });
 
     await check('Graph › double-click a local branch checks it out (project)', async () => {
@@ -1486,6 +1548,54 @@ with zipfile.ZipFile(out, 'w') as z:
       await cancelModal();
       const all = Object.values(out);
       return pass(out.menu.items === 3 && all.every((r) => r.inside && !r.page.length && !r.stray.length), JSON.stringify(out));
+    });
+
+    await check('Graph › toolbar Push… on a project sends the branch and its new tag as the project\'s credential', async () => {
+      if (branchOf(RA) !== 'main') cgit(RA, 'checkout -q main');
+      await api('POST', '/project-pull', { project: PA });
+      cgit(RA, `commit -q --allow-empty -m "web project push ${RUN}"`);
+      cgit(RA, `tag -a web-pt-${RUN} -m "web project tag"`);
+      const local = head(RA);
+      await graph(PA, local);
+      const who = await toolbar().getByText(/stored credential/).innerText().catch(() => '');
+      const n = logLines().length;
+      await button('Push…', toolbar()).click();
+      await confirm('Push');
+      const pushed = await until(async () => bareRev('dev', 'example-a', 'refs/heads/main') === local
+        && bareRev('dev', 'example-a', `refs/tags/web-pt-${RUN}`) === cgit(RA, `rev-parse refs/tags/web-pt-${RUN}`), 30000);
+      const lines = newLog(n);
+      return pass(/As admin's stored credential/.test(who) && pushed && lines.some((l) => /-dev writer POST .*example-a.*git-receive-pack 200/.test(l)),
+        `hint "${who}"; remote main=${bareRev('dev', 'example-a', 'refs/heads/main')} want ${local}; tag=${bareRev('dev', 'example-a', `refs/tags/web-pt-${RUN}`)} ${await toastText()}`);
+    });
+
+    await check('Graph › toolbar Push… › Cancel on a project pushes nothing', async () => {
+      cgit(RA, `commit -q --allow-empty -m "web project cancel ${RUN}"`);
+      const before = bareRev('dev', 'example-a', 'refs/heads/main');
+      await graph(PA, head(RA));
+      await button('Push…', toolbar()).click();
+      await cancelModal();
+      return pass(bareRev('dev', 'example-a', 'refs/heads/main') === before && head(RA) !== before, 'the remote moved');
+    });
+
+    await check('Graph › toolbar Fetch on a project shows ↓1 and changes no files', async () => {
+      gc.remote = remoteCommit('dev', 'example-a', `echo t > web-pf-${RUN}.txt && git add -A && git commit -qm "web project fetch ${RUN}"`);
+      await graph(PA, head(RA));
+      await button('Fetch', toolbar()).click();
+      const shown = await until(async () => /↓1$/.test(await aheadBehind()), 30000, 500);
+      return pass(shown && cgit(RA, 'rev-parse refs/remotes/origin/main') === gc.remote && !onDisk(`${RA}/web-pf-${RUN}.txt`),
+        `↑↓ "${await aheadBehind()}"; origin/main ${cgit(RA, 'rev-parse refs/remotes/origin/main')} want ${gc.remote} ${await toastText()}`);
+    });
+
+    await check('Graph › toolbar Pull on a project brings the remote commit in and draws it', async () => {
+      if (!gc.remote) throw new Error('no fetched commit');
+      await graph(PA, head(RA));
+      await button('Pull', toolbar()).click();
+      const pulled = await until(async () => onDisk(`${RA}/web-pf-${RUN}.txt`), 30000);
+      const anc = rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/${RA} merge-base --is-ancestor ${gc.remote} HEAD && echo y || echo n`);
+      const drawn = await commitRow(gc.remote).first().waitFor({ timeout: 20000 }).then(() => true, () => false);
+      // Back in step with the remote for the checks after these.
+      await api('POST', '/project-push', { project: PA });
+      return pass(pulled && anc === 'y' && drawn, `file=${pulled} ancestor=${anc} drawn=${drawn} ${await toastText()}`);
     });
 
     await check('Projects › Rename to main (offered when the automatic rename failed)', async () => {
@@ -1845,6 +1955,21 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(unrelated && got, `unrelated=${unrelated} HEAD~1=${cgit('.', 'rev-parse HEAD~1')} want ${tip} ${await toastText()}`);
     });
 
+    await check('Graph › toolbar Join remote history… (gateway repository) puts this gateway on top of an unrelated remote', async () => {
+      await inSync();
+      const tip = remoteCommit('prod', 'gateway', `echo p > config/zz-web-tbjoin-${RUN}.txt && git add -A && git commit -qm "prod gateway again"`, 'git push -q origin HEAD:main');
+      await ensureRemote(`${SRV.prod}/gateway.git`);
+      await api('POST', '/config-fetch', {});
+      const unrelated = await until(async () => (await remote()).unrelated, 20000);
+      await graph(undefined, head());
+      await button('Join remote history…', toolbar()).click();
+      await confirm('Join');
+      const got = await until(async () => cgit('.', 'rev-parse HEAD~1') === tip, 30000);
+      await ensureRemote();
+      await inSync();
+      return pass(unrelated && got, `unrelated=${unrelated} HEAD~1=${cgit('.', 'rev-parse HEAD~1')} want ${tip} ${await toastText()}`);
+    });
+
     await check('Remote › Remove remote… › Cancel keeps the remote', async () => {
       const before = await remote();
       await open('Remote');
@@ -2103,6 +2228,21 @@ with zipfile.ZipFile(out, 'w') as z:
       const t = { at: refAt('.', `refs/tags/web-comb-tag-${RUN}`), type: refType('.', `refs/tags/web-comb-tag-${RUN}`), own: onDisk(`projects/${PA}/.git`) };
       cgit('.', `tag -d web-comb-tag-${RUN}`);
       return pass(shown && t.at === at && t.type === 'tag' && !t.own, `label=${!!shown} tag=${JSON.stringify(t)} want ${at} ${await toastText()}`);
+    });
+
+    await check('Graph (Combined) › a project\'s toolbar says it acts on the gateway repository; Remote sync pushes it as writer', async () => {
+      await inSync();
+      await holiday();
+      const local = head();
+      await graph(PA, local);
+      const said = await toolbar().getByText(/is in the gateway repository/).innerText().catch(() => '');
+      const n = logLines().length;
+      await toolbar().getByRole('button', { name: /^Remote sync/ }).click();
+      await confirm('Push');
+      const pushed = await until(async () => bareRev('dev', 'gateway', 'refs/heads/main') === local, 30000);
+      const lines = newLog(n);
+      return pass(said.includes(PA) && pushed && lines.some((l) => /-dev writer POST .*gateway.*git-receive-pack 200/.test(l)),
+        `said "${said}"; remote main=${bareRev('dev', 'gateway', 'refs/heads/main')} want ${local} ${await toastText()}`);
     });
 
     await check('Configure versioning › Layout › Switch to Separate… with earlier history restored', async () => {

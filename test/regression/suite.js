@@ -65,7 +65,11 @@ let browser, ctx, csrf;
 async function login() {
   if (browser) await browser.close().catch(() => {});
   browser = await chromium.launch();
-  ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+  ({ ctx, csrf } = await session('admin', E.GW_PASS));
+}
+// A signed-in browser context of its own for one gateway user, and its CSRF token.
+async function session(user, password) {
+  const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   // The Create token page is on the git server, which a rig keeps on its own docker network; the check is the URL the
   // button opens, so serve a stub for that path where this browser cannot reach the server.
   if (!E.LOCAL) await ctx.route(`https://${BR}:${PORT}/settings/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'token page' }));
@@ -73,23 +77,26 @@ async function login() {
   await pg.goto(GW + '/web/home', { waitUntil: 'load', timeout: 90000 });
   const btn = pg.locator('text=Log In').first();
   await btn.waitFor({ state: 'visible', timeout: 30000 }); await pg.waitForTimeout(1500); await btn.click();
-  const u = pg.locator('input').first(); await u.waitFor({ timeout: 30000 }); await u.fill('admin'); await u.press('Enter');
-  const p = pg.locator('input[type="password"]').first(); await p.waitFor({ timeout: 30000 }); await p.fill(E.GW_PASS); await p.press('Enter');
+  const u = pg.locator('input').first(); await u.waitFor({ timeout: 30000 }); await u.fill(user); await u.press('Enter');
+  const p = pg.locator('input[type="password"]').first(); await p.waitFor({ timeout: 30000 }); await p.fill(password); await p.press('Enter');
   await pg.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
   await pg.waitForTimeout(2000);
-  csrf = (await (await ctx.request.get(GW + '/data/git-config/csrf')).json()).token;
-  if (!csrf) throw new Error('login failed: no CSRF token');
+  const csrf = (await (await ctx.request.get(GW + '/data/git-config/csrf')).json()).token;
+  if (!csrf) throw new Error(`login as ${user} failed: no CSRF token`);
   await pg.close();
+  return { ctx, csrf };
 }
-async function call(method, url, body, headers = {}) {
-  const opts = { method, headers: { 'X-CSRF-Token': csrf, 'Content-Type': 'application/json', ...headers }, timeout: 180000, failOnStatusCode: false };
+async function call(method, url, body, headers = {}, as = { ctx, csrf }) {
+  const opts = { method, headers: { 'X-CSRF-Token': as.csrf, 'Content-Type': 'application/json', ...headers }, timeout: 180000, failOnStatusCode: false };
   if (body !== undefined) opts.data = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
-  const r = await ctx.request.fetch(url, opts);
+  const r = await as.ctx.request.fetch(url, opts);
   const text = await r.text();
   let json = null; try { json = JSON.parse(text); } catch (e) { /* not JSON */ }
   return { status: r.status(), json: json || {}, text };
 }
 const api = (m, p, b) => call(m, GW + '/data/git-config' + p, b);
+// The same as another signed-in user (a session()).
+const apiAs = (as, m, p, b) => call(m, GW + '/data/git-config' + p, b, {}, as);
 const plat = (m, p, b, h) => call(m, GW + '/data/api/v1' + p, b, h);
 const ok = (r) => r.status >= 200 && r.status < 300 && !r.json.error;
 const refused = (r) => r.status >= 400;
@@ -324,6 +331,29 @@ async function sep1() {
     return pass(ok(s) && ok2, `save ${s.status} ${s.text.slice(0, 120)}; push ${p.status} ${JSON.stringify(p.json).slice(0, 150)}`);
   });
 
+  await check('config push sends the tags on the pushed commits; a tag the remote has elsewhere refuses it and changes nothing', async () => {
+    const T = Date.now().toString(36).slice(-5);
+    const refs = () => rsh(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname) %(objectname)'`);
+    await configChange();
+    cgit('.', `tag cfg-t-${T}`);
+    const old = cgit('.', 'rev-parse HEAD~1');
+    cgit('.', `tag cfg-old-${T} ${old}`);
+    const p = await api('POST', '/push', {});
+    const sent = { t: bareRev('dev', 'gateway', `refs/tags/cfg-t-${T}`), old: bareRev('dev', 'gateway', `refs/tags/cfg-old-${T}`) };
+    rsh(`git -C ${D}/dev/gateway.git tag cfg-clash-${T} ${old}`);
+    await configChange();
+    cgit('.', `tag cfg-clash-${T}`);
+    const before = refs();
+    const clash = await api('POST', '/push', {});
+    const unchanged = refs() === before;
+    cgit('.', `tag -d cfg-clash-${T}`);
+    const after = await api('POST', '/push', {});
+    return pass(ok(p) && JSON.stringify(p.json.tags) === JSON.stringify([`cfg-old-${T}`, `cfg-t-${T}`]) && sent.t === cgit('.', `rev-parse cfg-t-${T}`) && sent.old === old
+      && clash.status === 409 && new RegExp(`tag cfg-clash-${T} is already on origin`).test(clash.json.error) && unchanged
+      && ok(after) && bareRev('dev', 'gateway', 'refs/heads/main') === cgit('.', 'rev-parse HEAD'),
+    `push ${p.status} ${p.text.slice(0, 160)} remote ${JSON.stringify(sent)}; clash ${clash.status} ${clash.text.slice(0, 200)} unchanged=${unchanged}; after ${after.status} ${after.text.slice(0, 100)}`);
+  });
+
   await check('gateway repository: a lone master behind a remote main is renamed by itself', async () => {
     cgit('.', 'branch -m main master');
     const offer = (await api('GET', '/remote')).json.renameMaster;
@@ -424,6 +454,7 @@ async function sep1() {
     return pass(got.every(([, a, n]) => a >= 400 && n >= 400) && ok(lock) && pol.every(([, st]) => st === 403) && refs.b === '' && refs.t === '' && refs.keep === sha,
       `no session/no CSRF ${JSON.stringify(got)}; policy ${lock.status} → ${JSON.stringify(pol)}; refs ${JSON.stringify(refs)}`);
   });
+  await projectRemote();
   await check('history, commit-files and file-diff take ?project= (Separate)', async () => {
     const h = (await api('GET', '/history?project=Example_B&skip=0&limit=5')).json.commits || [];
     const f = (await api('GET', `/commit-files?project=Example_B&hash=${ls.b}`)).json;
@@ -606,6 +637,175 @@ with zipfile.ZipFile(out, 'w') as z:
   return fs.readFileSync(out);
 }
 
+// The Graph tab's Fetch, Pull and Push on a project's own repository (Separate): Example_A, linked to
+// dev/example-a with admin's writer credential; Example_B, local-only.
+async function projectRemote() {
+  const R = 'projects/Example_A';
+  const remoteRefs = () => rsh(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname) %(objectname)'`);
+  const localTag = (t) => cgit(R, `rev-parse refs/tags/${t}`);
+  const T = Date.now().toString(36).slice(-5);
+  await check('project-push sends the branch and the tags on its commits the remote lacks, as the project\'s credential', async () => {
+    cgit(R, `commit -q --allow-empty -m "pp one ${T}"`);
+    cgit(R, `tag pp-light-${T}`);
+    cgit(R, `commit -q --allow-empty -m "pp two ${T}"`);
+    cgit(R, `tag -a pp-ann-${T} -m "annotated ${T}"`);
+    cgit(R, `branch pp-side-${T} HEAD~1`);
+    cgit(R, `checkout -q pp-side-${T}`);
+    cgit(R, `commit -q --allow-empty -m "pp side ${T}"`);
+    cgit(R, `tag pp-off-${T}`);
+    cgit(R, 'checkout -q main');
+    const n = logLines().length;
+    const r = await api('POST', '/project-push', { project: 'Example_A' });
+    const lines = logLines().slice(n);
+    const got = { main: bareRev('dev', 'example-a', 'refs/heads/main'), light: bareRev('dev', 'example-a', `refs/tags/pp-light-${T}`),
+      ann: bareRev('dev', 'example-a', `refs/tags/pp-ann-${T}`),
+      off: rsh(`git -C ${D}/dev/example-a.git rev-parse -q --verify refs/tags/pp-off-${T} || true`) };
+    const again = await api('POST', '/project-push', { project: 'Example_A' });
+    cgit(R, `branch -D pp-side-${T}`);
+    cgit(R, `tag -d pp-off-${T}`);
+    return pass(ok(r) && r.json.from === 'main' && r.json.to === 'main'
+      && JSON.stringify(r.json.tags) === JSON.stringify([`pp-ann-${T}`, `pp-light-${T}`])
+      && got.main === cgit(R, 'rev-parse HEAD') && got.light === localTag(`pp-light-${T}`) && got.ann === localTag(`pp-ann-${T}`) && got.off === ''
+      && lines.some((l) => /-dev writer POST .*example-a.*git-receive-pack 200/.test(l))
+      && ok(again) && JSON.stringify(again.json.tags) === '[]',
+    `push ${r.status} ${r.text.slice(0, 200)}; remote ${JSON.stringify(got)} local main ${cgit(R, 'rev-parse HEAD')}; again ${again.text.slice(0, 120)}; log ${lines.join(' / ').slice(0, 300)}`);
+  });
+  await check('project-push refuses a tag the remote has at another commit and changes nothing on the remote', async () => {
+    const old = cgit(R, 'rev-parse HEAD~1');
+    rsh(`git -C ${D}/dev/example-a.git tag pp-clash-${T} ${old}`);
+    cgit(R, `commit -q --allow-empty -m "pp three ${T}"`);
+    cgit(R, `tag pp-clash-${T}`);
+    cgit(R, `tag pp-new-${T}`);
+    const before = remoteRefs();
+    const r = await api('POST', '/project-push', { project: 'Example_A' });
+    const unchanged = remoteRefs() === before;
+    cgit(R, `tag -d pp-clash-${T}`);
+    const after = await api('POST', '/project-push', { project: 'Example_A' });
+    return pass(r.status === 409 && new RegExp(`tag pp-clash-${T} is already on origin at another commit`).test(r.json.error) && unchanged
+      && ok(after) && JSON.stringify(after.json.tags) === JSON.stringify([`pp-new-${T}`]) && bareRev('dev', 'example-a', `refs/tags/pp-clash-${T}`) === old
+      && bareRev('dev', 'example-a', 'refs/heads/main') === cgit(R, 'rev-parse HEAD'),
+    `push ${r.status} ${r.text.slice(0, 220)}; remote unchanged=${unchanged}; after deleting the tag here ${after.status} ${after.text.slice(0, 150)}`);
+  });
+  await check('project-fetch moves origin and reports ↑↓; project-pull fast-forwards, then says up to date', async () => {
+    const tip = remoteCommit('dev', 'example-a', `echo pf > pf-${T}.txt && git add -A && git commit -qm "pf ${T}"`);
+    const f = await api('POST', '/project-fetch', { project: 'Example_A' });
+    const fetched = { origin: cgit(R, 'rev-parse refs/remotes/origin/main'), file: fileIn(`${R}/pf-${T}.txt`) };
+    const p = await api('POST', '/project-pull', { project: 'Example_A' });
+    const pulled = { head: cgit(R, 'rev-parse HEAD'), file: fileIn(`${R}/pf-${T}.txt`).trim() };
+    const p2 = await api('POST', '/project-pull', { project: 'Example_A' });
+    return pass(ok(f) && f.json.branch === 'main' && f.json.behind === 1 && f.json.ahead === 0 && fetched.origin === tip && fetched.file === ''
+      && ok(p) && p.json.changed && /fast-forward/.test(p.json.message) && pulled.head === tip && pulled.file === 'pf'
+      && ok(p2) && !p2.json.changed && /up to date/.test(p2.json.message),
+    `fetch ${f.text.slice(0, 120)} origin ${fetched.origin} want ${tip}; pull ${p.text.slice(0, 150)} ${JSON.stringify(pulled)}; again ${p2.text.slice(0, 100)}`);
+  });
+  await check('project-pull: fast-forward-only refuses a diverged branch, uncommitted work refuses, then a merge pulls', async () => {
+    const tip = remoteCommit('dev', 'example-a', `echo pd > pd-${T}.txt && git add -A && git commit -qm "pd ${T}"`);
+    cgit(R, `commit -q --allow-empty -m "pd local ${T}"`);
+    const mine = cgit(R, 'rev-parse HEAD');
+    const pol = await api('POST', '/policy', { ...OPEN_POLICY, pullFastForwardOnly: true });
+    const ff = await api('POST', '/project-pull', { project: 'Example_A' });
+    const afterFf = cgit(R, 'rev-parse HEAD');
+    await api('POST', '/policy', OPEN_POLICY);
+    dexec(`echo '# pd edit' >> ${DATA}/${R}/${CODE}`);
+    const dirty = await api('POST', '/project-pull', { project: 'Example_A' });
+    const afterDirty = cgit(R, 'rev-parse HEAD');
+    cgit(R, `checkout -q -- ${CODE}`);
+    const m = await api('POST', '/project-pull', { project: 'Example_A' });
+    const parents = cgit(R, 'rev-list --parents -n1 HEAD').split(' ').slice(1).sort();
+    const back = await api('POST', '/project-push', { project: 'Example_A' });
+    return pass(ok(pol) && ff.status === 409 && /only fast-forwards/.test(ff.json.error) && afterFf === mine
+      && dirty.status === 409 && /uncommitted/.test(dirty.json.error) && /code\.py/.test(dirty.json.error) && afterDirty === mine
+      && ok(m) && m.json.changed && /merge/.test(m.json.message) && JSON.stringify(parents) === JSON.stringify([mine, tip].sort()) && ok(back),
+    `ff-only ${ff.status} ${ff.text.slice(0, 160)} head kept=${afterFf === mine}; dirty ${dirty.status} ${dirty.text.slice(0, 160)}; merge ${m.text.slice(0, 120)} parents ${parents}; push back ${back.status}`);
+  });
+  await check('project routes refuse: no remote, no credential, bad or unknown project, push and pull the policy forbids — the remote unchanged', async () => {
+    const routes = ['/project-fetch', '/project-pull', '/project-push'];
+    const out = {};
+    for (const r of routes) out['noRemote ' + r] = await api('POST', r, { project: 'Example_B' });
+    const add = await api('POST', '/project-remote', { project: 'Example_B', url: `${SRV.dev}/example-b.git` });
+    const issue = (await project('Example_B')).remoteUserIssue || '';
+    for (const r of routes) out['noCred ' + r] = await api('POST', r, { project: 'Example_B' });
+    const bBefore = rsh(`git -C ${D}/dev/example-b.git for-each-ref --format='%(refname) %(objectname)'`);
+    cgit('projects/Example_B', 'remote remove origin');
+    for (const r of routes) {
+      out['bad ' + r] = await api('POST', r, { project: '../Example_A' });
+      out['unknown ' + r] = await api('POST', r, { project: 'No_Such_Project' });
+      out['none ' + r] = await api('POST', r, {});
+    }
+    const before = remoteRefs();
+    cgit(R, `commit -q --allow-empty -m "policy ${T}"`);
+    cgit(R, `tag pp-policy-${T}`);
+    await api('POST', '/policy', { ...OPEN_POLICY, pushAllowed: false });
+    out['policy /project-push'] = await api('POST', '/project-push', { project: 'Example_A' });
+    const pushKept = remoteRefs() === before;
+    await api('POST', '/policy', { ...OPEN_POLICY, deliveryModes: ['replace'] });
+    remoteCommit('dev', 'example-a', `echo pp > pp-pol-${T}.txt && git add -A && git commit -qm "policy remote ${T}"`);
+    const remoteBefore = remoteRefs();
+    out['policy /project-pull'] = await api('POST', '/project-pull', { project: 'Example_A' });
+    await api('POST', '/policy', OPEN_POLICY);
+    const unchanged = pushKept && remoteRefs() === remoteBefore;
+    const notPulled = fileIn(`${R}/pp-pol-${T}.txt`) === '';
+    const want = (k) => k.startsWith('noRemote') || k.startsWith('noCred') ? 409 : k.startsWith('policy') ? 403 : 400;
+    const wrong = Object.entries(out).filter(([k, r]) => r.status !== want(k)).map(([k, r]) => `${k} ${r.status} ${r.text.slice(0, 80)}`);
+    const words = /has no remote/.test(out['noRemote /project-push'].json.error) && /No credential is attached/.test(out['noCred /project-push'].json.error)
+      && /No credential is attached/.test(issue);
+    // Leave Example_A in step with its remote for the checks after these.
+    cgit(R, `tag -d pp-policy-${T}`);
+    const sync = await api('POST', '/project-pull', { project: 'Example_A' });
+    const push = await api('POST', '/project-push', { project: 'Example_A' });
+    return pass(ok(add) && !wrong.length && words && unchanged && notPulled
+      && rsh(`git -C ${D}/dev/example-b.git for-each-ref --format='%(refname) %(objectname)'`) === bBefore && ok(sync) && ok(push),
+    `not as expected: ${wrong.join('; ') || 'none'}; messages ok=${words} (issue "${issue}"); remote unchanged by refusals=${unchanged}; pulled anyway=${!notPulled}; tidy ${sync.status} ${push.status}`);
+  });
+  await check('project routes refuse a request with no session and one with no CSRF token', async () => {
+    const before = remoteRefs();
+    const head = cgit(R, 'rev-parse HEAD');
+    cgit(R, `commit -q --allow-empty -m "anon ${T}"`);
+    const got = [];
+    for (const r of ['/project-fetch', '/project-pull', '/project-push']) {
+      const b = JSON.stringify({ project: 'Example_A' });
+      const anon = spawnSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', 'POST', '-H', 'Content-Type: application/json', '-d', b, `${GW}/data/git-config${r}`], { encoding: 'utf8' }).stdout;
+      const nocsrf = await ctx.request.fetch(`${GW}/data/git-config${r}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, data: b, failOnStatusCode: false });
+      got.push([r, +anon, nocsrf.status()]);
+    }
+    const unchanged = remoteRefs() === before;
+    cgit(R, `reset -q --hard ${head}`);
+    return pass(got.every(([, a, n]) => a >= 400 && n >= 400) && unchanged, `${JSON.stringify(got)}; remote unchanged=${unchanged}`);
+  });
+  await check('project-push from another signed-in user with no credential of their own uses the project\'s (writer)', async () => {
+    const other = await secondUser();
+    const mine = (await apiAs(other, 'GET', '/credentials')).json.credentials || [];
+    const seen = ((await apiAs(other, 'GET', '/projects')).json.projects || []).find((x) => x.name === 'Example_A') || {};
+    cgit(R, `commit -q --allow-empty -m "other user ${T}"`);
+    const n = logLines().length;
+    const r = await apiAs(other, 'POST', '/project-push', { project: 'Example_A' });
+    const lines = logLines().slice(n);
+    return pass(!mine.length && seen.remoteUser === 'admin' && ok(r) && bareRev('dev', 'example-a', 'refs/heads/main') === cgit(R, 'rev-parse HEAD')
+      && lines.some((l) => /-dev writer POST .*example-a.*git-receive-pack 200/.test(l)),
+    `${OTHER} has ${mine.length} credential(s); remoteUser=${seen.remoteUser} issue=${seen.remoteUserIssue}; push ${r.status} ${r.text.slice(0, 200)}; log ${lines.join(' / ').slice(0, 200)}`);
+  });
+}
+
+// A second gateway user, a copy of admin with its password, signed in in a context of its own.
+const OTHER = 'regtest-op';
+let otherSession;
+async function secondUser() {
+  if (otherSession) return otherSession;
+  const f = `${DATA}/config/resources/core/ignition/user-source/default/users.json`;
+  const users = JSON.parse(dexec(`cat ${f}`));
+  if (!users.users.some((u) => u.username === OTHER)) {
+    const copy = JSON.parse(JSON.stringify(users.users.find((u) => u.username === 'admin')));
+    copy.username = OTHER;
+    copy.uuid = require('crypto').randomUUID();
+    users.users.push(copy);
+    writeIn(`config/resources/core/ignition/user-source/default/users.json`, JSON.stringify(users, null, 2) + '\n');
+    await plat('POST', '/scan/config');
+    await sleep(5000);
+  }
+  otherSession = await session(OTHER, E.GW_PASS);
+  return otherSession;
+}
+
 async function security(tag) {
   phase = tag + ' security';
   await check('traversal project names refused', async () => {
@@ -770,6 +970,14 @@ async function comb() {
   await check('push the gateway repository main → main', async () => {
     const p = await api('POST', '/push', {});
     return pass(ok(p) && p.json.to === 'main' && bareRev('dev', 'gateway', 'main') === cgit('.', 'rev-parse HEAD'), `${p.status} ${p.text.slice(0, 200)}`);
+  });
+  await check('project-fetch, -pull and -push in Combined refuse, naming the gateway repository; nothing moves', async () => {
+    const refs = () => rsh(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname) %(objectname)'`) + rsh(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname) %(objectname)'`);
+    const before = refs();
+    const out = [];
+    for (const r of ['/project-fetch', '/project-pull', '/project-push']) out.push(await api('POST', r, { project: 'Example_A' }));
+    return pass(out.every((r) => r.status === 409 && /in the gateway repository \(Combined layout\)/.test(r.json.error)) && refs() === before,
+      out.map((r) => `${r.status} ${r.text.slice(0, 120)}`).join(' / '));
   });
   await check('gateway branch switch: refused dirty, then succeeds with content', async () => {
     remoteCommit('dev', 'gateway', `git checkout -qb gw-feature && printf "def hello():\\n\\treturn 'gw'\\n" > projects/Example_A/${CODE} && git commit -qam gw`, 'git push -q origin gw-feature');
@@ -1043,6 +1251,34 @@ async function sep3() {
     return pass(!left.length && had && ok(rr) && !made && ok(back) && ok(i),
       `${left.join('; ') || 'no .git after any delete'}; remote kept=${had}; remove ${rr.status} .git=[${made}]; remote again ${back.status} init ${i.status}`);
   });
+  await check('Delete versioning while fetches, pulls and merges are on the network leaves no .git', async () => {
+    // Fetch, Pull, Merge this branch in and Match remote's preview fetch outside the repository lock,
+    // so a slow remote holds nothing up. One still on the network when the delete removed .git
+    // wrote FETCH_HEAD, refs and objects back into a new one.
+    const gitDir = () => dexec(`ls -A ${DATA}/.git 2>/dev/null | tr '\\n' ' ' || true`).trim();
+    const T = Date.now().toString(36).slice(-5);
+    const calls = [['/config-fetch', {}], ['/config-pull', {}], ['/config-update-from', { branch: 'main' }], ['/config-match-remote', { confirm: false }]];
+    const left = [];
+    let sent = 0;
+    for (let round = 1; round <= 3; round++) {
+      remoteCommit('dev', 'gateway', `echo ${round} > config/zz-race-${T}-${round}.txt && git add -A && git commit -qm "race ${T} ${round}"`);
+      let going = true;
+      const loops = Array.from({ length: 8 }, async (_, i) => {
+        for (let k = i; going; k++) { const [r, b] = calls[k % calls.length]; await api('POST', r, b); sent++; }
+      });
+      await sleep(1500);
+      const d = await api('POST', '/deinit', {});
+      going = false;
+      await Promise.all(loops);
+      await sleep(1000);
+      const there = gitDir();
+      if (!ok(d) || there) left.push(`round ${round}: deinit ${d.status} .git=[${there}]`);
+      if (there) dexec(`rm -rf ${DATA}/.git`);
+      const i = await api('POST', '/init', {});
+      if (!ok(i)) left.push(`round ${round}: init ${i.status} ${i.text.slice(0, 120)}`);
+    }
+    return pass(!left.length && sent > 12, `${left.join('; ') || 'no .git after any delete'}; ${sent} requests sent`);
+  });
   await check('Delete versioning keeps the remote; a new repository joins the remote history', async () => {
     const d = await api('POST', '/deinit', {});
     const kept = (await api('GET', '/remote')).json.configured;
@@ -1152,6 +1388,23 @@ async function audit() {
     const rows = (await auditRows(t0)).filter((i) => i.action === 'git pull');
     return pass(a.json.changed && !b.json.changed && rows.length === 1 && /commit=[0-9a-f]{40}/.test(rows[0].actionValue),
       `pull1 ${a.text.slice(0, 80)} pull2 ${b.text.slice(0, 60)} rows=${rows.length}`);
+  });
+  await check('project Push and Pull (Graph tab) write one row each, naming the credential; a Pull with nothing new writes none', async () => {
+    const R = 'projects/Example_A';
+    const sync = await api('POST', '/project-pull', { project: 'Example_A' });
+    cgit(R, 'commit -q --allow-empty -m "audit project push"');
+    const t0 = gwNow();
+    const p = await api('POST', '/project-push', { project: 'Example_A' });
+    remoteCommit('dev', 'example-a', 'git commit -q --allow-empty -m "audit project pull"');
+    const a = await api('POST', '/project-pull', { project: 'Example_A' });
+    const b = await api('POST', '/project-pull', { project: 'Example_A' });
+    const rows = (await auditRows(t0)).map((i) => ({ action: i.action, actor: i.actor, text: `${i.actionTarget} ${i.actionValue}` }))
+      .filter((i) => /^Example_A /.test(i.text));
+    const push = rows.filter((i) => i.action === 'git push');
+    const pull = rows.filter((i) => i.action === 'git pull');
+    return pass(ok(sync) && ok(p) && a.json.changed && !b.json.changed && push.length === 1 && pull.length === 1 && push[0].actor === 'admin'
+      && /commit=[0-9a-f]{40}.*credential of admin; from the Versioning page/.test(push[0].text) && /from the Versioning page/.test(pull[0].text),
+    `push ${p.status} pull ${a.text.slice(0, 80)} / ${b.text.slice(0, 60)}; rows ${JSON.stringify(rows).slice(0, 400)}`);
   });
   await check('project added from repository writes one row', async () => {
     const r = await oneRow(gwNow(), 'git project added from repository', async () =>

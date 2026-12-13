@@ -1491,3 +1491,17 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
   border-color: var(--error);
   background: var(--error-10);
 }
+
+// Fetch, Pull and Push on the Graph tab, for the repository the picker shows.
+.gitcfg-graph-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gitcfg-space-2);
+  margin-bottom: var(--gitcfg-space-2);
+}
+
+.gitcfg-graph-ab {
+  font-weight: 600;
+  white-space: nowrap;
+}

@@ -62,6 +62,42 @@ public class DataDirGitManager {
      */
     private static final Object DATA_DIR_LOCK = new Object();
 
+    /**
+     * Held for reading by a fetch running outside {@link #DATA_DIR_LOCK} (so a slow remote does not
+     * hold up auto-commits and Designers), for writing by Delete versioning: the delete waits for
+     * fetches in flight and none starts while it runs, so none writes into a removed {@code .git}.
+     * Never taken while holding {@link #DATA_DIR_LOCK}.
+     */
+    private static final java.util.concurrent.locks.ReentrantReadWriteLock FETCHES =
+            new java.util.concurrent.locks.ReentrantReadWriteLock();
+
+    private interface NetworkStep<T> {
+        T run(Git git) throws Exception;
+    }
+
+    /** A network step on the gateway repository, outside {@link #DATA_DIR_LOCK}; see {@link #FETCHES}. */
+    private static <T> T outsideLock(NetworkStep<T> step) {
+        FETCHES.readLock().lock();
+        try {
+            requireInitialised();
+            try (Git git = GitManager.getGit(dataDir())) {
+                return step.run(git);
+            }
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+        } finally {
+            FETCHES.readLock().unlock();
+        }
+    }
+
+    private static void requireInitialised() {
+        if (!isInitialized()) {
+            throw new RuntimeException("Config versioning is not initialised.");
+        }
+    }
+
     /** Config-as-code lives under {@code config/}; the {@code .gitignore} sits at the repo root. */
 
     private static final String ROOT_RULES_COMMENT = IgnoreRules.ROOT_RULES_COMMENT;
@@ -960,6 +996,15 @@ public class DataDirGitManager {
      * link stay unless {@code removeRemote}, so initialising again (or Update from remote) reconnects.
      */
     public static void deleteRepo(boolean removeRemote) {
+        FETCHES.writeLock().lock();
+        try {
+            deleteRepoLocked(removeRemote);
+        } finally {
+            FETCHES.writeLock().unlock();
+        }
+    }
+
+    private static void deleteRepoLocked(boolean removeRemote) {
         synchronized (DATA_DIR_LOCK) {
             if (!isInitialized()) {
                 throw new RuntimeException("Config versioning is not initialized.");
@@ -1033,33 +1078,39 @@ public class DataDirGitManager {
      * configured branch (home branch) or the same name, recorded as its upstream. Never another
      * branch onto the configured one: in the Combined layout a Designer can check one out.
      *
-     * @return {@code [local branch, remote branch]}
+     * With it go the tags on the pushed commits that the remote does not have ({@link TagPush}).
      */
-    public static String[] push() {
+    public static Pushed push() {
         PolicyGate.check(PolicyGate.Action.PUSH);
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
         }
-        String[] target = {"", remote.getBranch()};
+        Pushed target = new Pushed("", remote.getBranch(), List.of());
         try {
             // A change inside the auto-commit's quiet period is not a commit yet, and a push now
             // would report "up to date" while it waits.
             commitAllIfDirty("Config changes before remote sync");
             target = doPush(remote);
             GitEvents.fire(GitEvent.of(GitEvent.PUSH).config()
-                    .user(gatewayAuthor()).branch(target[1]).remote(remote.getUri())
-                    .message("Pushed " + target[0] + " to " + target[1]).success());
+                    .user(gatewayAuthor()).branch(target.to()).remote(remote.getUri())
+                    .message("Pushed " + target.from() + " to " + target.to()
+                            + (target.tags().isEmpty() ? "" : " with tags " + String.join(", ", target.tags())))
+                    .success());
             return target;
         } catch (RuntimeException e) {
             GitEvents.fire(GitEvent.of(GitEvent.PUSH).config()
-                    .user(gatewayAuthor()).branch(target[1]).remote(remote.getUri())
+                    .user(gatewayAuthor()).branch(target.to()).remote(remote.getUri())
                     .failure(GitEvents.reason(e)));
             throw e;
         }
     }
 
-    private static String[] doPush(GitConfigRemoteRecord remote) {
+    /** What a push sent: the local branch, the remote branch, and the tags that went with it. */
+    public record Pushed(String from, String to, List<String> tags) {
+    }
+
+    private static Pushed doPush(GitConfigRemoteRecord remote) {
         synchronized (DATA_DIR_LOCK) {
             try (Git git = GitManager.getGit(dataDir())) {
                 String local = git.getRepository().getBranch();
@@ -1070,13 +1121,29 @@ public class DataDirGitManager {
                 if (layout != null) {
                     throw new RuntimeException(layout);
                 }
+                LsRemoteCommand ls = git.lsRemote().setRemote(ORIGIN).setTags(true);
+                authOrigin(git, ls, remote);
+                TagPush.Plan tags = TagPush.plan(git.getRepository(), git.getRepository().resolve(Constants.HEAD),
+                        TagPush.remoteTags(ls.call()));
+                if (!tags.conflicts().isEmpty()) {
+                    throw new Refusal(TagPush.refusal(tags.conflicts(), ORIGIN));
+                }
+                List<RefSpec> specs = new ArrayList<>();
+                specs.add(new RefSpec("refs/heads/" + local + ":refs/heads/" + target));
+                specs.addAll(TagPush.specs(tags.send()));
                 PushCommand push = git.push()
                         .setRemote(ORIGIN)
-                        .setRefSpecs(new RefSpec("refs/heads/" + local + ":refs/heads/" + target));
+                        .setRefSpecs(specs)
+                        .setRefLeaseSpecs(TagPush.leases(tags.send()));
                 authOrigin(git, push, remote);
                 for (PushResult result : push.call()) {
                     for (RemoteRefUpdate update : result.getRemoteUpdates()) {
                         RemoteRefUpdate.Status st = update.getStatus();
+                        if (update.getRemoteName().startsWith(Constants.R_TAGS)
+                                && st != RemoteRefUpdate.Status.OK && st != RemoteRefUpdate.Status.UP_TO_DATE) {
+                            throw new Refusal(TagPush.refusal(
+                                    List.of(Repository.shortenRefName(update.getRemoteName())), ORIGIN));
+                        }
                         if (st != RemoteRefUpdate.Status.OK
                                 && st != RemoteRefUpdate.Status.UP_TO_DATE) {
                             BranchProtection.pushRefused(target, update.getMessage() + " " + result.getMessages());
@@ -1107,8 +1174,8 @@ public class DataDirGitManager {
                 ProjectScope.setUpstream(repo, ORIGIN, target);
                 lastPushTime = System.currentTimeMillis();
                 lastPushError = null;
-                return new String[] {local, target};
-            } catch (PolicyGate.Refused e) {
+                return new Pushed(local, target, tags.send());
+            } catch (PolicyGate.Refused | Refusal e) {
                 lastPushTime = System.currentTimeMillis();
                 lastPushError = e.getMessage();
                 throw e;
@@ -1223,19 +1290,16 @@ public class DataDirGitManager {
         }
         // The network part runs outside the lock (it only moves remote-tracking refs), so a slow or
         // unreachable remote does not hold up auto-commits, the page and every Designer in Combined.
-        org.eclipse.jgit.transport.FetchResult fetched;
-        try (Git git = GitManager.getGit(dataDir())) {
+        org.eclipse.jgit.transport.FetchResult fetched = outsideLock(git -> {
             // Every branch, so one created on the remote shows in Branches; pruning drops deleted ones.
             FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
                     .setRefSpecs(new RefSpec(FETCH_ALL));
             authOrigin(git, fetch, remote);
-            fetched = fetchBranch(fetch, branch);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
-        }
+            return fetchBranch(fetch, branch);
+        });
         synchronized (DATA_DIR_LOCK) {
+            // Delete versioning may have run since the fetch, and a write now would make a .git again.
+            requireInitialised();
             try (Git git = GitManager.getGit(dataDir())) {
                 setRemoteHead(git.getRepository(), fetched);
                 String gone = git.getRepository().resolve(trackingRef(branch)) == null ? branch : null;
@@ -1325,17 +1389,15 @@ public class DataDirGitManager {
             throw new RuntimeException("Pick a branch to update from.");
         }
         String src = source.trim();
-        try (Git git = GitManager.getGit(dataDir())) {
+        outsideLock(git -> {
             FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
                     .setRefSpecs(new RefSpec("+refs/heads/" + src + ":" + trackingRef(src)));
             authOrigin(git, fetch, remote);
-            fetchBranch(fetch, src);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
-        }
+            return fetchBranch(fetch, src);
+        });
         synchronized (DATA_DIR_LOCK) {
+            // Delete versioning may have run since the fetch, and a write now would make a .git again.
+            requireInitialised();
             try (Git git = GitManager.getGit(dataDir())) {
                 Repository repo = git.getRepository();
                 String busy = midOperation(repo);
@@ -1852,17 +1914,15 @@ public class DataDirGitManager {
             }
         }
         // Network outside the lock; the comparison below reads the branch inside it.
-        try (Git git = GitManager.getGit(dataDir())) {
+        outsideLock(git -> {
             FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
                     .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
             authOrigin(git, fetch, remote);
-            fetchBranch(fetch, branch);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
-        }
+            return fetchBranch(fetch, branch);
+        });
         synchronized (DATA_DIR_LOCK) {
+            // Delete versioning may have run since the fetch, and a write now would make a .git again.
+            requireInitialised();
             try (Git git = GitManager.getGit(dataDir())) {
                 Repository repo = git.getRepository();
                 String local = repo.getBranch();
@@ -1996,20 +2056,15 @@ public class DataDirGitManager {
         }
         // The fetch only moves the remote-tracking ref, so it runs outside the lock (as in
         // pullFromBranch); everything that reads or changes the branch is checked again inside.
-        try (Git git = GitManager.getGit(dataDir())) {
+        outsideLock(git -> {
             FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
                     .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
             authOrigin(git, fetch, remote);
-            fetchBranch(fetch, branch);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
-        }
+            return fetchBranch(fetch, branch);
+        });
         synchronized (DATA_DIR_LOCK) {
-            if (!isInitialized()) {
-                throw new RuntimeException("Config versioning is not initialised.");
-            }
+            // Delete versioning may have run since the fetch, and a write now would make a .git again.
+            requireInitialised();
             try (Git git = GitManager.getGit(dataDir())) {
                 Repository repo = git.getRepository();
 
@@ -2247,17 +2302,15 @@ public class DataDirGitManager {
         }
         // The fetch only moves the remote-tracking ref, so it runs outside the lock: a slow remote
         // must not hold up config auto-commits and every Designer in Combined.
-        try (Git git = GitManager.getGit(dataDir())) {
+        outsideLock(git -> {
             FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
                     .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
             authOrigin(git, fetch, remote);
-            fetchBranch(fetch, branch);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
-        }
+            return fetchBranch(fetch, branch);
+        });
         synchronized (DATA_DIR_LOCK) {
+            // Delete versioning may have run since the fetch, and a write now would make a .git again.
+            requireInitialised();
             try (Git git = GitManager.getGit(dataDir())) {
                 Repository repo = git.getRepository();
                 String busy = midOperation(repo);

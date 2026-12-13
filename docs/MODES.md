@@ -30,12 +30,12 @@ the one the form shows and Save Changes writes.
 
 | Setting | Off means |
 | --- | --- |
-| Push to remotes | The page's Remote sync, the Designer's Push and a project's first push from Initialise are refused. |
+| Push to remotes | The page's Remote sync, the Graph tab's Push, the Designer's Push and a project's first push from Initialise are refused. |
 | Force push | The Designer no longer offers to force push after a rejected push. |
 | Commit from the Designer | Commit, amend, revert and completing a merge are refused in the Designer. The gateway's own config auto-commits carry on. |
 | Create, switch and delete branches | The Designer's branch actions and the page's Switch to this branch are refused. |
 | Switch the repository layout | The layout switch in Configure versioning is refused. |
-| Deliveries | Only the listed kinds (Sync — pull, Sync — replace, Runner) can be chosen, and the timer and the runner refuse the others. Off is always allowed. Add from repository needs Sync — pull or Sync — replace in the list. The Versioning page's manual actions bring commits in too, so they follow the same list: Pull and Merge into need Sync — pull, Match remote needs Sync — replace. |
+| Deliveries | Only the listed kinds (Sync — pull, Sync — replace, Runner) can be chosen, and the timer and the runner refuse the others. Off is always allowed. Add from repository needs Sync — pull or Sync — replace in the list. The Versioning page's manual actions bring commits in too, so they follow the same list: Pull (header or Graph tab, a project's too) and Merge into need Sync — pull, Match remote needs Sync — replace. |
 | Allowed remote hosts | Blank allows any. Otherwise every remote URL is checked before the gateway contacts it, and when a remote is saved or tested. `*.example.com` matches any subdomain. |
 | Insecure remotes | Off by default (4.3.0). Off, a remote must be `https://` or `ssh://` (or `git@host:path`) on a host that is not this machine or its link-local network. On allows local folders, `file://`, `git://`, `http://`, `localhost` and `169.254.x.x` — for a lab, not production. |
 | Only deliver commits merged on GitHub | Off by default (4.4.0). On, a delivery installs a branch tip only when GitHub signed it, from a GitHub host — see below. |

@@ -8,6 +8,10 @@ numbers for what each means.
 ![The header: ahead, behind, pending changes, Match remote and Remote sync](images/versioning-sync.png)
 
 **Remote sync** commits what is still waiting, says what it will push, and never force-pushes.
+It sends the tags on the pushed commits that the remote does not have; a tag the remote already has
+at another commit stops the push, and is never overwritten. The Graph tab's toolbar has the same
+Fetch, Pull, Match remote and Remote sync for the gateway repository, and Fetch, Pull and Push for a
+project's own repository.
 **Match remote** is for a gateway that has fallen ahead of a protected `main` and can no longer
 push: it lists the commits and uncommitted changes it would discard, asks, and resets the
 checked-out branch to the remote. It never pushes.

@@ -1,0 +1,270 @@
+package com.operametrix.ignition.git.managers;
+
+import com.operametrix.ignition.git.records.GitPolicyRecord;
+import com.operametrix.ignition.git.records.GitProjectsConfigRecord;
+import com.operametrix.ignition.git.records.GitRemoteCredentialsRecord;
+import com.operametrix.ignition.git.records.GitSyncRecord;
+import org.eclipse.jgit.api.FetchCommand;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.LsRemoteCommand;
+import org.eclipse.jgit.api.MergeCommand;
+import org.eclipse.jgit.api.MergeResult;
+import org.eclipse.jgit.api.PushCommand;
+import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.lib.BranchTrackingStatus;
+import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.RefUpdate;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.transport.PushResult;
+import org.eclipse.jgit.transport.RefSpec;
+import org.eclipse.jgit.transport.RemoteRefUpdate;
+
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * Fetch, Pull and Push of a project's own repository (Separate layout) from the Versioning page's
+ * Graph tab. They authenticate with the project's credential, the one its delivery uses: the sync
+ * record's user's, else the only one attached to the project's remote; never the signed-in user's
+ * own. In Combined a project is in the gateway repository, whose remote actions are the config ones.
+ */
+public final class ProjectRemote {
+
+    private ProjectRemote() {
+    }
+
+    /** The project's repository, the remote it uses and whose stored credential authenticates. */
+    public record Target(RepoLocator.Repo repo, String remote, String user) {
+    }
+
+    public record Fetched(String branch, int ahead, int behind) {
+    }
+
+    public record Pulled(boolean changed, String branch, String commit, String message) {
+    }
+
+    public record Pushed(String from, String to, String commit, List<String> tags, String user) {
+    }
+
+    /**
+     * Whose stored credential a project's remote actions use, or a {@link Refusal} saying why there is
+     * none. {@code remote}: the project's remote name.
+     */
+    public static String credentialUser(String project, String remote) {
+        GitProjectsConfigRecord pr = GitProjectsConfigRecord.findByProjectName(project);
+        List<GitRemoteCredentialsRecord> attached = new ArrayList<>();
+        if (pr != null) {
+            for (GitRemoteCredentialsRecord c : GitRemoteCredentialsRecord.listByProject(pr.getId())) {
+                if (remote.equals(c.getRemoteName()) && (c.getHttpsCredentialId() > 0 || c.getSshKeyId() > 0)) {
+                    attached.add(c);
+                }
+            }
+        }
+        GitSyncRecord sync = GitSyncRecord.findByProject(project);
+        String owner = sync == null ? null : sync.getIgnitionUser();
+        if (owner != null && attached.stream().anyMatch(c -> owner.equalsIgnoreCase(c.getIgnitionUser()))) {
+            return owner;
+        }
+        Set<String> users = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        attached.forEach(c -> users.add(c.getIgnitionUser()));
+        if (users.size() == 1) {
+            return users.iterator().next();
+        }
+        if (users.isEmpty()) {
+            throw new Refusal("No credential is attached to " + project + "'s remote. Pick one in Projects ›"
+                    + " Edit › Credential.");
+        }
+        throw new Refusal(users.size() + " users attached credentials to " + project + "'s remote ("
+                + String.join(", ", users) + "). Set Authenticate as in Projects › Edit › Delivery to the one"
+                + " the gateway uses.");
+    }
+
+    /** The project's repository, remote and credential user, or a refusal saying what is missing. */
+    public static Target target(String project) {
+        if (project == null || project.isBlank()) {
+            throw new IllegalArgumentException("A project is required.");
+        }
+        String name = project.trim();
+        // repoFor checks the name through SafePaths.
+        RepoLocator.Repo repo = GitManager.repoFor(name);
+        if (repo.scoped()) {
+            throw new Refusal(name + " is in the gateway repository (Combined layout): its Fetch, Pull and Push"
+                    + " are the gateway repository's.");
+        }
+        if (!Files.isDirectory(repo.root().resolve(".git"))) {
+            throw new IllegalArgumentException("That repository is not initialised.");
+        }
+        GitSyncRecord sync = GitSyncRecord.findByProject(name);
+        String remote = sync != null && sync.getRemoteName() != null && !sync.getRemoteName().isBlank()
+                ? sync.getRemoteName() : "origin";
+        boolean has;
+        try {
+            has = GitManager.listRemotes(repo.root()).stream().anyMatch(r -> r[0].equals(remote));
+        } catch (Exception e) {
+            throw new RuntimeException(e.getMessage(), e);
+        }
+        if (!has) {
+            throw new Refusal(name + " has no remote. Set one in Projects › Edit.");
+        }
+        return new Target(repo, remote, credentialUser(name, remote));
+    }
+
+    public static Fetched fetch(String project) throws Exception {
+        Target t = target(project);
+        try (Git git = GitManager.getGit(t.repo().root())) {
+            fetch(git, project.trim(), t);
+            Repository r = git.getRepository();
+            BranchTrackingStatus ts = r.getBranch() == null ? null : BranchTrackingStatus.of(r, r.getBranch());
+            return new Fetched(r.getBranch(), ts == null ? 0 : ts.getAheadCount(), ts == null ? 0 : ts.getBehindCount());
+        }
+    }
+
+    private static void fetch(Git git, String project, Target t) throws Exception {
+        FetchCommand fetch = git.fetch().setRemote(t.remote()).setRemoveDeletedRefs(true);
+        GitManager.setAuthentication(fetch, project, t.user(), t.remote());
+        try {
+            fetch.call();
+        } catch (GitAPIException e) {
+            throw PullGuard.error(e);
+        }
+    }
+
+    /**
+     * Merges the remote copy of the checked-out branch: a fast-forward only when the Git policy says
+     * so. Refused while anything is uncommitted; a conflict is undone and its files named.
+     */
+    public static Pulled pull(String project) throws Exception {
+        PolicyGate.checkDelivery("pull");
+        Target t = target(project);
+        String name = project.trim();
+        try (Git git = GitManager.getGit(t.repo().root())) {
+            Repository r = git.getRepository();
+            if (r.resolve(Constants.HEAD) == null) {
+                throw new Refusal(name + " has no commits yet.");
+            }
+            // The network part runs before the project's lock, as the sync timer's does.
+            fetch(git, name, t);
+            synchronized (GitManager.lockFor(t.repo())) {
+                String branch = r.getBranch();
+                String upstream = ProjectScope.pushTarget(r, t.remote(), null);
+                ObjectId tip = r.resolve(Constants.R_REMOTES + t.remote() + "/" + upstream);
+                if (tip == null) {
+                    throw new Refusal("'" + upstream + "' is not on " + t.remote() + ". Push it first.");
+                }
+                ObjectId before = r.resolve(Constants.HEAD);
+                try (RevWalk walk = new RevWalk(r)) {
+                    if (walk.isMergedInto(walk.parseCommit(tip), walk.parseCommit(before))) {
+                        return new Pulled(false, branch, before.getName(), "Already up to date");
+                    }
+                }
+                Set<String> edits = IgnitionReformat.realChanges(r, git.status().call());
+                if (!edits.isEmpty()) {
+                    throw new Refusal("Not pulled: " + name + " has " + edits.size() + " uncommitted change(s): "
+                            + String.join(", ", edits.stream().sorted().limit(10).toList())
+                            + (edits.size() > 10 ? ", …" : "") + ". Commit or discard them in the Designer first.");
+                }
+                ProjectScope.restoreReformatted(git, tip);
+                boolean ffOnly = GitPolicyRecord.get().fastForwardOnly();
+                Set<String> untracked = new HashSet<>(git.status().call().getUntracked());
+                MergeResult merge = git.merge().include(tip)
+                        .setFastForward(ffOnly ? MergeCommand.FastForwardMode.FF_ONLY : MergeCommand.FastForwardMode.FF)
+                        .setMessage(PolicyGate.trailer("Merge " + t.remote() + "/" + upstream)).call();
+                MergeResult.MergeStatus st = merge.getMergeStatus();
+                if (ffOnly && st == MergeResult.MergeStatus.ABORTED) {
+                    throw new Refusal("Not pulled: Pull only fast-forwards (Git policy), and " + branch + " has commits "
+                            + t.remote() + "/" + upstream + " does not. Push them first.");
+                }
+                if (st == MergeResult.MergeStatus.CONFLICTING) {
+                    List<String> files = new ArrayList<>(git.status().call().getConflicting());
+                    ProjectScope.abortMerge(git, tip, untracked);
+                    files.sort(null);
+                    throw new Refusal("Not pulled: the merge conflicts in " + String.join(", ", files)
+                            + ". Nothing was changed. Pull in the Designer to resolve it.");
+                }
+                if (!st.isSuccessful()) {
+                    throw new Refusal("Not pulled: " + st + ". Nothing was changed.");
+                }
+                if (r.getConfig().getString("branch", branch, "merge") == null) {
+                    ProjectScope.setUpstream(r, t.remote(), upstream);
+                }
+                ObjectId after = r.resolve(Constants.HEAD);
+                return new Pulled(true, branch, after.getName(), "Pulled " + t.remote() + "/" + upstream
+                        + " into " + branch + " (" + (st == MergeResult.MergeStatus.FAST_FORWARD ? "fast-forward" : "merge") + ")");
+            }
+        }
+    }
+
+    /**
+     * Pushes the checked-out branch to its upstream (the first time: the same name, recorded as its
+     * upstream), with the tags on it the remote does not have. Never forces; a tag the remote has at
+     * another commit refuses the whole push.
+     */
+    public static Pushed push(String project) throws Exception {
+        PolicyGate.check(PolicyGate.Action.PUSH);
+        Target t = target(project);
+        String name = project.trim();
+        try (Git git = GitManager.getGit(t.repo().root())) {
+            Repository r = git.getRepository();
+            ObjectId head = r.resolve(Constants.HEAD);
+            if (head == null) {
+                throw new Refusal(name + " has no commits to push.");
+            }
+            String local = r.getBranch();
+            String upstream = ProjectScope.pushTarget(r, t.remote(), null);
+            LsRemoteCommand ls = git.lsRemote().setRemote(t.remote()).setTags(true);
+            GitManager.setAuthentication(ls, name, t.user(), t.remote());
+            TagPush.Plan tags;
+            try {
+                tags = TagPush.plan(r, head, TagPush.remoteTags(ls.call()));
+            } catch (GitAPIException e) {
+                throw PullGuard.error(e);
+            }
+            if (!tags.conflicts().isEmpty()) {
+                throw new Refusal(TagPush.refusal(tags.conflicts(), t.remote()));
+            }
+            List<RefSpec> specs = new ArrayList<>();
+            specs.add(new RefSpec(Constants.R_HEADS + local + ":" + Constants.R_HEADS + upstream));
+            specs.addAll(TagPush.specs(tags.send()));
+            PushCommand push = git.push().setRemote(t.remote()).setRefSpecs(specs)
+                    .setRefLeaseSpecs(TagPush.leases(tags.send()));
+            GitManager.setAuthentication(push, name, t.user(), t.remote());
+            Iterable<PushResult> results;
+            try {
+                results = push.call();
+            } catch (GitAPIException e) {
+                throw PullGuard.error(e);
+            }
+            for (PushResult result : results) {
+                for (RemoteRefUpdate u : result.getRemoteUpdates()) {
+                    RemoteRefUpdate.Status st = u.getStatus();
+                    if (st == RemoteRefUpdate.Status.OK || st == RemoteRefUpdate.Status.UP_TO_DATE) {
+                        continue;
+                    }
+                    if (u.getRemoteName().startsWith(Constants.R_TAGS)) {
+                        throw new Refusal(TagPush.refusal(List.of(Repository.shortenRefName(u.getRemoteName())),
+                                t.remote()));
+                    }
+                    if (st == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
+                        throw new Refusal("Push rejected: " + t.remote() + "/" + upstream + " has commits " + local
+                                + " does not. Pull first; it never force-pushes.");
+                    }
+                    throw new Refusal("Push rejected: " + st + (u.getMessage() == null ? "" : " — " + u.getMessage()));
+                }
+            }
+            RefUpdate ru = r.updateRef(Constants.R_REMOTES + t.remote() + "/" + upstream);
+            ru.setNewObjectId(head);
+            ru.setForceUpdate(true);
+            ru.update();
+            if (r.getConfig().getString("branch", local, "merge") == null) {
+                ProjectScope.setUpstream(r, t.remote(), upstream);
+            }
+            return new Pushed(local, upstream, head.getName(), tags.send(), t.user());
+        }
+    }
+}

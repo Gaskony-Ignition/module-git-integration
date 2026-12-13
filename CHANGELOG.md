@@ -32,10 +32,32 @@ upstream's; everything below is this fork.
   branch switch turns it off.
 - **Delete** on each tag in the sidebar, after a confirm. It deletes the tag on this gateway only; a
   copy already pushed stays on the remote.
-- Routes `POST /create-branch-at`, `/create-tag-at` and `/delete-tag`.
+- A **Fetch**, **Pull** and **Push** toolbar on the Graph tab for the repository the picker shows,
+  with ↑ and ↓ for the checked-out branch. For the gateway repository (and a project in Combined,
+  which is in it, as the toolbar says) these are the header's own Fetch, Pull or Join remote
+  history, Match remote and Remote sync, with the same confirms and refusals. For a project in
+  Separate they act on its own repository with the project's credential: the one its delivery
+  authenticates with, else the only one attached to its remote, never the signed-in user's. With no
+  remote or no credential the buttons are disabled and say why. Pull merges the branch's remote copy
+  (fast-forward only when the Git policy says so; refused while anything is uncommitted; a conflict
+  is undone and named) and needs Sync — pull in the policy's deliveries; Push needs Push to remotes.
+- Push sends tags: the branch and every tag on its commits that the remote does not have, for the
+  gateway repository (Remote sync, header or toolbar) and a project. A tag the remote has at another
+  commit refuses the whole push, naming it; nothing is sent and the remote's tag is never
+  overwritten. The toast lists the tags sent.
+- Routes `POST /create-branch-at`, `/create-tag-at` and `/delete-tag`; `POST /project-fetch`,
+  `/project-pull` and `/project-push`. `POST /push` answers `tags`. `GET /projects` carries
+  `remoteUser` (whose credential those routes use) or `remoteUserIssue`.
 - `GET /file-diff` carries `components` for a `view.json`.
 - Routes `GET /log-search` and `GET /stashes`; `/history`, `/commit-files` and `/file-diff` take
   `?project=` (paths project-relative; in Combined only that project's files).
+
+### Fixed
+- Delete versioning no longer leaves a partial `.git` behind when a Fetch, Pull, Merge this branch
+  in, Match remote's preview or a delivery was on the network at the time: those fetches run outside
+  the repository lock, and one still running wrote `FETCH_HEAD`, refs and objects into a new `.git`.
+  The delete now waits for fetches in flight and none starts while it runs, and each one checks the
+  repository is still there before writing.
 
 ### Removed
 - The Branches tab and the Branches button and drawer on the Projects tab: the Graph tab does both.

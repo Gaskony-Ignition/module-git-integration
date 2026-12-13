@@ -116,6 +116,18 @@ Three phases run only with `--only`:
 | POST /remote (save config remote, ?saveTo=) | gateway | `test/regression/suite.js` "config remote: push goes main → main, as writer, to dev" | regression |
 | POST /remote-test | gateway | `test/regression/suite.js` "remote URLs: local, plain, loopback, link-local, backslash and password URLs refused" | regression |
 | POST /push (config repo) | gateway | `test/regression/suite.js` "config remote: push goes main → main, as writer, to dev" | regression |
+| POST /push sends tags (the pushed commits' tags the remote lacks; a tag the remote has elsewhere refuses, nothing sent) | gateway | `test/regression/suite.js` "config push sends the tags on the pushed commits; a tag the remote has elsewhere refuses it and changes nothing" | regression |
+| POST /project-push (branch and its new tags, as the project's credential; nothing new on a second push) | gateway | `test/regression/suite.js` "project-push sends the branch and the tags on its commits the remote lacks, as the project's credential" | regression |
+| POST /project-push refuses a tag the remote has at another commit, remote unchanged | gateway | `test/regression/suite.js` "project-push refuses a tag the remote has at another commit and changes nothing on the remote" | regression |
+| POST /project-push uses the project's credential, not the signed-in user's | gateway | `test/regression/suite.js` "project-push from another signed-in user with no credential of their own uses the project's (writer)" | regression |
+| POST /project-fetch, POST /project-pull (fast-forward, up to date) | gateway | `test/regression/suite.js` "project-fetch moves origin and reports ↑↓; project-pull fast-forwards, then says up to date" | regression |
+| POST /project-pull: fast-forward-only policy, uncommitted work, merge | gateway | `test/regression/suite.js` "project-pull: fast-forward-only refuses a diverged branch, uncommitted work refuses, then a merge pulls" | regression |
+| POST /project-fetch, -pull, -push refusals (no remote, no credential, bad, unknown or missing project, push and pull policy) | gateway | `test/regression/suite.js` "project routes refuse: no remote, no credential, bad or unknown project, push and pull the policy forbids — the remote unchanged" | regression |
+| POST /project-fetch, -pull, -push without a session or CSRF token | gateway | `test/regression/suite.js` "project routes refuse a request with no session and one with no CSRF token" | regression |
+| POST /project-fetch, -pull, -push in Combined (refused, naming the gateway repository) | gateway | `test/regression/suite.js` "project-fetch, -pull and -push in Combined refuse, naming the gateway repository; nothing moves" | regression |
+| Audit: project push and pull from the page | gateway | `test/regression/suite.js` "project Push and Pull (Graph tab) write one row each, naming the credential; a Pull with nothing new writes none" | regression |
+| Delete versioning waits for fetches outside the lock (no partial .git) | gateway | `test/regression/suite.js` "Delete versioning while fetches, pulls and merges are on the network leaves no .git" | regression |
+| Push tag selection (on the tip, not on the remote, conflicts) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/TagPushTest.java` | unit |
 | POST /credentials (add/edit HTTPS and SSH credential) | gateway | `test/regression/suite.js` "HTTPS credentials saved (writer, reader)" | regression |
 | POST /credential-remove | gateway | `test/regression/suite.js` "credential added and removed write one row each" | regression |
 | POST /project-init | gateway | `test/regression/suite.js` "link Example_A to its remote (Separate)" | regression |
@@ -311,7 +323,7 @@ Three phases run only with `--only`:
 | Graph: diff Split / Inline toggle (kept across reloads) | web | `test/regression/web.js` "Graph › Inline shows one column with − and + rows and both line numbers, Split pairs them, and the choice is kept" | web |
 | Graph: a view.json's component changes in the commit detail | web | `test/regression/web.js` "Graph › a view.json change lists the component changed and the one added, with the old and new value" | web |
 | Graph: a large diff is cut at 1000 lines with a note | web | `test/regression/web.js` "Graph › a diff over 1000 lines draws the first 1000 and says how many there are" | web |
-| Graph: no page scroll at 1366×640 (with a text diff, a view's components and a large diff open, Split and Inline) | web | `test/regression/web.js` "Graph › no page scroll and no stray scroll bars at 1366×640" | web |
+| Graph: no page scroll at 1366×640 (with a text diff, a view's components and a large diff open, Split and Inline; the toolbar on a project and the gateway repository, the project Push dialog) | web | `test/regression/web.js` "Graph › no page scroll and no stray scroll bars at 1366×640" | web |
 | Graph: Delete (merged) confirm | web | `test/regression/web.js` "Graph › Delete a merged branch" | web |
 | Graph: Delete Cancel | web | `test/regression/web.js` "Graph › Delete › Cancel keeps the branch" | web |
 | Graph: Delete anyway (unmerged) | web | `test/regression/web.js` "Graph › Delete anyway removes an unmerged branch" | web |
@@ -333,6 +345,16 @@ Three phases run only with `--only`:
 | Graph (Combined): checkout switches every project | web | `test/regression/web.js` "Graph (Combined) › checking out a branch switches every project" | web |
 | Graph (Combined): a project's search and commit detail | web | `test/regression/web.js` "Graph (Combined) › a project's search and commit detail see only that project, paths project-relative" | web |
 | Graph (Combined): right-click › Create tag here… on a project | web | `test/regression/web.js` "Graph (Combined) › right-click › Create tag here… on a project tags the gateway repository at that commit" | web |
+| Graph toolbar: Remote sync (gateway repository), with a tag | web | `test/regression/web.js` "Graph › toolbar Remote sync (gateway repository) pushes the branch and a new tag as writer" | web |
+| Graph toolbar: Fetch and Pull (gateway repository) | web | `test/regression/web.js` "Graph › toolbar Fetch (gateway repository) shows ↓1 and changes no files; Pull brings the commit in and draws it" | web |
+| Graph toolbar: Match remote… (gateway repository) | web | `test/regression/web.js` "Graph › toolbar Match remote… (gateway repository) discards local commits after the preview" | web |
+| Graph toolbar: Join remote history… (gateway repository) | web | `test/regression/web.js` "Graph › toolbar Join remote history… (gateway repository) puts this gateway on top of an unrelated remote" | web |
+| Graph toolbar: Push… on a project (Separate), with a tag, as the project's credential | web | `test/regression/web.js` "Graph › toolbar Push… on a project sends the branch and its new tag as the project's credential" | web |
+| Graph toolbar: Push… Cancel on a project | web | `test/regression/web.js` "Graph › toolbar Push… › Cancel on a project pushes nothing" | web |
+| Graph toolbar: Fetch on a project | web | `test/regression/web.js` "Graph › toolbar Fetch on a project shows ↓1 and changes no files" | web |
+| Graph toolbar: Pull on a project | web | `test/regression/web.js` "Graph › toolbar Pull on a project brings the remote commit in and draws it" | web |
+| Graph toolbar: a project with no remote (disabled, says why) | web | `test/regression/web.js` "Graph › a project with no remote: Fetch, Pull and Push… are disabled and say why" | web |
+| Graph toolbar (Combined): a project's toolbar acts on the gateway repository | web | `test/regression/web.js` "Graph (Combined) › a project's toolbar says it acts on the gateway repository; Remote sync pushes it as writer" | web |
 | History: expand a commit | web | `test/regression/web.js` "History › expanding a commit lists its resources" | web |
 | History: open a resource diff | web | `test/regression/web.js` "History › a resource opens its diff" | web |
 | History: row menu Restore this version, confirm | web | `test/regression/web.js` "History › Restore this version brings a deleted resource back" | web |

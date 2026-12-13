@@ -308,6 +308,10 @@ export interface ProjectStatus {
   credentialId?: number;
   // Which id sequence credentialId belongs to; the two are separate.
   credentialType?: "https" | "ssh";
+  // Whose stored credential the Graph tab's Fetch, Pull and Push use (Separate, with a remote),
+  // or why there is none.
+  remoteUser?: string;
+  remoteUserIssue?: string;
 }
 export type Delivery =
   "off" | "runner-release" | "runner-repo" | "sync-pull" | "sync-replace";
@@ -744,7 +748,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
         "projects",
       ],
     }),
-    push: builder.mutation<{ from: string; to: string }, void>({
+    push: builder.mutation<{ from: string; to: string; tags: string[] }, void>({
       query: () => ({ url: `${BASE}/push`, method: "POST", body: {} }),
       // History and branches too: a push flips commits from local to remote and moves the ahead counts.
       invalidatesTags: [
@@ -755,6 +759,28 @@ export const gitConfigApi = baseApi.injectEndpoints({
         "status",
         "projects",
       ],
+    }),
+    // The Graph tab's toolbar on a project's own repository (Separate), as the project's credential.
+    projectFetch: builder.mutation<
+      { branch: string; ahead: number; behind: number },
+      { project: string }
+    >({
+      query: (body) => ({ url: `${BASE}/project-fetch`, method: "POST", body }),
+      invalidatesTags: ["branches", "projects"],
+    }),
+    projectPull: builder.mutation<
+      { changed: boolean; message: string },
+      { project: string }
+    >({
+      query: (body) => ({ url: `${BASE}/project-pull`, method: "POST", body }),
+      invalidatesTags: ["branches", "projects", "history", "events"],
+    }),
+    projectPush: builder.mutation<
+      { from: string; to: string; tags: string[] },
+      { project: string }
+    >({
+      query: (body) => ({ url: `${BASE}/project-push`, method: "POST", body }),
+      invalidatesTags: ["branches", "projects", "events"],
     }),
     // The provider secret the config remote's credential names (WRITE only, so a mutation).
     getSecretRef: builder.mutation<
@@ -1201,6 +1227,9 @@ export const {
   useLogSearchQuery,
   useGetStashesQuery,
   useCheckoutBranchMutation,
+  useProjectFetchMutation,
+  useProjectPullMutation,
+  useProjectPushMutation,
   useInitProjectMutation,
   useSetProjectRemoteMutation,
   useSetProjectImagesMutation,

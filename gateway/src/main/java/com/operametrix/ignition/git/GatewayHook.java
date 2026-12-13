@@ -15,6 +15,8 @@ import com.operametrix.ignition.git.records.GitRunnerRecord;
 import com.operametrix.ignition.git.records.ModeStore;
 import com.operametrix.ignition.git.managers.BranchHygiene;
 import com.operametrix.ignition.git.managers.RefCreate;
+import com.operametrix.ignition.git.managers.ProjectRemote;
+import com.operametrix.ignition.git.managers.Refusal;
 import com.operametrix.ignition.git.managers.PolicyGate;
 import com.operametrix.ignition.git.managers.BranchProtection;
 import com.operametrix.ignition.git.managers.PullRequests;
@@ -593,6 +595,15 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/branch-prs").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.READ).nocache()
                 .handler(this::handleBranchPrs).mount();
+        routes.newRoute("/project-fetch").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleProjectFetch).mount();
+        routes.newRoute("/project-pull").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleProjectPull).mount();
+        routes.newRoute("/project-push").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleProjectPush).mount();
         routes.newRoute("/config-pull").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleConfigPull).mount();
@@ -706,6 +717,82 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
             return o.toString();
         } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** The Graph tab's Fetch on a project's own repository, as the project's credential. */
+    private Object handleProjectFetch(RequestContext req, HttpServletResponse resp) {
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            ProjectRemote.Fetched f = ProjectRemote.fetch(optString(body, "project"));
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("branch", f.branch());
+            o.addProperty("ahead", f.ahead());
+            o.addProperty("behind", f.behind());
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** The Graph tab's Pull on a project's own repository; an audit row only when commits came in. */
+    private Object handleProjectPull(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        String project = null;
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            project = optString(body, "project");
+            ProjectRemote.Pulled p = ProjectRemote.pull(project);
+            if (p.changed()) {
+                GitProjectManager.importProject(project.trim());
+                getContext().getProjectManager().requestScan();
+                GitEvents.fire(GitEvent.of(GitEvent.PULL).project(project.trim()).user(who).branch(p.branch())
+                        .commit(p.commit()).message(p.message()).success());
+                GitAudit.record(GitAudit.PULL, who, project.trim(), p.branch(), p.commit(),
+                        p.message() + "; from the Versioning page");
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("changed", p.changed());
+            o.addProperty("message", p.message());
+            return o.toString();
+        } catch (Exception e) {
+            if (project != null && !project.isBlank()) {
+                GitEvents.fire(GitEvent.of(GitEvent.PULL).project(project.trim()).user(who).failure(GitEvents.reason(e)));
+            }
+            return error(resp, e);
+        }
+    }
+
+    /** The Graph tab's Push on a project's own repository: the branch and its new tags, never forced. */
+    private Object handleProjectPush(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        String project = null;
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            project = optString(body, "project");
+            ProjectRemote.Pushed p = ProjectRemote.push(project);
+            String name = project.trim();
+            String url = GitManager.getRemoteUrl(GitManager.repoFor(name).root(), ProjectRemote.target(name).remote());
+            String tags = p.tags().isEmpty() ? "" : " with tags " + String.join(", ", p.tags());
+            GitEvents.fire(GitEvent.of(GitEvent.PUSH).project(name).user(who).remote(url).branch(p.to())
+                    .commit(p.commit()).message("Pushed " + p.from() + " to " + p.to() + tags).success());
+            GitAudit.record(GitAudit.PUSH, who, name, p.to(), p.commit(), "remote=" + url + "; from " + p.from()
+                    + tags + "; credential of " + p.user() + "; from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("from", p.from());
+            o.addProperty("to", p.to());
+            JsonArray t = new JsonArray();
+            p.tags().forEach(t::add);
+            o.add("tags", t);
+            return o.toString();
+        } catch (Exception e) {
+            if (project != null && !project.isBlank()) {
+                GitEvents.fire(GitEvent.of(GitEvent.PUSH).project(project.trim()).user(who).failure(GitEvents.reason(e)));
+            }
             return error(resp, e);
         }
     }
@@ -2296,15 +2383,19 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     private Object handlePush(RequestContext req, HttpServletResponse resp) {
         try {
-            String[] pushed = DataDirGitManager.push();
+            DataDirGitManager.Pushed pushed = DataDirGitManager.push();
             GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
-            GitAudit.record(GitAudit.PUSH, webUser(req).orElse(null), null, pushed[1],
+            GitAudit.record(GitAudit.PUSH, webUser(req).orElse(null), null, pushed.to(),
                     DataDirGitManager.headAndBranch()[0],
-                    "remote=" + (remote == null ? "" : remote.getUri()) + "; from " + pushed[0]);
+                    "remote=" + (remote == null ? "" : remote.getUri()) + "; from " + pushed.from()
+                            + (pushed.tags().isEmpty() ? "" : " with tags " + String.join(", ", pushed.tags())));
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
-            o.addProperty("from", pushed[0]);
-            o.addProperty("to", pushed[1]);
+            o.addProperty("from", pushed.from());
+            o.addProperty("to", pushed.to());
+            JsonArray tags = new JsonArray();
+            pushed.tags().forEach(tags::add);
+            o.add("tags", tags);
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);
@@ -2909,6 +3000,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         } else if (e instanceof SecurityException) {
             logger.info("Refused: {}", e.getMessage());
             resp.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        } else if (e instanceof Refusal) {
+            logger.info("Refused: {}", e.getMessage());
+            resp.setStatus(HttpServletResponse.SC_CONFLICT);
         } else if (e instanceof IllegalArgumentException) {
             // A request the gateway cannot act on (an unknown mode or record type): the caller's.
             logger.warn("Config-versioning route refused a request", e);
@@ -3137,6 +3231,13 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                     o.addProperty("credentialType", "ssh");
                 }
                 if (!GitManager.combined() && p.versioned() && p.remoteUrl() != null && !p.remoteUrl().isBlank()) {
+                    // Whose credential the Graph tab's Fetch, Pull and Push use, or why there is none.
+                    try {
+                        o.addProperty("remoteUser", ProjectRemote.credentialUser(p.name(),
+                                p.remoteName() == null ? "origin" : p.remoteName()));
+                    } catch (Refusal r) {
+                        o.addProperty("remoteUserIssue", r.getMessage());
+                    }
                     GitSyncRecord s0 = GitSyncRecord.findByProject(p.name());
                     o.addProperty("renameMaster", autoRenameMaster(GitManager.repoFor(p.name()).root(),
                             s0 != null && s0.isEnabled() && !s0.getBranch().isBlank() ? s0.getBranch() : null,

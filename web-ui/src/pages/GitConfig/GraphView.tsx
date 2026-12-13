@@ -27,8 +27,12 @@ import {
   useGetStashesQuery,
   useGetStatusQuery,
   useLogSearchQuery,
+  useProjectFetchMutation,
+  useProjectPullMutation,
+  useProjectPushMutation,
   useUpdateFromBranchMutation,
 } from "./GitConfig.service";
+import { useConfigRemoteActions } from "./ConfigRemoteActions";
 import { HelpButton, SelectInput, TextInput } from "./fields";
 import CommitResources from "./CommitResources";
 import { useOpenTab } from "./tabs";
@@ -315,6 +319,157 @@ const CommitDetail = ({
         </>
       ) : null}
       <CommitResources key={hash} hash={hash} project={project} />
+    </div>
+  );
+};
+
+// The current branch's ↑ commits not on its upstream and ↓ commits on it not here, as of the last
+// Fetch: the graph's own counts, so they move when the graph reloads after each action.
+const AheadBehind = ({ g }: { g: BranchGraphResp }) => {
+  const b = g.branches.find((x) => x.name === g.branch);
+  if (!b) return null;
+  return (
+    <span
+      className="gitcfg-graph-ab"
+      title={`${b.name} against ${b.upstream || "the remote"}, as of the last Fetch`}
+    >
+      ↑{b.ahead} ↓{b.behind}
+    </span>
+  );
+};
+
+// Fetch, Pull and Push for the gateway repository: the header's own actions, placed again here.
+const GatewayRemoteToolbar = ({
+  g,
+  project,
+}: {
+  g: BranchGraphResp;
+  project?: string;
+}) => {
+  const a = useConfigRemoteActions();
+  return (
+    <div className="gitcfg-graph-toolbar" role="toolbar" aria-label="Remote">
+      <AheadBehind g={g} />
+      {a.fetchButton}
+      {a.pullButton}
+      {a.matchButton}
+      {a.pushButton}
+      {project ? (
+        <span className="gitcfg-hint">
+          {project} is in the gateway repository, so these act on all of it:
+          config and every project.
+        </span>
+      ) : null}
+      {a.modals}
+    </div>
+  );
+};
+
+// Fetch, Pull and Push for a project's own repository (Separate), with the project's credential.
+const ProjectRemoteToolbar = ({
+  g,
+  project,
+}: {
+  g: BranchGraphResp;
+  project: string;
+}) => {
+  const { data: projects } = useGetProjectsQuery();
+  const { data: status } = useGetStatusQuery();
+  const toasts = useToastNotifications();
+  const [doFetch, { isLoading: fetching }] = useProjectFetchMutation();
+  const [doPull, { isLoading: pulling }] = useProjectPullMutation();
+  const [doPush, { isLoading: pushing }] = useProjectPushMutation();
+  const [confirmPush, setConfirmPush] = React.useState(false);
+  const p = projects?.projects.find((x) => x.name === project);
+  const current = g.branches.find((b) => b.name === g.branch);
+  // Why none of the three can run, said once beside them.
+  const blocked = !p?.remoteUrl
+    ? "No remote is set for this project. Set one in Projects › Edit."
+    : p.remoteUserIssue || (!g.branch ? "HEAD is not on a branch." : "");
+  const pushRefused = status?.policy?.refused?.PUSH;
+  const pullRefused = status?.policy?.refused?.["delivery:pull"];
+  return (
+    <div className="gitcfg-graph-toolbar" role="toolbar" aria-label="Remote">
+      <AheadBehind g={g} />
+      <Button
+        colorClass="secondary"
+        disabled={!!blocked || fetching}
+        title={
+          blocked ||
+          "Fetches every branch and tag from the remote. Changes no files."
+        }
+        onClick={() =>
+          doFetch({ project })
+            .unwrap()
+            .then((r) =>
+              toasts.notifySuccess(`Fetched: ↑${r.ahead} ↓${r.behind}`),
+            )
+            .catch(errorToast(toasts, "Fetch failed"))
+        }
+      >
+        {fetching ? "Fetching…" : "Fetch"}
+      </Button>
+      <Button
+        colorClass={(current?.behind ?? 0) > 0 ? "primary" : "secondary"}
+        disabled={!!blocked || !!pullRefused || pulling}
+        title={
+          blocked ||
+          pullRefused ||
+          `Merges the remote copy of ${g.branch} into this project; fast-forward only when the Git policy says so. Refused while anything is uncommitted.`
+        }
+        onClick={() =>
+          doPull({ project })
+            .unwrap()
+            .then((r) =>
+              toasts.notifySuccess(
+                r.changed ? r.message : "Already up to date",
+              ),
+            )
+            .catch(errorToast(toasts, "Pull failed"))
+        }
+      >
+        {pulling ? "Pulling…" : "Pull"}
+      </Button>
+      <Button
+        colorClass={(current?.ahead ?? 0) > 0 ? "primary" : "secondary"}
+        disabled={!!blocked || !!pushRefused || pushing}
+        title={blocked || pushRefused || undefined}
+        onClick={() => setConfirmPush(true)}
+      >
+        {pushing ? "Pushing…" : "Push…"}
+      </Button>
+      {blocked ? (
+        <span className="gitcfg-hint" role="note">
+          {blocked}
+        </span>
+      ) : p?.remoteUser ? (
+        <span className="gitcfg-hint">
+          As {p.remoteUser}&apos;s stored credential, the one this project
+          delivers with.
+        </span>
+      ) : null}
+      <Modal
+        open={confirmPush}
+        type="confirm"
+        title={`Push ${g.branch ?? ""}`}
+        modalConfig={{
+          confirmationText: `Pushes ${g.branch} to ${current?.upstream || `${p?.remoteName || "origin"}/${g.branch}`}, with the tags on its commits that the remote does not have, as ${p?.remoteUser ?? "the project"}'s stored credential. A tag the remote has at another commit stops the push. It never force-pushes.`,
+          primaryText: "Push",
+          secondaryText: "Cancel",
+        }}
+        onClose={() => setConfirmPush(false)}
+        onConfirm={() => {
+          setConfirmPush(false);
+          doPush({ project })
+            .unwrap()
+            .then((r) =>
+              toasts.notifySuccess(
+                `Pushed ${r.from} to ${r.to}${r.tags.length ? ` with tags ${r.tags.join(", ")}` : ""}`,
+              ),
+            )
+            .catch(errorToast(toasts, "Push failed"));
+        }}
+      />
     </div>
   );
 };
@@ -706,6 +861,13 @@ const RepoGraph = ({ project, config }: Props) => {
         ) : null}
       </p>
       {switchRefused ? <p className="gitcfg-hint">{switchRefused}</p> : null}
+      {gatewayRepo ? (
+        hasRemote ? (
+          <GatewayRemoteToolbar g={g} project={project} />
+        ) : null
+      ) : project ? (
+        <ProjectRemoteToolbar g={g} project={project} />
+      ) : null}
 
       {gatewayScope && hasRemote && g.branch ? (
         <div className="gitcfg-branch-tools">
