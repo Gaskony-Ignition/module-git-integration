@@ -5,7 +5,9 @@
 #   python3 gitserver.py NAME BIND PORT ROOT CERT KEY USERS LOG [REDIRECT_BASE]
 # USERS is a file of "user:password:role" lines, role writer or reader (a reader cannot push).
 # With REDIRECT_BASE, every request is answered 302 to REDIRECT_BASE + path instead.
-import base64, http.server, os, ssl, subprocess, sys
+# While a file hold-<repo> exists beside ROOT, a fetch's first request to <repo> is held (up to 50 s)
+# and logged "<server> <user> HOLD <path> -" when it starts, so the suite can keep a sync in flight.
+import base64, http.server, os, ssl, subprocess, sys, time
 
 NAME, BIND, PORT, ROOT, CERT, KEY, USERS, LOG = sys.argv[1:9]
 REDIRECT = sys.argv[9] if len(sys.argv) > 9 else None
@@ -49,6 +51,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if user is None or user.startswith("!"):
             self.answer(401, [("WWW-Authenticate", 'Basic realm="git"')])
             return 401
+        hold = os.path.join(os.path.dirname(ROOT.rstrip("/")), "hold-" + path.strip("/").split("/")[0].removesuffix(".git"))
+        if self.command == "GET" and "service=git-upload-pack" in qs and os.path.exists(hold):
+            log.write(f"{NAME} {user} HOLD {self.path} -\n")
+            end = time.time() + 50
+            while os.path.exists(hold) and time.time() < end:
+                time.sleep(0.2)
         push = "git-receive-pack" in path or "service=git-receive-pack" in qs
         if push and users[user][1] != "writer":
             self.answer(403, body=b"read-only user\n")

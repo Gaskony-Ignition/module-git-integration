@@ -135,11 +135,13 @@ Three phases run only with `--only`:
 | POST /project-credential | gateway | `test/regression/suite.js` "another user's credential cannot be attached" | regression |
 | POST /delivery (project delivery, ignitionUser, keepProjectProperties) | gateway | `test/regression/suite.js` "Sync — pull brings a remote commit in" | regression |
 | POST /sync-now (project) | gateway | `test/regression/suite.js` "Sync — pull brings a remote commit in" | regression |
+| POST /sync-now while a sync of the project is running (waits for it, then runs its own) | gateway | `test/regression/suite.js` "Sync now while a sync of the project is running waits for it, then runs its own (Separate)" | regression |
 | POST /restore | gateway | `test/regression/suite.js` "restore writes one row" | regression |
 | POST /init | gateway | `test/regression/suite.js` "init config versioning" | regression |
 | POST /deinit (removeRemote) | gateway | `test/regression/suite.js` "Delete versioning keeps the remote; a new repository joins the remote history"; "Delete versioning while the page reads the remote leaves no .git; Remove remote with no repository makes none" | regression |
 | POST /config-delivery | gateway | `test/regression/suite.js` "Sync — replace keeps a gateway-only project and warns" | regression |
 | POST /config-sync-now | gateway | `test/regression/suite.js` "Sync — pull merges the branch in (Combined)" | regression |
+| POST /config-sync-now while a sync is running (waits for it, then runs its own) | gateway | `test/regression/suite.js` "config Sync now while a sync is running waits for it, then runs its own (Combined)" | regression |
 | POST /update-from-remote | gateway | `test/regression/suite.js` "Prod: update from remote uses the Prod reader on the prod server only" | regression |
 | POST /runner (enable, generateToken, clearToken) | gateway | `test/regression/suite.js` "runner release replaces the project, keeps .git" | regression |
 | POST /runner-sync (bearer token, no CSRF) | gateway | `test/regression/suite.js` "runner repo update pulls the branch" | regression |

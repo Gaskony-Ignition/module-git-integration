@@ -181,6 +181,31 @@ async function refRoutes(rel, body, tag) {
     && !bad.length && words && unchanged && after.light === '' && after.ann === old && after.branch === old,
   `made ${JSON.stringify(made)} want ${old}; not refused with 400: ${bad.join(', ') || 'none'}; messages ok=${words} (${no.takenBranch.json.error} / ${no.space.json.error}); refs unchanged by refusals=${unchanged}; after delete ${JSON.stringify(after)}`);
 }
+// Sync now pressed while a sync of the same repository is in flight. The git server holds that run's
+// fetch (hold-<repo>, gitserver.py); a second Sync now goes in once the hold has started, and the hold
+// ends only when the gateway logs that a Sync now is waiting for it, or when both have answered (which
+// is the race: one answered "already running" without a run of its own). The timer may be the run held,
+// which only adds a third run. Answers both results and the fetches the server saw after the hold.
+async function heldSyncNow(repo, route, body, waitLine) {
+  const waits = () => +rsh(`docker logs ${E.CONTAINER} 2>&1 | grep -cF ${JSON.stringify(waitLine)} || true`);
+  const w0 = waits(); const n0 = logLines().length;
+  const fetches = () => logLines().slice(n0).filter((l) => l.includes(`/${repo}.git/info/refs?service=git-upload-pack`) && / GET .* 200$/.test(l));
+  rsh(`touch ${D}/hold-${repo}`);
+  let r1, r2, p1, p2, held = false, before = '';
+  try {
+    p1 = api('POST', route, body).then((r) => (r1 = r));
+    held = !!await until(async () => logLines().slice(n0).some((l) => l.includes(' HOLD ') && l.includes(`/${repo}.git/`)), 60000, 500);
+    if (held) {
+      p2 = api('POST', route, body).then((r) => (r2 = r));
+      await until(async () => (r1 && r2) || waits() > w0, 60000, 500);
+      before = `answered while held: ${[r1 && 'first', r2 && 'second'].filter(Boolean).join(', ') || 'none'}`;
+    }
+  } finally { rsh(`rm -f ${D}/hold-${repo}`); }
+  await p1; if (p2) await p2;
+  const results = [r1, r2].map((r) => r && (r.json.result || r.text.slice(0, 160)));
+  return { held, r1, r2, results, waited: waits() - w0, fetches: fetches().length, before,
+    good: held && [r1, r2].every((r) => r && ok(r) && r.json.outcome === 'ok' && !/already running/.test(r.json.result || '')) };
+}
 const ls = {};
 // The fixtures' Main view, edited as the Designer would save it: the Title label's text changed
 // and given a position, a label added. Answers the original bytes (base64), for a restore.
@@ -519,6 +544,14 @@ async function sep1() {
     await api('POST', '/delivery', { project: 'Example_A', delivery: 'off' });
     const b = await api('POST', '/branch-checkout', { project: 'Example_A', branch: 'main' });
     return pass(/deleted there/.test(s.json.result || '') && b.json.ok, `sync: ${s.text.slice(0, 250)}; back to main: ${b.text.slice(0, 100)}`);
+  });
+  await check('Sync now while a sync of the project is running waits for it, then runs its own (Separate)', async () => {
+    remoteCommit('dev', 'example-a', `printf "def hello():\\n\\treturn 'held'\\n" > ${CODE} && git commit -qam "held sync"`);
+    const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-pull', branch: 'main', intervalSeconds: 3600 });
+    const h = await heldSyncNow('example-a', '/sync-now', { project: 'Example_A' }, "Sync now for project 'Example_A' waits");
+    await api('POST', '/delivery', { project: 'Example_A', delivery: 'off' });
+    return pass(ok(d) && h.good && h.waited >= 1 && h.fetches >= 2 && fileIn(`projects/Example_A/${CODE}`).includes("'held'"),
+      `held=${h.held} results=${JSON.stringify(h.results)} waited=${h.waited} fetches=${h.fetches} ${h.before}`);
   });
   await check('a project scan does not make the next import delete the tags snapshot', async () => {
     const TAGS = '{"tags":[{"name":"snapTag","tagType":"AtomicTag","valueSource":"memory","dataType":"Int4","value":3}]}';
@@ -1038,6 +1071,14 @@ async function comb() {
     const s = await api('POST', '/config-sync-now', {});
     await api('POST', '/config-delivery', { mode: 'off', branch: 'main', intervalSeconds: 3600 });
     return pass(ok(d) && ok(s) && fileIn('projects/Example_A/NOTES-pull.md').includes('pulled'), `delivery ${d.status} ${d.text.slice(0, 100)} sync ${s.text.slice(0, 200)}`);
+  });
+  await check('config Sync now while a sync is running waits for it, then runs its own (Combined)', async () => {
+    remoteCommit('dev', 'gateway', 'echo held > projects/Example_A/NOTES-held.md && git add -A && git commit -qm "held sync"');
+    const d = await api('POST', '/config-delivery', { mode: 'pull', branch: 'main', intervalSeconds: 3600 });
+    const h = await heldSyncNow('gateway', '/config-sync-now', {}, 'Sync now for the gateway repository waits');
+    await api('POST', '/config-delivery', { mode: 'off', branch: 'main', intervalSeconds: 3600 });
+    return pass(ok(d) && h.good && h.waited >= 1 && h.fetches >= 2 && fileIn('projects/Example_A/NOTES-held.md').includes('held'),
+      `held=${h.held} results=${JSON.stringify(h.results)} waited=${h.waited} fetches=${h.fetches} ${h.before}`);
   });
   await check('runner release commits that project only (Combined)', async () => {
     const zip = makeZip('Example_B', 'Example_B release 3');

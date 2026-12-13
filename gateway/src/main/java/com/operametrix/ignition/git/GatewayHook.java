@@ -2986,7 +2986,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     private Object handleConfigSyncNow(RequestContext req, HttpServletResponse resp) {
         try {
-            return syncOutcome(ConfigSync.syncNow());
+            return syncOutcome(ConfigSync.syncNowWaiting());
         } catch (Exception e) {
             return error(resp, e);
         }
@@ -3686,7 +3686,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             if (!cfg.isEnabled()) {
                 throw new RuntimeException("Sync is off for '" + project + "'; set a Sync delivery first.");
             }
-            return syncOutcome(SyncScheduler.syncNow(cfg));
+            return syncOutcome(SyncScheduler.syncNowWaiting(cfg));
         } catch (Exception e) {
             return error(resp, e);
         }

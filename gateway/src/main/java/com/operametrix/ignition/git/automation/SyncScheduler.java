@@ -56,6 +56,15 @@ public final class SyncScheduler {
     /** Repositories with a sync in flight — one pull per repository at a time. */
     private static final Set<String> inFlight = ConcurrentHashMap.newKeySet();
 
+    /** Guards {@link #inFlight} for a Sync now waiting on a run in flight; every removal notifies it. */
+    private static final Object CLAIMS = new Object();
+
+    /**
+     * How long a Sync now waits for a run of the same project already in flight (the timer's, which
+     * starts as soon as a delivery is set) before it runs its own.
+     */
+    public static final int SYNC_NOW_WAIT_SECONDS = 60;
+
     /** Project name to epoch-second of its last attempt. */
     private static final Map<String, Long> lastRun = new ConcurrentHashMap<>();
 
@@ -87,7 +96,10 @@ public final class SyncScheduler {
             Thread.currentThread().interrupt();
         }
         executor = null;
-        inFlight.clear();
+        synchronized (CLAIMS) {
+            inFlight.clear();
+            CLAIMS.notifyAll();
+        }
         lastRun.clear();
     }
 
@@ -130,7 +142,28 @@ public final class SyncScheduler {
     }
 
     public static void release(String project) {
-        inFlight.remove(project);
+        synchronized (CLAIMS) {
+            inFlight.remove(project);
+            CLAIMS.notifyAll();
+        }
+    }
+
+    /** {@link #acquire}, waiting up to {@code waitSeconds} for the project to be released. */
+    private static boolean claim(String project, int waitSeconds) throws InterruptedException {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
+        synchronized (CLAIMS) {
+            if (waitSeconds > 0 && inFlight.contains(project)) {
+                logger.info("Sync now for project '{}' waits for the sync already running.", project);
+            }
+            while (!inFlight.add(project)) {
+                long left = end - System.nanoTime();
+                if (left <= 0) {
+                    return false;
+                }
+                TimeUnit.NANOSECONDS.timedWait(CLAIMS, left);
+            }
+            return true;
+        }
     }
 
     /** Runs one repository's sync for the runner's repo update: as {@link #syncNow}, audited as the runner. */
@@ -173,14 +206,34 @@ public final class SyncScheduler {
         return note;
     }
 
-    /** Runs one repository's sync. Safe to call outside the timer (the Sync now button). */
+    /** Runs one repository's sync, or answers "already running" when one is in flight (the timer). */
     public static String syncNow(GitSyncRecord cfg) {
+        return syncNow(cfg, 0);
+    }
+
+    /**
+     * The Sync now button: a run already in flight (the timer's, say, started by the delivery just
+     * set) is waited for, up to {@link #SYNC_NOW_WAIT_SECONDS}, then this one runs, so the person
+     * gets the result of a run they asked for rather than "already running".
+     */
+    public static String syncNowWaiting(GitSyncRecord cfg) {
+        return syncNow(cfg, SYNC_NOW_WAIT_SECONDS);
+    }
+
+    private static String syncNow(GitSyncRecord cfg, int waitSeconds) {
         String project = cfg.getProject();
         if (GitManager.combined()) {
             throw new IllegalStateException("A project has no delivery of its own in the Combined layout;"
                     + " the gateway's delivery (Configure versioning) moves every project.");
         }
-        if (!inFlight.add(project)) {
+        try {
+            if (!claim(project, waitSeconds)) {
+                return waitSeconds == 0 ? "already running"
+                        : "already running: another sync of this project was still running after "
+                                + waitSeconds + " s; this one did not run";
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return "already running";
         }
         try {
@@ -195,7 +248,7 @@ public final class SyncScheduler {
                     .failure(GitEvents.reason(e)));
             return "failed: " + GitEvents.reason(e);
         } finally {
-            inFlight.remove(project);
+            release(project);
         }
     }
 

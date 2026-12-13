@@ -53,6 +53,11 @@ upstream's; everything below is this fork.
   `?project=` (paths project-relative; in Combined only that project's files).
 
 ### Fixed
+- **Sync now** (a project's, and the gateway repository's in Configure versioning) pressed while the
+  timer's sync of the same repository is running waits for it, up to 60 s, then runs its own and
+  shows that result. It answered "already running" and ran nothing, which is what a person got
+  pressing Sync now straight after setting a delivery up, since the timer syncs a new delivery at
+  once. After 60 s it still says so rather than wait on.
 - Delete versioning no longer leaves a partial `.git` behind when a Fetch, Pull, Merge this branch
   in, Match remote's preview or a delivery was on the network at the time: those fetches run outside
   the repository lock, and one still running wrote `FETCH_HEAD`, refs and objects into a new `.git`.

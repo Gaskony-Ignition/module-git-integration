@@ -10,7 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Lets the gateway config repo follow a remote branch ("Sync — replace"), the way a project's
@@ -57,7 +58,7 @@ public final class ConfigSync {
 
     private static volatile LastRun lastRun;
     private static volatile long lastAttempt;
-    private static final AtomicBoolean running = new AtomicBoolean();
+    private static final Semaphore running = new Semaphore(1);
 
     private ConfigSync() {
     }
@@ -196,13 +197,36 @@ public final class ConfigSync {
         syncNow();
     }
 
-    /** One run; safe to call from the Sync now button as well as the timer. */
+    /** One run, or "already running" when one is in flight (the timer, the runner). */
     public static String syncNow() {
+        return syncNow(0);
+    }
+
+    /**
+     * The Sync now button: waits up to {@code SyncScheduler.SYNC_NOW_WAIT_SECONDS} for a run in
+     * flight (the timer's, started by the delivery just set) to finish, then runs its own.
+     */
+    public static String syncNowWaiting() {
+        return syncNow(com.operametrix.ignition.git.automation.SyncScheduler.SYNC_NOW_WAIT_SECONDS);
+    }
+
+    private static String syncNow(int waitSeconds) {
         Settings s = get();
         if (!s.enabled() && !s.runner()) {
             throw new RuntimeException("Branch follow is off.");
         }
-        if (!running.compareAndSet(false, true)) {
+        try {
+            boolean free = running.tryAcquire();
+            if (!free && waitSeconds > 0) {
+                logger.info("Sync now for the gateway repository waits for the sync already running.");
+            }
+            if (!free && !running.tryAcquire(waitSeconds, TimeUnit.SECONDS)) {
+                return waitSeconds == 0 ? "already running"
+                        : "already running: another sync of the gateway repository was still running after "
+                                + waitSeconds + " s; this one did not run";
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return "already running";
         }
         try {
@@ -239,7 +263,7 @@ public final class ConfigSync {
             lastRun = new LastRun(System.currentTimeMillis(), false, reason, "");
             return "failed: " + reason;
         } finally {
-            running.set(false);
+            running.release();
         }
     }
 
