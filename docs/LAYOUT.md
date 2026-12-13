@@ -30,6 +30,17 @@ remote branch, so one made on the remote is listed; a remote-only one gets a
 tracking branch); it is refused, with the files, while there is uncommitted work
 or while a sync or delivery follows another branch.
 
+While the picked repository has uncommitted changes, the Graph tab shows a **commit panel** beside the
+graph (or, with a commit open, an **N uncommitted — Commit…** button that brings it back). It lists
+each changed resource (its folder) or file, with what Ignition only reformatted left out; tick the
+ones to commit, write a message, **Commit**. Only the ticked ones go in, whole (no part of a file),
+authored by you. **Amend the last commit** fills in its message and adds the ticked ones to it; it is
+off once that commit is on a remote branch. In Combined a project's panel lists and commits only that
+project's files. Right-click a commit for **Revert…** (a new commit undoing it) and **Cherry-pick onto
+<branch>…**; both are refused while anything is uncommitted and for a merge commit, and a conflict is
+undone, leaving the files and HEAD as they were. The Git policy's **Commits** setting turns all of
+these off.
+
 The gateway repository's Graph also has **Open pull request** for a pushed branch: it opens the host's
 new pull request page with the title and description prefilled from the branch's commits (GitHub, GitLab,
 Bitbucket Cloud; a GitHub Enterprise host must be listed in the policy). The page needs no token; nothing is

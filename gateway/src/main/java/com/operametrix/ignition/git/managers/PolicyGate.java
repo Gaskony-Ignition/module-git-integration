@@ -37,7 +37,7 @@ public final class PolicyGate {
     public enum Action {
         PUSH("Pushing is"),
         FORCE_PUSH("Force pushing is"),
-        DESIGNER_COMMIT("Commits from the Designer are"),
+        DESIGNER_COMMIT("Commits are"),
         BRANCH_SWITCH("Branch changes are"),
         LAYOUT_SWITCH("Layout switches are");
 

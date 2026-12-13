@@ -15,6 +15,7 @@ import com.operametrix.ignition.git.records.GitRunnerRecord;
 import com.operametrix.ignition.git.records.ModeStore;
 import com.operametrix.ignition.git.managers.BranchHygiene;
 import com.operametrix.ignition.git.managers.RefCreate;
+import com.operametrix.ignition.git.managers.PageCommit;
 import com.operametrix.ignition.git.managers.ProjectRemote;
 import com.operametrix.ignition.git.managers.Refusal;
 import com.operametrix.ignition.git.managers.PolicyGate;
@@ -577,6 +578,18 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/delete-tag").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleDeleteTag).mount();
+        routes.newRoute("/uncommitted").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleUncommitted).mount();
+        routes.newRoute("/commit-changes").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleCommitChanges).mount();
+        routes.newRoute("/revert-commit").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler((req, resp) -> handleApplyCommit(req, resp, false)).mount();
+        routes.newRoute("/cherry-pick").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler((req, resp) -> handleApplyCommit(req, resp, true)).mount();
         routes.newRoute("/branch-prune").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrune).mount();
@@ -898,7 +911,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     }
 
     /** What a ref write from the Graph tab acts on: the request's {@code project} or {@code repo: "config"}. */
-    private record RefTarget(Path root, Object lock, String project) {
+    private record RefTarget(Path root, Object lock, String project, RepoLocator.Repo repo) {
     }
 
     private static RefTarget refTarget(JsonObject body) {
@@ -914,7 +927,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             throw new IllegalArgumentException("That repository is not initialised.");
         }
         Object lock = config ? DataDirGitManager.lock() : GitManager.lockFor(repo);
-        return new RefTarget(repo.root(), lock, config ? null : project.trim());
+        return new RefTarget(repo.root(), lock, config ? null : project.trim(), repo);
     }
 
     /** A local branch at a commit picked on the Graph tab. Checking it out is /branch-checkout's. */
@@ -988,6 +1001,132 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
             o.addProperty("message", "Deleted tag " + name.trim() + " here; a copy already pushed stays on the remote.");
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** The Graph tab's commit panel: what is uncommitted in the picked repository, and HEAD for an amend. */
+    private Object handleUncommitted(RequestContext req, HttpServletResponse resp) {
+        try {
+            RepoLocator.Repo repo = readRepo(req);
+            JsonObject o = new JsonObject();
+            JsonArray arr = new JsonArray();
+            try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
+                for (PageCommit.Change c : PageCommit.changes(git, repo)) {
+                    JsonObject co = new JsonObject();
+                    co.addProperty("path", c.path());
+                    co.addProperty("kind", c.kind());
+                    JsonArray files = new JsonArray();
+                    c.files().forEach(files::add);
+                    co.add("files", files);
+                    arr.add(co);
+                }
+                org.eclipse.jgit.lib.Repository r = git.getRepository();
+                org.eclipse.jgit.lib.ObjectId head = r.resolve("HEAD");
+                if (head != null) {
+                    try (org.eclipse.jgit.revwalk.RevWalk w = new org.eclipse.jgit.revwalk.RevWalk(r)) {
+                        org.eclipse.jgit.revwalk.RevCommit c = w.parseCommit(head);
+                        JsonObject h = new JsonObject();
+                        h.addProperty("sha", c.name());
+                        h.addProperty("message", c.getFullMessage());
+                        h.addProperty("pushed", PageCommit.pushedIn(r));
+                        o.add("head", h);
+                    }
+                }
+            }
+            o.add("changes", arr);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Commits the resources ticked in the Graph tab's commit panel, as the signed-in user. */
+    private Object handleCommitChanges(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        RefTarget t = null;
+        List<String> paths = new ArrayList<>();
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
+            t = refTarget(body);
+            if (body.has("paths") && body.get("paths").isJsonArray()) {
+                body.getAsJsonArray("paths").forEach(e -> paths.add(e.getAsString()));
+            }
+            String message = optString(body, "message");
+            boolean amend = optBool(body, "amend");
+            org.eclipse.jgit.revwalk.RevCommit c;
+            String branch;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    c = PageCommit.commit(git, t.repo(), paths, message, amend, who, GitManager.resolveUserEmail(who));
+                    branch = git.getRepository().getBranch();
+                }
+            }
+            GitEvent.Builder ev = GitEvent.of(GitEvent.COMMIT).user(who).branch(branch).commit(c.name())
+                    .message(message).files(paths);
+            GitEvents.fire((t.project() == null ? ev.config() : ev.project(t.project())).success());
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("sha", c.name());
+            o.addProperty("message", (amend ? "Amended the last commit" : "Committed " + paths.size() + " resource(s)")
+                    + " as " + c.abbreviate(7).name());
+            return o.toString();
+        } catch (Exception e) {
+            if (t != null) {
+                GitEvent.Builder ev = GitEvent.of(GitEvent.COMMIT).user(who).files(paths);
+                GitEvents.fire((t.project() == null ? ev.config() : ev.project(t.project())).failure(GitEvents.reason(e)));
+            }
+            return error(resp, e);
+        }
+    }
+
+    /** Revert (a new commit undoing one) or cherry-pick (one applied onto the checked-out branch). */
+    private Object handleApplyCommit(RequestContext req, HttpServletResponse resp, boolean pick) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
+            RefTarget t = refTarget(body);
+            String sha = optString(body, "sha");
+            org.eclipse.jgit.revwalk.RevCommit c;
+            List<String> changed;
+            String branch;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    org.eclipse.jgit.lib.Repository r = git.getRepository();
+                    org.eclipse.jgit.lib.ObjectId before = r.resolve("HEAD");
+                    String email = GitManager.resolveUserEmail(who);
+                    c = pick ? PageCommit.cherryPick(git, t.repo(), sha, who, email)
+                            : PageCommit.revert(git, t.repo(), sha, who, email);
+                    changed = com.operametrix.ignition.git.managers.ProjectScope.changedBetween(r, before, c);
+                    branch = r.getBranch();
+                }
+            }
+            // The files changed on disk: load them the way a pull does.
+            if (t.repo().scoped() || t.project() == null) {
+                if (changed.stream().anyMatch(p -> !p.startsWith("projects/"))) {
+                    ConfigAutoCommitter.hold(10_000);
+                    DataDirGitManager.applyConfigToRunningGateway();
+                }
+                DataDirGitManager.applyProjects(changed);
+            } else {
+                GitProjectManager.importProject(t.project());
+                getContext().getProjectManager().requestScan();
+            }
+            String what = (pick ? "cherry-picked " : "reverted ") + sha.trim().substring(0, 7);
+            GitEvent.Builder ev = GitEvent.of(GitEvent.COMMIT).user(who).branch(branch).commit(c.name())
+                    .message(what).files(changed);
+            GitEvents.fire((t.project() == null ? ev.config() : ev.project(t.project())).success());
+            GitAudit.record(pick ? GitAudit.CHERRY_PICK : GitAudit.REVERT, who, t.project(), branch, c.name(),
+                    what + "; from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("sha", c.name());
+            o.addProperty("message", (pick ? "Cherry-picked " : "Reverted ") + sha.trim().substring(0, 7)
+                    + " as " + c.abbreviate(7).name());
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);

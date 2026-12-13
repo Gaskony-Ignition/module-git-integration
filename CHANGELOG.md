@@ -48,6 +48,16 @@ upstream's; everything below is this fork.
 - Routes `POST /create-branch-at`, `/create-tag-at` and `/delete-tag`; `POST /project-fetch`,
   `/project-pull` and `/project-push`. `POST /push` answers `tags`. `GET /projects` carries
   `remoteUser` (whose credential those routes use) or `remoteUserIssue`.
+- A **commit panel** on the Graph tab while the picked repository has uncommitted changes: each changed
+  resource or file (counted the way Pull counts them, so a file Ignition only reformatted is not
+  listed), ticked whole to commit, a message, **Commit**, as the signed-in user. **Amend the last
+  commit** fills in its message and adds the ticked ones to it; it is off, and says why, once that
+  commit is on a remote branch. Works on the gateway repository and any project; in Combined a
+  project's panel commits only that project's files (`--only`).
+- **Revert…** and **Cherry-pick onto <branch>…** on a commit's right-click menu, each after a confirm,
+  as a new commit by the signed-in user. Refused while anything is uncommitted and for a merge commit;
+  a conflict is undone, leaving the files and HEAD as they were, and named.
+- Routes `GET /uncommitted`, `POST /commit-changes`, `/revert-commit` and `/cherry-pick`.
 - `GET /file-diff` carries `components` for a `view.json`.
 - Routes `GET /log-search` and `GET /stashes`; `/history`, `/commit-files` and `/file-diff` take
   `?project=` (paths project-relative; in Combined only that project's files).
@@ -63,6 +73,11 @@ upstream's; everything below is this fork.
   the repository lock, and one still running wrote `FETCH_HEAD`, refs and objects into a new `.git`.
   The delete now waits for fetches in flight and none starts while it runs, and each one checks the
   repository is still there before writing.
+
+### Changed
+- The Git policy's **Commit from the Designer** is now **Commits**: it also covers the Graph tab's
+  commit panel, Revert and Cherry-pick. The stored field (`designerCommit`) is unchanged, so a saved
+  policy keeps its value; refusals read "Commits are off …".
 
 ### Removed
 - The Branches tab and the Branches button and drawer on the Projects tab: the Graph tab does both.

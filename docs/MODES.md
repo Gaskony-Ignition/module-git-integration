@@ -32,7 +32,7 @@ the one the form shows and Save Changes writes.
 | --- | --- |
 | Push to remotes | The page's Remote sync, the Graph tab's Push, the Designer's Push and a project's first push from Initialise are refused. |
 | Force push | The Designer no longer offers to force push after a rejected push. |
-| Commit from the Designer | Commit, amend, revert and completing a merge are refused in the Designer. The gateway's own config auto-commits carry on. |
+| Commits | Commit, amend, revert, cherry-pick and completing a merge are refused, in the Designer and on the Graph tab's commit panel and commit menu. The gateway's own config auto-commits carry on. (4.10.0 renamed it from "Commit from the Designer"; the stored field is still `designerCommit`.) |
 | Create, switch and delete branches | The Designer's branch actions and the page's Switch to this branch are refused. |
 | Switch the repository layout | The layout switch in Configure versioning is refused. |
 | Deliveries | Only the listed kinds (Sync — pull, Sync — replace, Runner) can be chosen, and the timer and the runner refuse the others. Off is always allowed. Add from repository needs Sync — pull or Sync — replace in the list. The Versioning page's manual actions bring commits in too, so they follow the same list: Pull (header or Graph tab, a project's too) and Merge into need Sync — pull, Match remote needs Sync — replace. |
@@ -118,7 +118,7 @@ the data directory).
 2. On Dev (mode `Dev`): open **Policy** and leave core as it is. On **Remote**, set the remote
    with a token that can push and Save Changes (core's definition).
 3. Still on Dev, **Policy** › ⋮ › **Create Override** › Prod, then with Prod's definition
-   selected set Push off, Commit from the Designer off, branches and layout off, deliveries
+   selected set Push off, Commits off, branches and layout off, deliveries
    Sync — replace only, allowed hosts `github.com`, and Save Changes. The config repository
    commits it; push, and the override is in the branch. (The gateway's `resources/copy` API does
    the same, for scripting.)

@@ -15,7 +15,7 @@ import { useSavePolicyMutation } from "./GitConfig.service";
 const FLAGS: [keyof PolicyFields, string][] = [
   ["pushAllowed", "Push to remotes"],
   ["forcePushAllowed", "Force push (Designer, after a rejected push)"],
-  ["designerCommit", "Commit from the Designer"],
+  ["designerCommit", "Commits"],
   ["branchSwitch", "Create, switch and delete branches"],
   ["layoutSwitch", "Switch the repository layout"],
   [
@@ -32,7 +32,7 @@ const HELP: Record<string, string> = {
   forcePushAllowed:
     "When a remote rejects a Designer's push because it has commits this gateway lacks, offers to overwrite the remote branch. Off: pull first. Overwriting removes those newer commits from the remote.",
   designerCommit:
-    "Committing, reverting and completing a merge from a Designer. Off: Designers can still see changes and history. The gateway's own config commits are not affected.",
+    "Committing, amending, reverting, cherry-picking and completing a merge, from a Designer or this page's Graph tab. Off: changes and history can still be seen. The gateway's own config commits are not affected.",
   branchSwitch:
     "Creating, checking out and deleting branches, and checking out an older commit, from a Designer or this page. Off: each repository stays on its current branch.",
   layoutSwitch:

@@ -127,6 +127,17 @@ export interface RepoArg {
 const repoQuery = ({ project, config }: RepoArg) =>
   config || !project ? "repo=config" : `project=${encodeURIComponent(project)}`;
 export type SearchField = "message" | "author" | "sha" | "resource";
+// The Graph tab's commit panel: uncommitted resources (a folder with a resource.json) or files.
+export interface UncommittedChange {
+  path: string;
+  kind: "added" | "deleted" | "modified";
+  files: string[];
+}
+export interface UncommittedResp {
+  changes: UncommittedChange[];
+  // HEAD, for an amend; pushed names the remote branch that already has it.
+  head?: { sha: string; message: string; pushed?: string | null };
+}
 export interface LogSearchResp {
   shas: string[];
   truncated: boolean;
@@ -650,6 +661,56 @@ export const gitConfigApi = baseApi.injectEndpoints({
         body: { ...(config ? { repo: "config" } : { project }), name },
       }),
       invalidatesTags: ["branches", "events"],
+    }),
+    getUncommitted: builder.query<UncommittedResp, RepoArg>({
+      query: (repo) => `${BASE}/uncommitted?${repoQuery(repo)}`,
+      providesTags: ["uncommitted"],
+    }),
+    // A refusal answers 409 (or 403 for the policy) with the reason.
+    commitChanges: builder.mutation<
+      { ok: boolean; sha: string; message: string },
+      RepoArg & { paths: string[]; message: string; amend: boolean }
+    >({
+      query: ({ project, config, ...body }) => ({
+        url: `${BASE}/commit-changes`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), ...body },
+      }),
+      invalidatesTags: ["uncommitted", "branches", "history", "events"],
+    }),
+    revertCommit: builder.mutation<
+      { ok: boolean; sha: string; message: string },
+      RepoArg & { sha: string }
+    >({
+      query: ({ project, config, sha }) => ({
+        url: `${BASE}/revert-commit`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), sha },
+      }),
+      invalidatesTags: [
+        "uncommitted",
+        "branches",
+        "history",
+        "events",
+        "projects",
+      ],
+    }),
+    cherryPick: builder.mutation<
+      { ok: boolean; sha: string; message: string },
+      RepoArg & { sha: string }
+    >({
+      query: ({ project, config, sha }) => ({
+        url: `${BASE}/cherry-pick`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), sha },
+      }),
+      invalidatesTags: [
+        "uncommitted",
+        "branches",
+        "history",
+        "events",
+        "projects",
+      ],
     }),
     setBranchPrune: builder.mutation<{ ok: boolean }, { on: boolean }>({
       query: (body) => ({ url: `${BASE}/branch-prune`, method: "POST", body }),
@@ -1270,6 +1331,10 @@ export const {
   useCreateBranchAtMutation,
   useCreateTagAtMutation,
   useDeleteTagMutation,
+  useGetUncommittedQuery,
+  useCommitChangesMutation,
+  useRevertCommitMutation,
+  useCherryPickMutation,
   useSetBranchPruneMutation,
   useMatchRemoteMutation,
   useGetIgnoredChangesQuery,

@@ -206,6 +206,62 @@ async function heldSyncNow(repo, route, body, waitLine) {
   return { held, r1, r2, results, waited: waits() - w0, fetches: fetches().length, before,
     good: held && [r1, r2].every((r) => r && ok(r) && r.json.outcome === 'ok' && !/already running/.test(r.json.result || '')) };
 }
+// The commit panel's routes on one repository (body: project or repo). rel is the repository's folder
+// under the data directory, pre where the project sits in it ('' or 'projects/X/'), dir a fresh folder
+// for this run's files as the route names it. Lists (a resource by its folder, a file alone, a JSON
+// file Ignition only reformatted left out), commits one resource, amends the other into it, reverts
+// that, then cherry-picks a commit from a side branch; each checked with git for its parent, files,
+// author and message.
+async function commitRoutes(rel, pre, dir, body, tag) {
+  const relp = rel === '.' ? '' : `${rel}/`;
+  const qs = body.project ? `project=${body.project}` : 'repo=config';
+  const head = () => cgit(rel, 'rev-parse HEAD');
+  const parent = (ref) => cgit(rel, `rev-parse ${ref}~1`);
+  const filesOf = (ref) => cgit(rel, `show --name-only --format= ${ref}`).split('\n').filter(Boolean).sort().join(',');
+  const meta = (ref) => cgit(rel, `log -1 --format='%an|%s' ${ref}`);
+  const R = (x) => `${pre}${dir}/${x}`;
+  const put = (x, text) => { asGw(`mkdir -p $(dirname ${DATA}/${relp}${R(x)})`); writeIn(`${relp}${R(x)}`, text); };
+  const exists = (x) => dexec(`test -e ${DATA}/${relp}${R(x)} && echo y || echo n`) === 'y';
+  const json = pre ? 'project.json' : rel === '.' ? cgit(rel, "ls-files 'config/*resource.json' | head -1") : 'project.json';
+  const base = head();
+  put('resA/resource.json', '{"scope":"A","version":1,"restricted":false,"overridable":true,"files":["code.py"],"attributes":{}}\n');
+  put('resA/code.py', 'x = 1\n');
+  put('b.txt', 'b\n');
+  const orig = dexec(`base64 -w0 ${DATA}/${relp}${pre}${json}`);
+  writeIn(`${relp}${pre}${json}`, JSON.stringify(JSON.parse(Buffer.from(orig, 'base64').toString()), null, 5) + '\n');
+  const listed = (await api('GET', `/uncommitted?${qs}`)).json.changes || [];
+  const mine = listed.filter((c) => c.path.startsWith(dir + '/')).map((c) => `${c.path}:${c.kind}:${c.files.length}`).sort().join(',');
+  const reformatListed = listed.some((c) => c.path === json || c.files.includes(json));
+  const c1 = await api('POST', '/commit-changes', { ...body, paths: [`${dir}/resA`], message: `page commit ${tag}` });
+  const h1 = head();
+  const one = { parent: parent(h1) === base, files: filesOf(h1), meta: meta(h1),
+    bLeft: cgit(rel, `status --porcelain -- ${R('b.txt')}`) !== '', jsonLeft: cgit(rel, `status --porcelain -- ${pre}${json}`) !== '' };
+  const c2 = await api('POST', '/commit-changes', { ...body, paths: [`${dir}/b.txt`], message: `page commit ${tag} amended`, amend: true });
+  const h2 = head();
+  const two = { parent: parent(h2) === base, files: filesOf(h2), meta: meta(h2) };
+  writeB64(`${relp}${pre}${json}`, orig);
+  const rv = await api('POST', '/revert-commit', { ...body, sha: h2 });
+  const h3 = head();
+  const three = { parent: parent(h3) === h2, files: filesOf(h3), meta: meta(h3), gone: !exists('b.txt') && !exists('resA/code.py') };
+  // A commit on a side branch only: made on HEAD, kept by the branch, then HEAD moved back.
+  put('c.txt', 'c\n');
+  cgit(rel, `add ${R('c.txt')}`);
+  cgit(rel, `commit -q -m "side ${tag}" --only ${R('c.txt')}`);
+  const side = head();
+  cgit(rel, `branch pc-side-${tag} ${side}`);
+  cgit(rel, `reset -q --keep ${h3}`);
+  const cp = await api('POST', '/cherry-pick', { ...body, sha: side });
+  const h4 = head();
+  const four = { parent: parent(h4) === h3, files: filesOf(h4), meta: meta(h4), there: exists('c.txt'), notSide: h4 !== side };
+  cgit(rel, `branch -D pc-side-${tag}`);
+  const res = [`${R('resA/code.py')},${R('resA/resource.json')}`, `${R('b.txt')},${R('resA/code.py')},${R('resA/resource.json')}`];
+  return pass(mine === `${dir}/b.txt:added:1,${dir}/resA:added:2` && !reformatListed && ok(c1) && ok(c2) && ok(rv) && ok(cp)
+    && one.parent && one.files === res[0] && one.meta === `admin|page commit ${tag}` && one.bLeft && one.jsonLeft
+    && two.parent && two.files === res[1] && two.meta === `admin|page commit ${tag} amended`
+    && three.parent && three.files === res[1] && /^admin\|Revert "page commit/.test(three.meta) && three.gone
+    && four.parent && four.files === R('c.txt') && four.meta === `admin|side ${tag}` && four.there && four.notSide,
+  `listed ${mine} (reformatted ${json} listed=${reformatListed}); commit ${c1.status} ${JSON.stringify(one)}; amend ${c2.status} ${JSON.stringify(two)}; revert ${rv.status} ${rv.text.slice(0, 120)} ${JSON.stringify(three)}; cherry-pick ${cp.status} ${cp.text.slice(0, 120)} ${JSON.stringify(four)}`);
+}
 const ls = {};
 // The fixtures' Main view, edited as the Designer would save it: the Title label's text changed
 // and given a position, a label added. Answers the original bytes (base64), for a restore.
@@ -509,6 +565,84 @@ async function sep1() {
       && !('components' in txt) && (txt.new || '').trim() === 'one more' && back,
     `components=${JSON.stringify(d.components)} want ${want}; broken has components=${'components' in bad}; text file has components=${'components' in txt}; restored=${back}`);
   });
+  await check('commit-changes, revert-commit, cherry-pick on a project (Separate): listed by resource, each commit checked with git', async () =>
+    commitRoutes('projects/Example_B', '', 'pc-sep', { project: 'Example_B' }, 'sep'));
+  await check('commit-changes, revert-commit, cherry-pick on the gateway config repository', async () =>
+    commitRoutes('.', '', 'config/pc-cfg', { repo: 'config' }, 'cfg'));
+  await check('commit routes refuse: a dirty tree, a merge commit, a conflict (undone, tree clean, HEAD kept), bad names and paths', async () => {
+    const R = 'projects/Example_B';
+    const B = { project: 'Example_B' };
+    const head = () => cgit(R, 'rev-parse HEAD');
+    const step = (text, msg) => { writeIn(`${R}/pcx/f.txt`, text + '\n'); cgit(R, 'add pcx'); cgit(R, `commit -qm "${msg}"`); return head(); };
+    asGw(`mkdir -p ${DATA}/${R}/pcx`);
+    const br = cgit(R, 'rev-parse --abbrev-ref HEAD');
+    const base = step('zero', 'pcx base');
+    const X = step('one', 'pcx one');
+    const Y = step('two', 'pcx two');
+    // A side commit from base changing the same line, for a conflicting cherry-pick.
+    cgit(R, `checkout -q -b pcx-side ${base}`);
+    const S = step('three', 'pcx three');
+    cgit(R, `checkout -q ${br}`);
+    // As it was before the attempts: Ignition's own rewrite of project.json after an import shows in raw status.
+    const st0 = cgit(R, 'status --porcelain');
+    const clean = () => cgit(R, 'status --porcelain') === st0 && dexec(`ls ${DATA}/${R}/.git/REVERT_HEAD ${DATA}/${R}/.git/CHERRY_PICK_HEAD ${DATA}/${R}/.git/MERGE_MSG 2>/dev/null || true`) === '';
+    const r = {};
+    r.revertConflict = await api('POST', '/revert-commit', { ...B, sha: X });
+    const afterRevert = { head: head() === Y, clean: clean(), f: fileIn(`${R}/pcx/f.txt`).trim() };
+    r.pickConflict = await api('POST', '/cherry-pick', { ...B, sha: S });
+    const afterPick = { head: head() === Y, clean: clean(), f: fileIn(`${R}/pcx/f.txt`).trim() };
+    const M = cgit(R, `commit-tree ${Y}^{tree} -p ${Y} -p ${S} -m pcx-merge`);
+    r.revertMerge = await api('POST', '/revert-commit', { ...B, sha: M });
+    r.pickMerge = await api('POST', '/cherry-pick', { ...B, sha: M });
+    r.pickOnBranch = await api('POST', '/cherry-pick', { ...B, sha: X });
+    writeIn(`${R}/pcx/dirty.txt`, 'dirty\n');
+    r.revertDirty = await api('POST', '/revert-commit', { ...B, sha: Y });
+    r.pickDirty = await api('POST', '/cherry-pick', { ...B, sha: S });
+    asGw(`rm -f ${DATA}/${R}/pcx/dirty.txt`);
+    const bad = {
+      badProject: await api('POST', '/commit-changes', { project: '../Example_B', paths: ['pcx/f.txt'], message: 'm' }),
+      badProjectRevert: await api('POST', '/revert-commit', { project: 'Ex ample', sha: Y }),
+      unknownSha: await api('POST', '/revert-commit', { ...B, sha: '0'.repeat(40) }),
+      shortSha: await api('POST', '/cherry-pick', { ...B, sha: S.slice(0, 10) }),
+      nothing: await api('POST', '/commit-changes', { ...B, paths: [], message: 'm' }),
+      unchanged: await api('POST', '/commit-changes', { ...B, paths: ['pcx/f.txt'], message: 'm' }),
+      dotdot: await api('POST', '/commit-changes', { ...B, paths: ['pcx/../../Example_A/project.json'], message: 'm' }),
+      noMessage: await api('POST', '/commit-changes', { ...B, paths: ['pcx/f.txt'], message: ' ' }),
+    };
+    const kept = head() === Y && clean();
+    cgit(R, 'branch -D pcx-side');
+    const conflict = (x) => x.status === 409 && /undone|aborted/.test(x.json.error || '') && /nothing was changed/i.test(x.json.error || '');
+    const want409 = ['revertMerge', 'pickMerge', 'pickOnBranch', 'revertDirty', 'pickDirty'];
+    const wrong = want409.filter((k) => r[k].status !== 409).map((k) => `${k} ${r[k].status}`)
+      .concat(Object.entries(bad).filter(([, x]) => x.status !== 400).map(([k, x]) => `${k} ${x.status}`));
+    return pass(conflict(r.revertConflict) && conflict(r.pickConflict) && afterRevert.head && afterRevert.clean && afterRevert.f === 'two'
+      && afterPick.head && afterPick.clean && afterPick.f === 'two' && /merge commit/.test(r.revertMerge.json.error) && /merge commit/.test(r.pickMerge.json.error)
+      && r.pickOnBranch.json.error === `Commit ${X.slice(0, 7)} is already on ${br}.` && /uncommitted/.test(r.revertDirty.json.error) && /uncommitted/.test(r.pickDirty.json.error) && !wrong.length && kept,
+    `conflicts: revert ${r.revertConflict.status} "${r.revertConflict.json.error}" ${JSON.stringify(afterRevert)}; pick ${r.pickConflict.status} "${r.pickConflict.json.error}" ${JSON.stringify(afterPick)}; merge "${r.revertMerge.json.error}"; wrong status: ${wrong.join(', ') || 'none'}; HEAD kept and clean=${kept}`);
+  });
+  await check('commit routes refuse with no session, no CSRF token, and with Commits off in the Git policy', async () => {
+    const R = 'projects/Example_B';
+    const head = cgit(R, 'rev-parse HEAD');
+    writeIn(`${R}/pcx/perm.txt`, 'perm\n');
+    const routes = [['/commit-changes', { project: 'Example_B', paths: ['pcx/perm.txt'], message: 'perm' }],
+      ['/revert-commit', { project: 'Example_B', sha: head }], ['/cherry-pick', { project: 'Example_B', sha: cgit(R, 'rev-parse HEAD~3') }]];
+    const got = [];
+    for (const [r, b] of routes) {
+      const anon = spawnSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', 'POST', '-H', 'Content-Type: application/json', '-d', JSON.stringify(b), `${GW}/data/git-config${r}`], { encoding: 'utf8' }).stdout;
+      const nocsrf = await ctx.request.fetch(`${GW}/data/git-config${r}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(b), failOnStatusCode: false });
+      got.push([r, +anon, nocsrf.status()]);
+    }
+    const lock = await api('POST', '/policy', { ...OPEN_POLICY, designerCommit: false });
+    const said = ((await api('GET', '/status')).json.policy || {}).refused || {};
+    const pol = [];
+    for (const [r, b] of routes) { const x = await api('POST', r, b); pol.push([r, x.status, x.json.error]); }
+    await api('POST', '/policy', OPEN_POLICY);
+    const kept = cgit(R, 'rev-parse HEAD') === head && cgit(R, 'status --porcelain -- pcx/perm.txt') === '?? pcx/perm.txt';
+    asGw(`rm -f ${DATA}/${R}/pcx/perm.txt`);
+    return pass(got.every(([, a, n]) => a >= 400 && n >= 400) && ok(lock) && pol.every(([, st, e]) => st === 403 && /^Commits are off/.test(e))
+      && /^Commits are off/.test(said.DESIGNER_COMMIT || '') && kept,
+    `no session/no CSRF ${JSON.stringify(got)}; policy ${lock.status} → ${JSON.stringify(pol)}; status says "${said.DESIGNER_COMMIT}"; HEAD and file kept=${kept}`);
+  });
   await check('Sync — pull brings a remote commit in', async () => {
     const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-pull', branch: 'main', intervalSeconds: 3600 });
     remoteCommit('dev', 'example-a', `printf "def hello():\\n\\treturn 'v2'\\n" > ${CODE} && git commit -qam "v2"`);
@@ -552,6 +686,19 @@ async function sep1() {
     await api('POST', '/delivery', { project: 'Example_A', delivery: 'off' });
     return pass(ok(d) && h.good && h.waited >= 1 && h.fetches >= 2 && fileIn(`projects/Example_A/${CODE}`).includes("'held'"),
       `held=${h.held} results=${JSON.stringify(h.results)} waited=${h.waited} fetches=${h.fetches} ${h.before}`);
+  });
+  await check('amend is refused once HEAD is on the remote (Separate project, synced from it)', async () => {
+    const R = 'projects/Example_A';
+    const head = cgit(R, 'rev-parse HEAD');
+    const onRemote = cgit(R, 'branch -r --contains HEAD');
+    writeIn(`${R}/pc-amend.txt`, 'a\n');
+    const u = (await api('GET', '/uncommitted?project=Example_A')).json;
+    const r = await api('POST', '/commit-changes', { project: 'Example_A', paths: ['pc-amend.txt'], message: 'amend pushed', amend: true });
+    const kept = cgit(R, 'rev-parse HEAD') === head && cgit(R, 'status --porcelain -- pc-amend.txt') === '?? pc-amend.txt';
+    asGw(`rm -f ${DATA}/${R}/pc-amend.txt`);
+    return pass(/origin\/main/.test(onRemote) && u.head && u.head.sha === head && u.head.pushed === 'origin/main'
+      && r.status === 409 && /already on origin\/main/.test(r.json.error) && kept,
+    `on remote: ${onRemote}; head ${JSON.stringify(u.head)}; amend ${r.status} ${r.json.error}; HEAD and file kept=${kept}`);
   });
   await check('a project scan does not make the next import delete the tags snapshot', async () => {
     const TAGS = '{"tags":[{"name":"snapTag","tagType":"AtomicTag","valueSource":"memory","dataType":"Int4","value":3}]}';
@@ -986,6 +1133,27 @@ async function comb() {
   });
   await check('create-branch-at, create-tag-at, delete-tag with a project in Combined act on the gateway repository', async () =>
     refRoutes('.', { project: 'Example_A' }, 'comb'));
+  await check('commit-changes, revert-commit, cherry-pick on a project in Combined stay in the project', async () =>
+    commitRoutes('.', 'projects/Example_A/', 'pc-comb', { project: 'Example_A' }, 'comb'));
+  await check('commit-changes on the gateway repository in Combined', async () =>
+    commitRoutes('.', '', 'config/pc-combcfg', { repo: 'config' }, 'combcfg'));
+  await check('commit-changes for a project in Combined commits only that project, with --only; the others stay uncommitted', async () => {
+    asGw(`mkdir -p ${DATA}/projects/Example_A/pco ${DATA}/projects/Example_B/pco ${DATA}/config/pco && echo a > ${DATA}/projects/Example_A/pco/a.txt && echo b > ${DATA}/projects/Example_B/pco/b.txt && echo c > ${DATA}/config/pco/c.txt`);
+    // Staged beforehand: --only keeps it out of the commit.
+    cgit('.', 'add projects/Example_B/pco/b.txt');
+    const before = cgit('.', 'rev-parse HEAD');
+    const listed = ((await api('GET', '/uncommitted?project=Example_A')).json.changes || []).map((c) => c.path).join(',');
+    const out = await api('POST', '/commit-changes', { project: 'Example_A', paths: ['/projects/Example_B/pco/b.txt'], message: 'outside' });
+    const r = await api('POST', '/commit-changes', { project: 'Example_A', paths: ['pco/a.txt'], message: 'only A' });
+    const h = cgit('.', 'rev-parse HEAD');
+    const files = cgit('.', 'show --name-only --format= HEAD');
+    const left = cgit('.', 'status --porcelain -- projects/Example_B/pco config/pco');
+    cgit('.', 'reset -q -- projects/Example_B/pco');
+    asGw(`rm -rf ${DATA}/projects/Example_B/pco ${DATA}/config/pco`);
+    return pass(listed === 'pco/a.txt' && out.status === 400 && ok(r) && cgit('.', `rev-parse ${h}~1`) === before && files === 'projects/Example_A/pco/a.txt'
+      && /A  projects\/Example_B\/pco\/b.txt/.test(left) && /\?\? config\/pco\//.test(left),
+    `listed ${listed}; outside path ${out.status}; commit ${r.status} ${r.text.slice(0, 100)} files=${files}; left ${JSON.stringify(left)}`);
+  });
   await check('file-diff of a view.json lists its components with ?project= and on the gateway repository (Combined)', async () => {
     const rel = `projects/Example_A/${VIEW}`;
     const was = JSON.parse(fileIn(rel)).root.children[0].props.text;

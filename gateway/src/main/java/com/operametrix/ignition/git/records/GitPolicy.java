@@ -123,7 +123,7 @@ public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean bra
             out.add("force push");
         }
         if (commit() && !before.commit()) {
-            out.add("commit from the Designer");
+            out.add("commits");
         }
         if (branches() && !before.branches()) {
             out.add("branches");

@@ -195,6 +195,19 @@ module.exports = (h) => {
   const renamedByClick = (e, proj) => e.message === 'Renamed local master to main' && e.user !== 'gateway'
     && (e.project || '') === proj;
 
+  // The Graph tab's commit panel, one of its rows by path, and its tick.
+  const panel = () => pg.locator('.gitcfg-commit-panel');
+  const panelRow = (path) => panel().locator(`li[data-path="${path}"]`);
+  // A commit in a repository: its parent, its files and 'author|subject'.
+  const parentOf = (rel, ref) => cgit(rel, `rev-parse ${ref}~1`);
+  const filesOf = (rel, ref) => cgit(rel, `show --name-only --format= ${ref}`).split('\n').filter(Boolean).sort().join(',');
+  const metaOf = (rel, ref) => cgit(rel, `log -1 --format='%an|%s' ${ref}`);
+  // HEAD once it has moved off from, and the graph has drawn it.
+  async function movedOff(rel, from) {
+    const h = await until(async () => { const x = head(rel); return x !== from ? x : null; }, 30000, 500);
+    const drawn = h ? await until(async () => (await commitRow(h).count()) > 0, 20000, 500) : false;
+    return { h, drawn: !!drawn };
+  }
   // ── state helpers (routes and git, for set-up and for reading outcomes) ───────────────────────
   const status = async () => (await api('GET', '/status')).json;
   const remote = async () => (await api('GET', '/remote')).json;
@@ -1547,7 +1560,136 @@ with zipfile.ZipFile(out, 'w') as z:
       out.deleteTag = { inside: await inside(modal()), ...(await scrolls(1366, 640)) };
       await cancelModal();
       const all = Object.values(out);
-      return pass(out.menu.items === 3 && all.every((r) => r.inside && !r.page.length && !r.stray.length), JSON.stringify(out));
+      return pass(out.menu.items === 5 && all.every((r) => r.inside && !r.page.length && !r.stray.length), JSON.stringify(out));
+    });
+
+    await check('Graph › commit panel (project) › tick one resource, a message, Commit: only it is committed, as the signed-in user', async () => {
+      const base = head(RA);
+      asGw(`mkdir -p ${DATA}/${RA}/web-cp-${RUN} && echo a > ${DATA}/${RA}/web-cp-${RUN}/a.txt && echo b > ${DATA}/${RA}/web-cp-${RUN}/b.txt`);
+      await graph(PA, base);
+      await panelRow(`web-cp-${RUN}/a.txt`).waitFor({ timeout: 30000 });
+      await panelRow(`web-cp-${RUN}/a.txt`).locator('input[type="checkbox"]').check();
+      await panel().getByLabel('Commit message').fill(`web panel ${RUN}`);
+      await button('Commit 1', panel()).click();
+      const { h, drawn } = await movedOff(RA, base);
+      const off = await until(async () => (await panelRow(`web-cp-${RUN}/a.txt`).count()) === 0, 20000, 500);
+      const left = cgit(RA, `status --porcelain -- web-cp-${RUN}`);
+      return pass(h && parentOf(RA, h) === base && filesOf(RA, h) === `web-cp-${RUN}/a.txt` && metaOf(RA, h) === `admin|web panel ${RUN}`
+        && left === `?? web-cp-${RUN}/b.txt` && drawn && off,
+      `head ${h} files=${h && filesOf(RA, h)} meta=${h && metaOf(RA, h)} left=${JSON.stringify(left)} drawn=${drawn} row gone=${!!off} ${await toastText()}`);
+    });
+
+    await check('Graph › commit panel (project) › Amend the last commit: message prefilled, the ticked file goes into it', async () => {
+      const prev = head(RA);
+      const before = parentOf(RA, prev);
+      await graph(PA, prev);
+      // With a commit open the panel gives way to its detail; the button brings it back.
+      await commitRow(prev).locator('.gitcfg-graph-subject').click();
+      await pg.locator('.gitcfg-commit-detail-body').waitFor({ timeout: 15000 });
+      const hidden = (await panel().count()) === 0;
+      const where = await pg.evaluate(() => [...document.querySelectorAll('.gitcfg-commit-panel')].map((e) => { const a = []; for (let p = e; p && a.length < 6; p = p.parentElement) a.push(p.className); return a.join(' < '); }).join(' | ') + ' sel=' + document.querySelectorAll('.gitcfg-graph-rows li[aria-selected="true"]').length + ' bodies=' + document.querySelectorAll('.gitcfg-commit-detail-body').length);
+      await pg.getByRole('button', { name: '1 uncommitted — Commit…', exact: true }).click();
+      await panelRow(`web-cp-${RUN}/b.txt`).locator('input[type="checkbox"]').check();
+      await panel().getByLabel('Amend the last commit').check();
+      const prefilled = await panel().getByLabel('Commit message').inputValue();
+      await panel().getByLabel('Commit message').fill(`web panel ${RUN} amended`);
+      await button('Amend', panel()).click();
+      const { h, drawn } = await movedOff(RA, prev);
+      // Ignition's own rewrite of project.json and the stylesheet shows in status too; only this folder counts.
+      const st = cgit(RA, `status --porcelain -- web-cp-${RUN}`);
+      return pass(hidden && prefilled === `web panel ${RUN}` && h && parentOf(RA, h) === before && filesOf(RA, h) === `web-cp-${RUN}/a.txt,web-cp-${RUN}/b.txt`
+        && metaOf(RA, h) === `admin|web panel ${RUN} amended` && st === '' && drawn,
+      `panels: ${where}; panel hidden by the detail=${hidden}; prefilled "${prefilled}"; head ${h} parent ok=${h && parentOf(RA, h) === before} files=${h && filesOf(RA, h)} meta=${h && metaOf(RA, h)} status=${JSON.stringify(st)} drawn=${drawn} ${await toastText()}`);
+    });
+
+    await check('Graph › right-click › Revert… with uncommitted work shows the refusal and changes nothing', async () => {
+      const at = head(RA);
+      asGw(`echo dirty > ${DATA}/${RA}/web-cp-${RUN}/dirty.txt`);
+      await graph(PA, at);
+      await rowMenu(at, 'Revert…');
+      await confirm('Revert');
+      const alert = pg.locator('.gitcfg-refusal[role="alert"]');
+      await alert.waitFor({ timeout: 30000 });
+      const text = await alert.innerText();
+      const kept = head(RA) === at;
+      asGw(`rm -f ${DATA}/${RA}/web-cp-${RUN}/dirty.txt`);
+      return pass(/uncommitted change/.test(text) && kept, `alert "${text}" HEAD kept=${kept}`);
+    });
+
+    await check('Graph › right-click › Revert… (project) makes a commit undoing it, as the signed-in user', async () => {
+      const at = head(RA);
+      await graph(PA, at);
+      await rowMenu(at, 'Revert…');
+      await confirm('Revert');
+      const { h, drawn } = await movedOff(RA, at);
+      return pass(h && parentOf(RA, h) === at && filesOf(RA, h) === `web-cp-${RUN}/a.txt,web-cp-${RUN}/b.txt`
+        && metaOf(RA, h) === `admin|Revert "web panel ${RUN} amended"` && !onDisk(`${RA}/web-cp-${RUN}/a.txt`) && drawn,
+      `head ${h} files=${h && filesOf(RA, h)} meta=${h && metaOf(RA, h)} drawn=${drawn} ${await toastText()}`);
+    });
+
+    await check('Graph › commit panel (gateway configuration) commits the ticked file only', async () => {
+      await waitSettled();
+      const base = head();
+      const f = `config/zz-web-cp-${RUN}.txt`;
+      const g2 = `config/zz-web-cp2-${RUN}.txt`;
+      asGw(`echo c > ${DATA}/${f} && echo d > ${DATA}/${g2}`);
+      await graph('Gateway configuration', base);
+      await panelRow(f).waitFor({ timeout: 30000 });
+      await panelRow(f).locator('input[type="checkbox"]').check();
+      await panel().getByLabel('Commit message').fill(`web config panel ${RUN}`);
+      await button('Commit 1', panel()).click();
+      const { h, drawn } = await movedOff('.', base);
+      const left = cgit('.', `status --porcelain -- ${g2}`);
+      asGw(`rm -f ${DATA}/${g2}`);
+      return pass(h && parentOf('.', h) === base && filesOf('.', h) === f && metaOf('.', h) === `admin|web config panel ${RUN}` && left === `?? ${g2}` && drawn,
+        `head ${h} files=${h && filesOf('.', h)} meta=${h && metaOf('.', h)} left=${JSON.stringify(left)} drawn=${drawn} ${await toastText()}`);
+    });
+
+    await check('Graph › right-click › Cherry-pick onto the branch… (gateway configuration) applies a side branch\'s commit as the signed-in user', async () => {
+      await waitSettled();
+      const base = head();
+      const f = `config/zz-web-pick-${RUN}.txt`;
+      asGw(`echo p > ${DATA}/${f}`);
+      cgit('.', `add ${f}`);
+      cgit('.', `commit -q -m "web pick ${RUN}" --only ${f}`);
+      const side = head();
+      cgit('.', `branch web-pick-${RUN} ${side}`);
+      cgit('.', `reset -q --keep ${base}`);
+      const br = branchOf();
+      await graph('Gateway configuration', side);
+      await rowMenu(side, `Cherry-pick onto ${br}…`);
+      await confirm('Cherry-pick');
+      const { h, drawn } = await movedOff('.', base);
+      cgit('.', `branch -D web-pick-${RUN}`);
+      return pass(h && h !== side && parentOf('.', h) === base && filesOf('.', h) === f && metaOf('.', h) === `admin|web pick ${RUN}` && onDisk(f) && drawn,
+        `head ${h} files=${h && filesOf('.', h)} meta=${h && metaOf('.', h)} drawn=${drawn} ${await toastText()}`);
+    });
+
+    await check('Graph › the commit panel and the Revert and Cherry-pick confirms fit at 1366×640 with no page scroll', async () => {
+      asGw(`mkdir -p ${DATA}/${RA}/web-sc-${RUN} && ${Array.from({ length: 15 }, (_, i) => `echo ${i + 1} > ${DATA}/${RA}/web-sc-${RUN}/f${i + 1}.txt`).join(' && ')}`);
+      const at = head(RA);
+      await graph(PA, at);
+      await panelRow(`web-sc-${RUN}/f9.txt`).waitFor({ timeout: 30000 });
+      const inside = (loc) => loc.evaluate((root) => [root, ...root.querySelectorAll('*')].every((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const scrolls = /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
+          && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+        return !scrolls && (!r.width || !r.height || (r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight));
+      }));
+      const out = { panel: await scrolls(1366, 640) };
+      for (const [item, kind] of [['Revert…', 'revert'], [`Cherry-pick onto ${branchOf(RA)}…`, 'pick']]) {
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await sleep(500);
+        await rowMenu(at, item);
+        await modal().waitFor({ timeout: 10000 });
+        out[kind] = { inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+        await cancelModal();
+      }
+      asGw(`rm -rf ${DATA}/${RA}/web-sc-${RUN}`);
+      const kept = head(RA) === at;
+      return pass(!out.panel.page.length && !out.panel.stray.length && ['revert', 'pick'].every((k) => out[k].inside && !out[k].page.length && !out[k].stray.length) && kept,
+        `${JSON.stringify(out)} HEAD kept=${kept}`);
     });
 
     await check('Graph › toolbar Push… on a project sends the branch and its new tag as the project\'s credential', async () => {
@@ -1566,6 +1708,16 @@ with zipfile.ZipFile(out, 'w') as z:
       const lines = newLog(n);
       return pass(/As admin's stored credential/.test(who) && pushed && lines.some((l) => /-dev writer POST .*example-a.*git-receive-pack 200/.test(l)),
         `hint "${who}"; remote main=${bareRev('dev', 'example-a', 'refs/heads/main')} want ${local}; tag=${bareRev('dev', 'example-a', `refs/tags/web-pt-${RUN}`)} ${await toastText()}`);
+    });
+
+    await check('Graph › commit panel › Amend is off once the last commit is on the remote, and says so', async () => {
+      asGw(`echo a > ${DATA}/${RA}/web-ap-${RUN}.txt`);
+      await graph(PA, head(RA));
+      await panelRow(`web-ap-${RUN}.txt`).waitFor({ timeout: 30000 });
+      const off = await panel().getByLabel('Amend the last commit').isDisabled();
+      const text = await panel().innerText();
+      asGw(`rm -f ${DATA}/${RA}/web-ap-${RUN}.txt`);
+      return pass(off && /Amend is off: the last commit is already on origin\/main/.test(text), `disabled=${off} panel "${text.replace(/\n/g, ' ').slice(0, 300)}"`);
     });
 
     await check('Graph › toolbar Push… › Cancel on a project pushes nothing', async () => {
@@ -2231,6 +2383,32 @@ with zipfile.ZipFile(out, 'w') as z:
       const t = { at: refAt('.', `refs/tags/web-comb-tag-${RUN}`), type: refType('.', `refs/tags/web-comb-tag-${RUN}`), own: onDisk(`projects/${PA}/.git`) };
       cgit('.', `tag -d web-comb-tag-${RUN}`);
       return pass(shown && t.at === at && t.type === 'tag' && !t.own, `label=${!!shown} tag=${JSON.stringify(t)} want ${at} ${await toastText()}`);
+    });
+
+    await check('Graph (Combined) › commit panel on a project commits only its ticked file; Revert… undoes it', async () => {
+      await waitSettled();
+      const base = head();
+      asGw(`echo a > ${DATA}/projects/${PA}/web-cpc-${RUN}.txt && echo b > ${DATA}/projects/${PB}/web-cpc-${RUN}.txt`);
+      await graph(PA, base);
+      await panelRow(`web-cpc-${RUN}.txt`).waitFor({ timeout: 30000 });
+      const listed = await panel().locator('li[data-path]').evaluateAll((els) => els.map((e) => e.dataset.path));
+      await panelRow(`web-cpc-${RUN}.txt`).locator('input[type="checkbox"]').check();
+      await panel().getByLabel('Commit message').fill(`web combined panel ${RUN}`);
+      await button('Commit 1', panel()).click();
+      const c = await movedOff('.', base);
+      const files = c.h ? filesOf('.', c.h) : '';
+      const left = cgit('.', `status --porcelain -- projects/${PB}/web-cpc-${RUN}.txt`);
+      let r = { h: null, drawn: false };
+      if (c.h) {
+        await rowMenu(c.h, 'Revert…');
+        await confirm('Revert');
+        r = await movedOff('.', c.h);
+      }
+      asGw(`rm -f ${DATA}/projects/${PB}/web-cpc-${RUN}.txt`);
+      return pass(!listed.some((x) => x.startsWith('/') || x.includes(PB)) && c.h && parentOf('.', c.h) === base && files === `projects/${PA}/web-cpc-${RUN}.txt`
+        && metaOf('.', c.h) === `admin|web combined panel ${RUN}` && left === `?? projects/${PB}/web-cpc-${RUN}.txt` && c.drawn
+        && r.h && parentOf('.', r.h) === c.h && filesOf('.', r.h) === files && /^admin\|Revert/.test(metaOf('.', r.h)) && !onDisk(`projects/${PA}/web-cpc-${RUN}.txt`) && r.drawn,
+      `listed ${JSON.stringify(listed)}; commit ${c.h} files=${files} meta=${c.h && metaOf('.', c.h)} left=${JSON.stringify(left)}; revert ${r.h} ${r.h && metaOf('.', r.h)} ${await toastText()}`);
     });
 
     await check('Graph (Combined) › a project\'s toolbar says it acts on the gateway repository; Remote sync pushes it as writer', async () => {

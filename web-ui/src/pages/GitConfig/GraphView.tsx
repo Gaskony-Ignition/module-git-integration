@@ -14,6 +14,7 @@ import {
   GraphRef,
   PullRequestInfo,
   useCheckoutBranchMutation,
+  useCherryPickMutation,
   useCreateBranchAtMutation,
   useCreateTagAtMutation,
   useDeleteBranchMutation,
@@ -26,12 +27,15 @@ import {
   useGetRemoteQuery,
   useGetStashesQuery,
   useGetStatusQuery,
+  useGetUncommittedQuery,
   useLogSearchQuery,
   useProjectFetchMutation,
   useProjectPullMutation,
   useProjectPushMutation,
+  useRevertCommitMutation,
   useUpdateFromBranchMutation,
 } from "./GitConfig.service";
+import CommitPanel from "./CommitPanel";
 import { useConfigRemoteActions } from "./ConfigRemoteActions";
 import { HelpButton, SelectInput, TextInput } from "./fields";
 import CommitResources from "./CommitResources";
@@ -550,6 +554,18 @@ const RepoGraph = ({ project, config }: Props) => {
   const [checkoutAfter, setCheckoutAfter] = React.useState(false);
   const [makeError, setMakeError] = React.useState<string | null>(null);
   const [tagDelete, setTagDelete] = React.useState<string | null>(null);
+  // Revert or cherry-pick a commit, after a confirm.
+  const [applying, setApplying] = React.useState<{
+    kind: "revert" | "pick";
+    sha: string;
+  } | null>(null);
+  const [revert, { isLoading: reverting }] = useRevertCommitMutation();
+  const [pick, { isLoading: picking }] = useCherryPickMutation();
+  // Designers edit the project meanwhile, so the list is asked for again every 15 s.
+  const { data: uncommitted } = useGetUncommittedQuery(
+    { project, config },
+    { pollingInterval: 15000 },
+  );
   const menuBack = React.useRef<HTMLElement | null>(null);
   const closeMenu = React.useCallback(() => {
     setMenu(null);
@@ -816,21 +832,52 @@ const RepoGraph = ({ project, config }: Props) => {
         .then(done, failed);
     }
   };
-  const menuItems = (sha: string): MenuItem[] => [
-    {
-      text: "Create branch here…",
-      disabled: !!switchRefused,
-      title: switchRefused || undefined,
-      onSelect: () => startMaking("branch", sha),
-    },
-    {
-      text: "Create tag here…",
-      disabled: !!switchRefused,
-      title: switchRefused || undefined,
-      onSelect: () => startMaking("tag", sha),
-    },
-    { text: "Copy SHA", onSelect: () => copySha(toasts, sha) },
-  ];
+  const commitRefused = status?.policy?.refused?.DESIGNER_COMMIT;
+  const changeCount = uncommitted?.changes.length ?? 0;
+  const doApply = () => {
+    const a = applying;
+    setApplying(null);
+    if (!a) return;
+    setRefusal(null);
+    (a.kind === "pick" ? pick : revert)({ project, config, sha: a.sha })
+      .unwrap()
+      .then((r) => toasts.notifySuccess(r.message))
+      .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
+  };
+  const menuItems = (sha: string): MenuItem[] => {
+    const merge =
+      (g.commits.find((c) => c.sha === sha)?.parents.length ?? 0) > 1
+        ? "A merge commit: this page does not pick which parent to keep."
+        : "";
+    const off = commitRefused || merge;
+    return [
+      {
+        text: "Create branch here…",
+        disabled: !!switchRefused,
+        title: switchRefused || undefined,
+        onSelect: () => startMaking("branch", sha),
+      },
+      {
+        text: "Create tag here…",
+        disabled: !!switchRefused,
+        title: switchRefused || undefined,
+        onSelect: () => startMaking("tag", sha),
+      },
+      {
+        text: "Revert…",
+        disabled: !!off || reverting,
+        title: off || "Makes a new commit that undoes this one.",
+        onSelect: () => setApplying({ kind: "revert", sha }),
+      },
+      {
+        text: `Cherry-pick onto ${g.branch ?? "this branch"}…`,
+        disabled: !!off || !g.branch || picking,
+        title: off || `Applies this commit's change onto ${g.branch}.`,
+        onSelect: () => setApplying({ kind: "pick", sha }),
+      },
+      { text: "Copy SHA", onSelect: () => copySha(toasts, sha) },
+    ];
+  };
 
   return (
     <div className="gitcfg-branches">
@@ -995,6 +1042,11 @@ const RepoGraph = ({ project, config }: Props) => {
             setField((selectValue(e) as SearchField) || "message")
           }
         />
+        {changeCount > 0 && selected ? (
+          <Button colorClass="secondary" onClick={() => setSelected(null)}>
+            {`${changeCount} uncommitted — Commit…`}
+          </Button>
+        ) : null}
         {query ? (
           <span className="gitcfg-hint" role="status">
             {searching
@@ -1210,6 +1262,13 @@ const RepoGraph = ({ project, config }: Props) => {
               onActions={(el) => openMenu(selected, el)}
             />
           </ScrollBox>
+        ) : uncommitted && changeCount ? (
+          <ScrollBox
+            className="gitcfg-commit-detail"
+            wrapClassName="gitcfg-detail-wrap"
+          >
+            <CommitPanel repo={{ project, config }} data={uncommitted} />
+          </ScrollBox>
         ) : null}
       </div>
 
@@ -1328,6 +1387,25 @@ const RepoGraph = ({ project, config }: Props) => {
         }}
         onClose={() => setMaking(null)}
         onConfirm={doMake}
+      />
+      <Modal
+        open={applying !== null}
+        type="confirm"
+        title={
+          applying?.kind === "pick"
+            ? `Cherry-pick ${applying.sha.slice(0, 7)} onto ${g.branch ?? ""}`
+            : `Revert ${applying?.sha.slice(0, 7) ?? ""}`
+        }
+        modalConfig={{
+          confirmationText:
+            applying?.kind === "pick"
+              ? `Applies this commit's change onto ${g.branch} as a new commit by you. Refused while anything is uncommitted; a conflict is undone and nothing changes.`
+              : `Makes a new commit on ${g.branch ?? "the current branch"} that undoes this one, by you. Refused while anything is uncommitted; a conflict is undone and nothing changes.`,
+          primaryText: applying?.kind === "pick" ? "Cherry-pick" : "Revert",
+          secondaryText: "Cancel",
+        }}
+        onClose={() => setApplying(null)}
+        onConfirm={doApply}
       />
       <Modal
         open={tagDelete !== null}

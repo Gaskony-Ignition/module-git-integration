@@ -40,7 +40,8 @@ The tree has a search, a top-level jump, and a filter that hides excluded rows.
 The **Projects** tab lists every project on the gateway, unversioned ones
 included, and how changes reach each one. **Edit** opens a drawer with
 **Repository** and **Delivery** tabs; the **Graph** tab shows its commit graph, with **Fetch**,
-**Pull** and **Push** for it. A project's Push and Pull there use the project's credential (the one
+**Pull** and **Push** for it, a commit panel for its uncommitted resources (tick, message, Commit or
+Amend), and Revert and Cherry-pick on a commit's right-click menu. A project's Push and Pull there use the project's credential (the one
 its delivery uses), not yours, and Push sends the branch's new tags with it. **Add
 from repository** brings in a project this gateway does not have yet: it reads
 the repository's branches and the project's title, clones the branch into a new

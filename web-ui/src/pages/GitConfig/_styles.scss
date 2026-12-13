@@ -1505,3 +1505,51 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
   font-weight: 600;
   white-space: nowrap;
 }
+
+.gitcfg-commit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gitcfg-space-2);
+  padding-bottom: var(--gitcfg-space-2);
+
+  > .gitcfg-commit-detail-head h4 {
+    margin-bottom: 0;
+  }
+
+  > button {
+    align-self: flex-start;
+  }
+}
+
+.gitcfg-commit-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li .gitcfg-check {
+    display: flex;
+    align-items: baseline;
+    gap: var(--gitcfg-space-2);
+  }
+}
+
+.gitcfg-commit-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--gitcfg-font-mono);
+  font-size: var(--gitcfg-text-sm);
+}
+
+.gitcfg-commit-kind {
+  color: var(--neutral-60);
+  font-size: var(--gitcfg-text-sm);
+
+  &.is-added {
+    color: var(--success);
+  }
+
+  &.is-deleted {
+    color: var(--error);
+  }
+}

@@ -472,7 +472,7 @@ public final class ProjectScope {
      * Puts back the files a failed revert may have written. They matched HEAD before it started
      * (anything else refused it), so restoring them from HEAD loses nothing.
      */
-    private static void undo(Git git, List<String> touched, Set<String> untrackedBefore) throws Exception {
+    static void undo(Git git, List<String> touched, Set<String> untrackedBefore) throws Exception {
         Repository r = git.getRepository();
         if (!touched.isEmpty()) {
             org.eclipse.jgit.api.ResetCommand reset = git.reset();
