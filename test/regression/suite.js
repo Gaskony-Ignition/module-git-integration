@@ -130,6 +130,10 @@ async function configChange() {
 }
 async function project(name) { return ((await api('GET', '/projects')).json.projects || []).find((p) => p.name === name); }
 const fileIn = (rel) => dexec(`cat ${DATA}/${rel} 2>/dev/null || true`);
+// As the gateway's own user, so the gateway can later change or delete what it writes.
+const asGw = (cmd) => rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c ${JSON.stringify(cmd)}`);
+const shasOf = async (query) => (await api('GET', '/log-search?' + query)).json.shas || [];
+const ls = {};
 const CODE = 'ignition/script-python/util/code.py';
 async function scanProjects() { await plat('POST', '/scan/projects'); await sleep(3000); }
 async function events() { return (await api('GET', '/events')).json.log || []; }
@@ -293,6 +297,57 @@ async function sep1() {
     return pass(g.scope === 'project' && (g.commits || []).length >= 2 && (g.branches || []).some((b) => b.name === 'main') && g.lanes >= 1,
       `scope=${g.scope} commits=${(g.commits || []).length} lanes=${g.lanes} ${g.error || ''}`);
   });
+  await check('log-search: message, author, SHA and resource each find exactly their commits (project, Separate)', async () => {
+    const R = 'projects/Example_B';
+    asGw(`cd ${DATA}/${R} && mkdir -p ls-one && printf 'one\n' > ls-one/data.txt`);
+    cgit(R, 'add ls-one');
+    cgit(R, 'commit -qm "Lookup Alpha.x" --author="Search Person <sp@example.com>"');
+    ls.a = cgit(R, 'rev-parse HEAD');
+    asGw(`cd ${DATA}/${R} && mkdir -p ls-two && printf 'two\n' > ls-two/data.txt && printf 'one more\n' > ls-one/data.txt`);
+    cgit(R, 'add ls-one ls-two');
+    cgit(R, 'commit -qm "second lookup"');
+    ls.b = cgit(R, 'rev-parse HEAD');
+    const P = 'project=Example_B';
+    const got = {
+      message: await shasOf(`${P}&field=message&q=${q('lookup alpha.x')}`),
+      author: await shasOf(`${P}&field=author&q=${q('SEARCH PERSON')}`),
+      sha: await shasOf(`${P}&field=sha&q=${ls.b.slice(0, 9)}`),
+      resource: await shasOf(`${P}&field=resource&q=ls-two`),
+      both: await shasOf(`${P}&field=resource&q=ls-one`),
+    };
+    const bad = await api('GET', `/log-search?${P}&field=committer&q=x`);
+    const want = { message: [ls.a], author: [ls.a], sha: [ls.b], resource: [ls.b], both: [ls.b, ls.a] };
+    return pass(JSON.stringify(got) === JSON.stringify(want) && bad.status === 400, `got ${JSON.stringify(got)} want ${JSON.stringify(want)} bad field ${bad.status}`);
+  });
+  await check('log-search: resource on the gateway repository finds the commit of a config change', async () => {
+    const { name, commit } = await configChange();
+    // A file name: the commit message names the resource's folder, never its files.
+    const file = `${name}/resource.json`;
+    const got = await shasOf(`repo=config&field=resource&q=${q(file)}`);
+    const inMessage = await shasOf(`repo=config&field=message&q=${q(file)}`);
+    return pass(JSON.stringify(got) === JSON.stringify([commit.hash]) && inMessage.length === 0,
+      `got ${JSON.stringify(got)} want [${commit.hash}]; as a message ${JSON.stringify(inMessage)}`);
+  });
+  await check('stashes: lists a stash made on disk', async () => {
+    const R = 'projects/Example_B';
+    asGw(`printf 'stashed\n' > ${DATA}/${R}/ls-one/data.txt`);
+    cgit(R, 'stash push -q -m "route stash"');
+    const sha = cgit(R, 'rev-parse stash@{0}');
+    const r = (await api('GET', '/stashes?project=Example_B')).json.stashes || [];
+    cgit(R, 'stash drop -q');
+    const after = (await api('GET', '/stashes?project=Example_B')).json.stashes;
+    return pass(r.length === 1 && r[0].sha === sha && r[0].ref === 'stash@{0}' && /route stash/.test(r[0].message) && after && after.length === 0,
+      `listed ${JSON.stringify(r)} want ${sha}; after drop ${JSON.stringify(after)}`);
+  });
+  await check('history, commit-files and file-diff take ?project= (Separate)', async () => {
+    const h = (await api('GET', '/history?project=Example_B&skip=0&limit=5')).json.commits || [];
+    const f = (await api('GET', `/commit-files?project=Example_B&hash=${ls.b}`)).json;
+    const d = (await api('GET', `/file-diff?project=Example_B&hash=${ls.b}&path=${q('ls-one/data.txt')}`)).json;
+    const paths = (f.files || []).map((x) => x.path).sort();
+    return pass(h[0] && h[0].hash === ls.b && h[1] && h[1].hash === ls.a && JSON.stringify(paths) === '["ls-one/data.txt","ls-two/data.txt"]'
+      && f.commit && f.commit.sha === ls.b && /^second lookup/.test(f.commit.message) && (d.old || '').trim() === 'one' && (d.new || '').trim() === 'one more',
+    `history=${h.slice(0, 2).map((c) => c.hash).join(',')} files=${paths.join(',')} commit=${JSON.stringify(f.commit)} diff=${JSON.stringify(d)}`);
+  });
   await check('Sync — pull brings a remote commit in', async () => {
     const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-pull', branch: 'main', intervalSeconds: 3600 });
     remoteCommit('dev', 'example-a', `printf "def hello():\\n\\treturn 'v2'\\n" > ${CODE} && git commit -qam "v2"`);
@@ -455,6 +510,9 @@ async function security(tag) {
       got.push([n, (await api('POST', '/project-init', { project: n })).status]);
       got.push([n + '(graph)', (await api('GET', '/branch-graph?project=' + q(n))).status]);
       got.push([n + '(delivery)', (await api('POST', '/delivery', { project: n, delivery: 'off' })).status]);
+      for (const r of ['/log-search?field=message&q=x&', '/stashes?', '/history?', '/commit-files?hash=HEAD&', '/file-diff?hash=HEAD&path=x&']) {
+        got.push([n + `(${r.split('?')[0]})`, (await api('GET', r + 'project=' + q(n))).status]);
+      }
     }
     if (E.RUNNER_TOKEN) got.push(['release ../x', (await call('POST', `${GW}/data/git-config/runner-release?project=..%2Fx`, 'x', { Authorization: 'Bearer ' + E.RUNNER_TOKEN })).status]);
     const leaks = got.filter(([, s]) => s < 400);
@@ -471,7 +529,14 @@ async function security(tag) {
         if (!refused(r) && ((r.json.old || '') + (r.json.new || '')).length) leaks.push(`${h ? 'hash ' : ''}${p} → ${r.status} ${r.text.slice(0, 60)}`);
       }
     }
-    return pass(!leaks.length, leaks.join('; ') || `${paths.length * 2} refused or empty`);
+    // A project's file diff: the same paths, plus one leaving the project for another.
+    const combined = (await api('GET', '/status')).json.layout === 'combined';
+    const pHead = cgit(combined ? '.' : 'projects/Example_B', 'rev-parse HEAD');
+    for (const p of [...paths, '../Example_A/project.json', '/projects/Example_A/project.json']) {
+      const r = await api('GET', `/file-diff?project=Example_B&hash=${pHead}&path=${q(p)}`);
+      if (!refused(r) && ((r.json.old || '') + (r.json.new || '')).length) leaks.push(`project ${p} → ${r.status} ${r.text.slice(0, 60)}`);
+    }
+    return pass(!leaks.length, leaks.join('; ') || `${paths.length * 2 + paths.length + 2} refused or empty`);
   });
   await check('remote URLs: local, plain, loopback, link-local, backslash and password URLs refused', async () => {
     const urls = ['file:/x', 'file:x', 'FILE:/x', 'file:///etc', '/tmp/repo', `http://${BR}:${PORT}/gateway.git`, `git://${BR}/gateway.git`,
@@ -553,6 +618,29 @@ async function comb() {
     const p = await project('Example_A');
     const g = (await api('GET', '/branch-graph?project=Example_A')).json;
     return pass(p && p.versioned && p.branch === 'main' && g.scope === 'gateway' && g.filtered, `branch=${p && p.branch} scope=${g.scope} filtered=${g.filtered} ${g.error || ''}`);
+  });
+  await check('?project= routes in Combined see only that project, paths project-relative', async () => {
+    const commit = (dir, text, msg) => {
+      asGw(`mkdir -p ${DATA}/${dir} && printf '${text}\n' > ${DATA}/${dir}/data.txt`);
+      cgit('.', `add ${dir}`);
+      cgit('.', `commit -q -m "${msg}" --only ${dir}`);
+      return cgit('.', 'rev-parse HEAD');
+    };
+    const cA = commit('projects/Example_A/lsc', 'a', 'lsc A');
+    const cB = commit('projects/Example_B/lsc', 'b', 'lsc B');
+    asGw(`printf 'a2\n' > ${DATA}/projects/Example_A/lsc/data.txt && printf 'b2\n' > ${DATA}/projects/Example_B/lsc/data.txt`);
+    cgit('.', 'commit -q -m "lsc both" --only projects/Example_A/lsc projects/Example_B/lsc');
+    const both = cgit('.', 'rev-parse HEAD');
+    const P = 'project=Example_A';
+    const res = await shasOf(`${P}&field=resource&q=lsc`);
+    const prefix = await shasOf(`${P}&field=resource&q=projects`);
+    const files = ((await api('GET', `/commit-files?${P}&hash=${both}`)).json.files || []).map((f) => f.path);
+    const d = (await api('GET', `/file-diff?${P}&hash=${both}&path=${q('lsc/data.txt')}`)).json;
+    const out = await api('GET', `/file-diff?${P}&hash=${both}&path=${q('/projects/Example_B/lsc/data.txt')}`);
+    const h = ((await api('GET', `/history?${P}&skip=0&limit=3`)).json.commits || []).map((c) => c.hash);
+    return pass(JSON.stringify(res) === JSON.stringify([both, cA]) && prefix.length === 0 && JSON.stringify(files) === '["lsc/data.txt"]'
+      && (d.old || '').trim() === 'a' && (d.new || '').trim() === 'a2' && out.status === 400 && h[0] === both && h[1] === cA && !h.includes(cB),
+    `resource=${JSON.stringify(res)} want [${both},${cA}] prefix=${prefix.length} files=${JSON.stringify(files)} diff=${JSON.stringify(d)} outside=${out.status} history=${h.join(',')}`);
   });
   await check('push the gateway repository main → main', async () => {
     const p = await api('POST', '/push', {});

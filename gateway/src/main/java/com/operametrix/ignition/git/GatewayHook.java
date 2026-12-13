@@ -39,6 +39,7 @@ import com.operametrix.ignition.git.managers.PolicyWatch;
 import com.operametrix.ignition.git.managers.RepoHardening;
 import com.operametrix.ignition.git.managers.SafePaths;
 import com.operametrix.ignition.git.managers.LayoutSwitch;
+import com.operametrix.ignition.git.managers.LogSearch;
 import com.operametrix.ignition.git.managers.MasterRename;
 import com.operametrix.ignition.git.managers.PullGuard;
 import com.operametrix.ignition.git.managers.RepoLocator;
@@ -527,6 +528,12 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/branch-graph").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.READ).nocache()
                 .handler(this::handleBranchGraph).mount();
+        routes.newRoute("/log-search").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleLogSearch).mount();
+        routes.newRoute("/stashes").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleStashes).mount();
         routes.newRoute("/branch-rename-master").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleRenameMaster).mount();
@@ -1289,6 +1296,67 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
+    /**
+     * The repository a Graph tab read names: {@code ?project=} through {@code repoFor} (the name
+     * checked by SafePaths; in Combined a prefix of the gateway repository), else the gateway
+     * repository whole, as {@code /branch-graph?repo=config} draws it.
+     */
+    private static RepoLocator.Repo readRepo(RequestContext req) {
+        String project = req.getParameter("project");
+        RepoLocator.Repo repo = project == null
+                ? new RepoLocator.Repo(GitManager.getDataFolderPath(), "")
+                : GitManager.repoFor(project.trim());
+        if (!java.nio.file.Files.isDirectory(repo.root().resolve(".git"))) {
+            throw new IllegalArgumentException(project == null || repo.scoped()
+                    ? "The gateway repository is not initialised."
+                    : "Project '" + project.trim() + "' is not under version control.");
+        }
+        return repo;
+    }
+
+    private Object handleLogSearch(RequestContext req, HttpServletResponse resp) {
+        try {
+            RepoLocator.Repo repo = readRepo(req);
+            LogSearch.Field field = LogSearch.field(req.getParameter("field"));
+            List<String> shas;
+            try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
+                shas = LogSearch.search(git, field, req.getParameter("q"), repo.prefix());
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("field", field.name().toLowerCase(java.util.Locale.ROOT));
+            JsonArray arr = new JsonArray();
+            shas.forEach(arr::add);
+            o.add("shas", arr);
+            o.addProperty("truncated", shas.size() >= LogSearch.MAX);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    private Object handleStashes(RequestContext req, HttpServletResponse resp) {
+        try {
+            RepoLocator.Repo repo = readRepo(req);
+            JsonArray arr = new JsonArray();
+            try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
+                int i = 0;
+                for (org.eclipse.jgit.revwalk.RevCommit c : git.stashList().call()) {
+                    JsonObject so = new JsonObject();
+                    so.addProperty("ref", "stash@{" + i++ + "}");
+                    so.addProperty("sha", c.name());
+                    so.addProperty("message", c.getShortMessage());
+                    so.addProperty("time", java.time.Instant.ofEpochSecond(c.getCommitTime()).toString());
+                    arr.add(so);
+                }
+            }
+            JsonObject o = new JsonObject();
+            o.add("stashes", arr);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
     /** The signed-in gateway user behind a page request, for the Logs tab. */
     private static java.util.Optional<String> webUser(RequestContext req) {
         return WebUiSession.find(req)
@@ -1555,6 +1623,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         try {
             int skip = parseInt(req.getParameter("skip"), 0);
             int limit = Math.max(1, Math.min(GitManager.MAX_LOG, parseInt(req.getParameter("limit"), 25)));
+            if (req.getParameter("project") != null) {
+                return projectHistory(readRepo(req), skip, limit);
+            }
             List<String[]> commits = DataDirGitManager.history(skip, limit);
             boolean remoteConfigured = GitConfigRemoteRecord.get() != null;
             String[] pointers = DataDirGitManager.pointerHashes();
@@ -1582,19 +1653,66 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
+    /** A project's commits, from its own repository or, in Combined, those touching its folder. */
+    private static String projectHistory(RepoLocator.Repo repo, int skip, int limit) {
+        List<String[]> commits = GitManager.getCommitLog(repo, skip, limit);
+        JsonArray arr = new JsonArray();
+        for (String[] c : commits) {
+            JsonObject co = new JsonObject();
+            co.addProperty("hash", c[0]);
+            co.addProperty("shortHash", c[1]);
+            co.addProperty("author", c[2]);
+            co.addProperty("date", c[3]);
+            co.addProperty("message", c[4]);
+            co.addProperty("refs", c[5]);
+            arr.add(co);
+        }
+        JsonObject o = new JsonObject();
+        o.add("commits", arr);
+        o.addProperty("hasMore", commits.size() == limit);
+        return o.toString();
+    }
+
     private Object handleCommitFiles(RequestContext req, HttpServletResponse resp) {
         try {
             String hash = req.getParameter("hash");
+            boolean forProject = req.getParameter("project") != null;
+            RepoLocator.Repo repo = forProject ? readRepo(req) : null;
+            List<String> entries = forProject
+                    ? GitManager.getCommitFileList(repo.root(), hash)
+                    : DataDirGitManager.commitFiles(hash);
             JsonArray arr = new JsonArray();
-            for (String entry : DataDirGitManager.commitFiles(hash)) {
+            for (String entry : entries) {
                 int idx = entry.indexOf(':');
+                String path = idx >= 0 ? entry.substring(idx + 1) : entry;
+                // In Combined the commit may change config and other projects too: only this
+                // project's files, project-relative, as the Designer gets them.
+                if (forProject && !repo.contains(path)) {
+                    continue;
+                }
                 JsonObject fo = new JsonObject();
                 fo.addProperty("changeType", idx >= 0 ? entry.substring(0, idx) : "");
-                fo.addProperty("path", idx >= 0 ? entry.substring(idx + 1) : entry);
+                fo.addProperty("path", forProject ? repo.toProjectPath(path) : path);
                 arr.add(fo);
             }
             JsonObject o = new JsonObject();
             o.add("files", arr);
+            // The Graph tab's commit detail: the whole message, not just the graph's subject line.
+            java.nio.file.Path root = forProject ? repo.root() : GitManager.getDataFolderPath();
+            try (org.eclipse.jgit.api.Git git = GitManager.getGit(root);
+                 org.eclipse.jgit.revwalk.RevWalk walk = new org.eclipse.jgit.revwalk.RevWalk(git.getRepository())) {
+                org.eclipse.jgit.lib.ObjectId id = hash == null ? null : git.getRepository().resolve(hash);
+                if (id != null) {
+                    org.eclipse.jgit.revwalk.RevCommit c = walk.parseCommit(id);
+                    JsonObject co = new JsonObject();
+                    co.addProperty("sha", c.name());
+                    co.addProperty("author", c.getAuthorIdent().getName());
+                    co.addProperty("email", c.getAuthorIdent().getEmailAddress());
+                    co.addProperty("time", c.getAuthorIdent().getWhenAsInstant().toString());
+                    co.addProperty("message", c.getFullMessage());
+                    o.add("commit", co);
+                }
+            }
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);
@@ -1605,6 +1723,19 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         try {
             String hash = req.getParameter("hash");
             String path = req.getParameter("path");
+            if (req.getParameter("project") != null) {
+                RepoLocator.Repo repo = readRepo(req);
+                if (hash == null || hash.isBlank()) {
+                    throw new IllegalArgumentException("A commit is required for a project's file diff.");
+                }
+                // toRepoPath refuses a path outside the project (a leading /) in Combined.
+                List<String> d = GitManager.getCommitFileDiffContent(repo.root(), hash,
+                        repo.toRepoPath(SafePaths.repoPath(path)));
+                JsonObject o = new JsonObject();
+                o.addProperty("old", d.get(0));
+                o.addProperty("new", d.get(1));
+                return o.toString();
+            }
             List<String> diff = DataDirGitManager.fileDiff(hash, path);
             JsonObject o = new JsonObject();
             o.addProperty("old", diff.size() > 0 ? diff.get(0) : "");
