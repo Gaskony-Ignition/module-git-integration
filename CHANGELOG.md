@@ -16,6 +16,15 @@ upstream's; everything below is this fork.
   unrelated history); Delete stays on each local branch that is not checked out or protected.
 - Click a commit for its message, author, date and SHA (with **Copy SHA**) and the resources it
   changed, each with its old and new content.
+- Every diff on the page (Graph commit detail, History) has **Split** and **Inline**: Split pairs
+  removed and added lines side by side, Inline is one column marked − and +, both with old and new
+  line numbers. The choice is kept in the browser.
+- A changed Perspective view (`view.json`) also lists its components added, removed or changed, by
+  path (`root/FlexContainer/Label_1`), and for a changed one each prop, position or event value
+  that differs, old and new. Anything else, or a view that does not parse, shows the text diff only.
+- A diff over 1000 lines draws the first 1000 and says how many there are, instead of stalling the
+  browser; a changed block too big to line up is shown as removed, then added.
+- `GET /file-diff` carries `components` for a `view.json`.
 - Routes `GET /log-search` and `GET /stashes`; `/history`, `/commit-files` and `/file-diff` take
   `?project=` (paths project-relative; in Combined only that project's files).
 

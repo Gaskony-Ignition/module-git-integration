@@ -442,6 +442,10 @@ ul.gitcfg-hint {
 }
 
 .gitcfg-diff-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gitcfg-space-2);
   padding: var(--gitcfg-space-1) var(--gitcfg-space-2);
   background: var(--neutral-10);
   font-weight: var(--font-weight-bold);
@@ -450,25 +454,147 @@ ul.gitcfg-hint {
   word-break: break-all;
 }
 
-.gitcfg-diff-cols {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.gitcfg-diff-modes {
+  display: inline-flex;
+  flex: 0 0 auto;
 
-  pre {
-    margin: 0;
+  button {
+    font: inherit;
+    font-weight: normal;
+    font-size: var(--gitcfg-text-sm);
+    padding: 1px var(--gitcfg-space-2);
+    border: var(--gitcfg-border);
+    background: transparent;
+    color: var(--neutral-80);
+    cursor: pointer;
+  }
+  button + button {
+    border-left: none;
+  }
+  button[aria-pressed="true"] {
+    background: var(--primary-10);
+    color: var(--primary);
+    font-weight: var(--font-weight-bold);
+  }
+}
+
+// One grid; each row's cells sit in its columns, so a wrapped line keeps its pair level.
+.gitcfg-diff-rows {
+  display: grid;
+  max-height: 360px;
+  overflow: auto;
+  font-family: var(--gitcfg-font-mono);
+  font-size: 12px;
+
+  &.split {
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  &.inline {
+    grid-template-columns: auto auto auto minmax(0, 1fr);
+  }
+
+  > .gitcfg-meta {
+    grid-column: 1 / -1;
     padding: var(--gitcfg-space-2);
-    overflow: auto;
-    max-height: 360px;
-    font-size: 12px;
+  }
+}
+
+.gitcfg-diff-row {
+  display: contents;
+}
+
+.gitcfg-diff-num,
+.gitcfg-diff-sign,
+.gitcfg-diff-text {
+  padding: 0 var(--gitcfg-space-1);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.gitcfg-diff-num {
+  color: var(--neutral-60);
+  text-align: right;
+  user-select: none;
+}
+
+.gitcfg-diff-rows.split .gitcfg-diff-text.old {
+  border-right: var(--gitcfg-border);
+}
+
+.gitcfg-diff-rows .is-del {
+  background: var(--error-10);
+}
+.gitcfg-diff-rows .is-add {
+  background: var(--success-10);
+}
+.gitcfg-diff-rows .is-none {
+  background: var(--neutral-10);
+}
+
+.gitcfg-diff-capped {
+  margin: 0;
+  padding: var(--gitcfg-space-1) var(--gitcfg-space-2);
+  border-top: var(--gitcfg-border);
+  color: var(--warning-dark);
+}
+
+.gitcfg-viewdiff {
+  padding: var(--gitcfg-space-1) var(--gitcfg-space-2) var(--gitcfg-space-2);
+  border-bottom: var(--gitcfg-border);
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    padding: 2px 0;
+  }
+  code {
+    font-family: var(--gitcfg-font-mono);
+    word-break: break-all;
+  }
+  .gitcfg-meta {
+    margin: 0;
+  }
+}
+
+.gitcfg-viewdiff-head {
+  font-weight: var(--font-weight-bold);
+  margin-bottom: var(--gitcfg-space-1);
+}
+
+.gitcfg-viewdiff-comp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--gitcfg-space-2);
+}
+
+.gitcfg-viewdiff-values {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin: 2px 0 var(--gitcfg-space-1);
+  font-family: var(--gitcfg-font-mono);
+  font-size: 12px;
+
+  th,
+  td {
+    padding: 0 var(--gitcfg-space-1);
+    text-align: left;
+    vertical-align: top;
+    font-weight: normal;
     white-space: pre-wrap;
     word-break: break-all;
   }
-
-  .gitcfg-diff-old {
-    background: var(--error-10);
-    border-right: var(--gitcfg-border);
+  th {
+    color: var(--neutral-70);
   }
-  .gitcfg-diff-new {
+  td.old {
+    background: var(--error-10);
+  }
+  td.new {
     background: var(--success-10);
   }
 }
@@ -1072,7 +1198,7 @@ ul.gitcfg-hint {
 .gitcfg-commit-detail {
   padding: 0 var(--gitcfg-space-3) var(--gitcfg-space-3);
 
-  .gitcfg-diff-cols pre {
+  .gitcfg-diff-rows {
     max-height: none;
     overflow: visible;
   }

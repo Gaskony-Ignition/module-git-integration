@@ -139,6 +139,30 @@ module.exports = (h) => {
     await pg.setViewportSize({ width: 1440, height: 900 });
     return r;
   }
+  // One side of the diff open in scope, its lines joined (Split; the blank side of a pair left out).
+  async function diffSide(scope, side) {
+    const d = scope.locator('.gitcfg-diff').first();
+    await d.locator('.gitcfg-diff-rows').waitFor({ timeout: 15000 });
+    if ((await d.getAttribute('data-mode')) !== 'split') await button('Split', d).click();
+    return (await d.locator(`.gitcfg-diff-text.${side}[data-line]`).allInnerTexts()).join('\n');
+  }
+  // A commit's detail on the Graph tab of a project, with one of its resources' diff open.
+  async function openDiff(sha, resource) {
+    await graph(PA, sha);
+    await pg.locator(`.gitcfg-graph-rows li[data-sha="${sha}"] .gitcfg-graph-subject`).click();
+    const d = pg.locator('.gitcfg-commit-detail');
+    await button(resource, d).click();
+    await d.locator('.gitcfg-diff-rows').waitFor({ timeout: 15000 });
+    return d;
+  }
+  // Each drawn diff row as text: Split 'oldNo|old text|newNo|new text', a removed text marked -
+  // and an added one +; Inline 'oldNo|newNo|sign|text|kind'.
+  const diffRows = (d) => d.locator('.gitcfg-diff-rows .gitcfg-diff-row').evaluateAll((rows) => rows.map((r) => {
+    const c = [...r.children];
+    const mark = (e) => e.textContent + (e.classList.contains('is-del') ? '-' : e.classList.contains('is-add') ? '+' : '');
+    return r.dataset.kind ? c.map((e) => e.textContent).join('|') + '|' + r.dataset.kind
+      : [c[0].textContent, mark(c[1]), c[2].textContent, mark(c[3])].join('|');
+  }));
   // Local branches other than keep, deleted: master is renamed only when it is the only one.
   function onlyBranch(rel, keep) {
     for (const b of cgit(rel, "for-each-ref --format='%(refname:short)' refs/heads").split('\n')) {
@@ -682,7 +706,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await open('Gateway history');
       await pg.locator(`[data-row-id="${commit.hash}"][data-column-id="ia-table-select-expand"] button`).click();
       await pg.locator('.gitcfg-files').getByRole('button', { name: new RegExp(name) }).first().click();
-      const shown = await pg.locator('.gitcfg-diff-new').first().innerText({ timeout: 15000 }).catch(() => '');
+      const shown = await diffSide(pg, 'new').catch(() => '');
       return pass(want && shown.trim() === want.trim() && /repeatAnnually/.test(shown), `shown ${shown.length} chars, want ${(want || '').length}`);
     });
 
@@ -1171,20 +1195,89 @@ with zipfile.ZipFile(out, 'w') as z:
       await pg.locator(`.gitcfg-graph-rows li[data-sha="${gc.c2}"] .gitcfg-graph-subject`).click();
       const d = pg.locator('.gitcfg-commit-detail');
       await button('web-graph/alpha', d).click();
-      await d.locator('.gitcfg-diff-new').waitFor({ timeout: 15000 });
-      const t = { title: await d.locator('.gitcfg-diff-title').innerText(), old: await d.locator('.gitcfg-diff-old').innerText(), now: await d.locator('.gitcfg-diff-new').innerText() };
+      const t = { old: await diffSide(d, 'old'), now: await diffSide(d, 'new'), title: await d.locator('.gitcfg-diff-title > span').first().innerText() };
       return pass(t.title === 'web-graph/alpha/data.txt' && t.old.trim() === 'alpha one' && t.now.trim() === 'alpha two', JSON.stringify(t));
+    });
+
+    await check('Graph › Inline shows one column with − and + rows and both line numbers, Split pairs them, and the choice is kept', async () => {
+      asGw(`mkdir -p ${DATA}/${RA}/web-lines && printf 'a\nb\nc\n' > ${DATA}/${RA}/web-lines/data.txt`);
+      cgit(RA, 'add web-lines');
+      cgit(RA, `commit -qm "web lines one ${RUN}"`);
+      asGw(`printf 'a\nB\nc\nd\n' > ${DATA}/${RA}/web-lines/data.txt`);
+      cgit(RA, `commit -qam "web lines two ${RUN}"`);
+      gc.lines = head(RA);
+      let d = await openDiff(gc.lines, 'web-lines');
+      if ((await d.locator('.gitcfg-diff').getAttribute('data-mode')) !== 'split') await button('Split', d).click();
+      await button('Inline', d).click();
+      const inline = await diffRows(d);
+      d = await openDiff(gc.lines, 'web-lines');
+      const kept = await d.locator('.gitcfg-diff').getAttribute('data-mode');
+      await button('Split', d).click();
+      const split = await diffRows(d);
+      d = await openDiff(gc.lines, 'web-lines');
+      const keptSplit = await d.locator('.gitcfg-diff').getAttribute('data-mode');
+      const wantInline = ['1|1| |a|same', '2||−|b|del', '|2|+|B|add', '3|3| |c|same', '|4|+|d|add'];
+      const wantSplit = ['1|a|1|a', '2|b-|2|B+', '3|c|3|c', '||4|d+'];
+      return pass(JSON.stringify(inline) === JSON.stringify(wantInline) && kept === 'inline' && JSON.stringify(split) === JSON.stringify(wantSplit) && keptSplit === 'split',
+        `inline=${JSON.stringify(inline)} after reload=${kept} split=${JSON.stringify(split)} after reload=${keptSplit}`);
+    });
+
+    await check('Graph › a view.json change lists the component changed and the one added, with the old and new value', async () => {
+      const VR = 'com.inductiveautomation.perspective/views/Main';
+      const v = JSON.parse(dexec(`cat ${DATA}/${RA}/${VR}/view.json`));
+      const first = v.root.children[0];
+      const was = first.props.text;
+      first.props.text = `web view ${RUN}`;
+      v.root.children.push({ type: 'ia.display.label', meta: { name: `Added_${RUN}` }, props: { text: 'new' } });
+      asGw(`echo ${Buffer.from(JSON.stringify(v, null, 2)).toString('base64')} | base64 -d > ${DATA}/${RA}/${VR}/view.json`);
+      cgit(RA, `add ${VR}/view.json`);
+      cgit(RA, `commit -qm "web view ${RUN}"`);
+      gc.view = head(RA);
+      const d = await openDiff(gc.view, VR);
+      await d.locator('.gitcfg-viewdiff').waitFor({ timeout: 15000 });
+      const got = await d.locator('.gitcfg-viewdiff li').evaluateAll((els) => els.map((li) => ({ path: li.dataset.path, change: li.dataset.change,
+        values: [...li.querySelectorAll('tr')].map((tr) => [...tr.children].map((c) => c.textContent)) })));
+      const want = [{ path: `root/${first.meta.name}`, change: 'changed', values: [['props.text', was, `web view ${RUN}`]] },
+        { path: `root/Added_${RUN}`, change: 'added', values: [] }];
+      return pass(JSON.stringify(got) === JSON.stringify(want), `shown ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
+    });
+
+    await check('Graph › a diff over 1000 lines draws the first 1000 and says how many there are', async () => {
+      asGw(`mkdir -p ${DATA}/${RA}/web-big && seq 1 3000 > ${DATA}/${RA}/web-big/data.txt`);
+      cgit(RA, 'add web-big');
+      cgit(RA, `commit -qm "web big ${RUN}"`);
+      gc.big = head(RA);
+      const d = await openDiff(gc.big, 'web-big');
+      if ((await d.locator('.gitcfg-diff').getAttribute('data-mode')) !== 'split') await button('Split', d).click();
+      const note = await d.locator('.gitcfg-diff-capped').innerText({ timeout: 15000 }).catch(() => '');
+      const rows = await d.locator('.gitcfg-diff-rows .gitcfg-diff-row').count();
+      const last = await d.locator('.gitcfg-diff-rows .gitcfg-diff-row').last().locator('.gitcfg-diff-text.new').innerText();
+      return pass(rows === 1000 && last === '1000' && /first 1000 of 3000 lines/.test(note), `rows=${rows} last=${last} note="${note}"`);
     });
 
     await check('Graph › no page scroll and no stray scroll bars at 1366×640', async () => {
       await graph(PA, gc.c2);
       await pg.locator(`.gitcfg-graph-rows li[data-sha="${gc.c2}"] .gitcfg-graph-subject`).click();
       await button('web-graph/alpha', pg.locator('.gitcfg-commit-detail')).click();
-      await pg.locator('.gitcfg-commit-detail .gitcfg-diff-new').waitFor({ timeout: 15000 });
+      await pg.locator('.gitcfg-commit-detail .gitcfg-diff-rows').waitFor({ timeout: 15000 });
       const proj = await scrolls(1366, 640);
+      // A view's component list, then a diff far taller than the pane, in each layout.
+      const views = {};
+      let d = await openDiff(gc.view, 'com.inductiveautomation.perspective/views/Main');
+      await d.locator('.gitcfg-viewdiff').waitFor({ timeout: 15000 });
+      for (const m of ['Split', 'Inline']) {
+        await button(m, d).click();
+        views['view ' + m] = await scrolls(1366, 640);
+      }
+      d = await openDiff(gc.big, 'web-big');
+      for (const m of ['Inline', 'Split']) {
+        await button(m, d).click();
+        views['big ' + m] = await scrolls(1366, 640);
+      }
       await graph('Gateway configuration', head());
       const cfg = await scrolls(1366, 640);
-      return pass(!proj.page.length && !proj.stray.length && !cfg.page.length && !cfg.stray.length, `project ${JSON.stringify(proj)} config ${JSON.stringify(cfg)}`);
+      const all = [proj, cfg, ...Object.values(views)];
+      return pass(all.every((r) => !r.page.length && !r.stray.length), `project ${JSON.stringify(proj)} config ${JSON.stringify(cfg)} ${JSON.stringify(views)}`);
     });
 
     await check('Graph › double-click a local branch checks it out (project)', async () => {
@@ -1826,8 +1919,7 @@ with zipfile.ZipFile(out, 'w') as z:
       await pg.locator(`.gitcfg-graph-rows li[data-sha="${cA}"] .gitcfg-graph-subject`).click();
       const d = pg.locator('.gitcfg-commit-detail');
       await button(`web-comb-${RUN}`, d).click();
-      await d.locator('.gitcfg-diff-new').waitFor({ timeout: 15000 });
-      const t = { title: await d.locator('.gitcfg-diff-title').innerText(), now: (await d.locator('.gitcfg-diff-new').innerText()).trim() };
+      const t = { now: (await diffSide(d, 'new')).trim(), title: await d.locator('.gitcfg-diff-title > span').first().innerText() };
       return pass(JSON.stringify(r.lit) === JSON.stringify([cA]) && r.dimmedRest && t.title === `web-comb-${RUN}/data.txt` && t.now === 'a',
         `matching=${JSON.stringify(r.lit)} want [${cA}] (not ${cB}) detail=${JSON.stringify(t)}`);
     });

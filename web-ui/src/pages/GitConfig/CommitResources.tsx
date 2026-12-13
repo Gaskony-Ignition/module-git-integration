@@ -68,7 +68,12 @@ const CommitResources = ({
         diffLoading ? (
           <Loading isLoading={true} />
         ) : diff ? (
-          <DiffViewer path={activePath} oldText={diff.old} newText={diff.new} />
+          <DiffViewer
+            path={activePath}
+            oldText={diff.old}
+            newText={diff.new}
+            components={diff.components}
+          />
         ) : null
       ) : null}
     </div>

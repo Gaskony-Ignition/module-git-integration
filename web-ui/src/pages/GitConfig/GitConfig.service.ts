@@ -137,9 +137,17 @@ export interface Stash {
   message: string;
   time: string;
 }
+export interface ViewComponentChange {
+  path: string;
+  type: string;
+  change: "added" | "removed" | "changed";
+  values: { key: string; old: string | null; new: string | null }[];
+}
 export interface FileDiffResp {
   old: string;
   new: string;
+  // A Perspective view.json only: its change by component.
+  components?: ViewComponentChange[];
 }
 export interface CredentialOption {
   id: number;

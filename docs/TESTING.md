@@ -103,6 +103,8 @@ Three phases run only with `--only`:
 | GET /branch-graph | gateway | `test/regression/suite.js` "Branches graph for a project" | regression |
 | GET /log-search (message, author, sha, resource; project or repo=config) | gateway | `test/regression/suite.js` "log-search: message, author, SHA and resource each find exactly their commits (project, Separate)" | regression |
 | GET /log-search resource on the gateway repository | gateway | `test/regression/suite.js` "log-search: resource on the gateway repository finds the commit of a config change" | regression |
+| GET /file-diff components (a view.json's change by component; text only for anything else or a view that does not parse; ?project= in Separate) | gateway | `test/regression/suite.js` "file-diff of a view.json lists the components changed and added, with each value (project, Separate)" | regression |
+| GET /file-diff components with ?project= and on the gateway repository (Combined) | gateway | `test/regression/suite.js` "file-diff of a view.json lists its components with ?project= and on the gateway repository (Combined)" | regression |
 | GET /stashes | gateway | `test/regression/suite.js` "stashes: lists a stash made on disk" | regression |
 | GET /history, /commit-files, /file-diff with ?project= (Separate) | gateway | `test/regression/suite.js` "history, commit-files and file-diff take ?project= (Separate)" | regression |
 | GET /history, /commit-files, /file-diff, /log-search with ?project= (Combined: that project only, project-relative) | gateway | `test/regression/suite.js` "?project= routes in Combined see only that project, paths project-relative" | regression |
@@ -300,7 +302,10 @@ Three phases run only with `--only`:
 | Graph: graph label click switches | web | `test/regression/web.js` "Graph › a branch label in the graph switches to it" | web |
 | Graph: commit detail and Copy SHA | web | `test/regression/web.js` "Graph › a commit opens its detail; Copy SHA puts the SHA on the clipboard" | web |
 | Graph: commit detail resource diff | web | `test/regression/web.js` "Graph › a changed resource in the commit detail shows its old and new content" | web |
-| Graph: no page scroll at 1366×640 | web | `test/regression/web.js` "Graph › no page scroll and no stray scroll bars at 1366×640" | web |
+| Graph: diff Split / Inline toggle (kept across reloads) | web | `test/regression/web.js` "Graph › Inline shows one column with − and + rows and both line numbers, Split pairs them, and the choice is kept" | web |
+| Graph: a view.json's component changes in the commit detail | web | `test/regression/web.js` "Graph › a view.json change lists the component changed and the one added, with the old and new value" | web |
+| Graph: a large diff is cut at 1000 lines with a note | web | `test/regression/web.js` "Graph › a diff over 1000 lines draws the first 1000 and says how many there are" | web |
+| Graph: no page scroll at 1366×640 (with a text diff, a view's components and a large diff open, Split and Inline) | web | `test/regression/web.js` "Graph › no page scroll and no stray scroll bars at 1366×640" | web |
 | Graph: Delete (merged) confirm | web | `test/regression/web.js` "Graph › Delete a merged branch" | web |
 | Graph: Delete Cancel | web | `test/regression/web.js` "Graph › Delete › Cancel keeps the branch" | web |
 | Graph: Delete anyway (unmerged) | web | `test/regression/web.js` "Graph › Delete anyway removes an unmerged branch" | web |
