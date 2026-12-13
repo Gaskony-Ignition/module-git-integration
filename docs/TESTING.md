@@ -352,7 +352,7 @@ Three phases run only with `--only`:
 | Graph toolbar: Push… on a project (Separate), with a tag, as the project's credential | web | `test/regression/web.js` "Graph › toolbar Push… on a project sends the branch and its new tag as the project's credential" | web |
 | Graph toolbar: Push… Cancel on a project | web | `test/regression/web.js` "Graph › toolbar Push… › Cancel on a project pushes nothing" | web |
 | Graph toolbar: Fetch on a project | web | `test/regression/web.js` "Graph › toolbar Fetch on a project shows ↓1 and changes no files" | web |
-| Graph toolbar: Pull on a project | web | `test/regression/web.js` "Graph › toolbar Pull on a project brings the remote commit in and draws it" | web |
+| Graph toolbar: Pull on a project | web | `test/regression/web.js` "Graph › toolbar Pull on a project brings the remote commit in and the graph reloads (↓0)" | web |
 | Graph toolbar: a project with no remote (disabled, says why) | web | `test/regression/web.js` "Graph › a project with no remote: Fetch, Pull and Push… are disabled and say why" | web |
 | Graph toolbar (Combined): a project's toolbar acts on the gateway repository | web | `test/regression/web.js` "Graph (Combined) › a project's toolbar says it acts on the gateway repository; Remote sync pushes it as writer" | web |
 | History: expand a commit | web | `test/regression/web.js` "History › expanding a commit lists its resources" | web |

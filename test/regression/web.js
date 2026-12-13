@@ -1586,16 +1586,19 @@ with zipfile.ZipFile(out, 'w') as z:
         `↑↓ "${await aheadBehind()}"; origin/main ${cgit(RA, 'rev-parse refs/remotes/origin/main')} want ${gc.remote} ${await toastText()}`);
     });
 
-    await check('Graph › toolbar Pull on a project brings the remote commit in and draws it', async () => {
+    await check('Graph › toolbar Pull on a project brings the remote commit in and the graph reloads (↓0)', async () => {
       if (!gc.remote) throw new Error('no fetched commit');
       await graph(PA, head(RA));
       await button('Pull', toolbar()).click();
       const pulled = await until(async () => onDisk(`${RA}/web-pf-${RUN}.txt`), 30000);
       const anc = rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/${RA} merge-base --is-ancestor ${gc.remote} HEAD && echo y || echo n`);
       const drawn = await commitRow(gc.remote).first().waitFor({ timeout: 20000 }).then(() => true, () => false);
+      // Fetch already drew the commit (on origin/main); only a graph reloaded after the Pull shows ↓0.
+      const after = await until(async () => /↓0$/.test(await aheadBehind()), 15000, 500);
+      const ab = await aheadBehind();
       // Back in step with the remote for the checks after these.
       await api('POST', '/project-push', { project: PA });
-      return pass(pulled && anc === 'y' && drawn, `file=${pulled} ancestor=${anc} drawn=${drawn} ${await toastText()}`);
+      return pass(pulled && anc === 'y' && drawn && after, `file=${pulled} ancestor=${anc} drawn=${drawn} ↑↓ after "${ab}" ${await toastText()}`);
     });
 
     await check('Projects › Rename to main (offered when the automatic rename failed)', async () => {
