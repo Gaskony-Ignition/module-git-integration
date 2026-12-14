@@ -1635,7 +1635,19 @@ with zipfile.ZipFile(out, 'w') as z:
       `head ${h} files=${h && filesOf(RA, h)} meta=${h && metaOf(RA, h)} drawn=${drawn} ${await toastText()}`);
     });
 
-    await check('Graph › commit panel (gateway configuration) commits the ticked file only', async () => {
+    await check('Graph › commit panel (gateway configuration) open with nothing ticked or typed: the auto-commit still commits', async () => {
+      await waitSettled();
+      const f = `config/zz-web-auto-${RUN}.txt`;
+      asGw(`echo e > ${DATA}/${f}`);
+      await graph('Gateway configuration', head());
+      await panelRow(f).waitFor({ timeout: 30000 });
+      // The sweep runs every 15 s, then waits its 2 s quiet; an earlier operation's hold can add 30 s.
+      const c = await until(async () => cgit('.', `log -1 --format=%H -- ${f}`), 90000, 2000);
+      const meta = c ? metaOf('.', c) : '';
+      return pass(c && !meta.startsWith('admin|'), `committed=${c || 'no'} meta=${meta}`);
+    });
+
+    await check('Graph › commit panel (gateway configuration) commits the ticked file only, after the auto-commit\'s sweeps and its first hold have run out', async () => {
       await waitSettled();
       const base = head();
       const f = `config/zz-web-cp-${RUN}.txt`;
@@ -1644,13 +1656,16 @@ with zipfile.ZipFile(out, 'w') as z:
       await graph('Gateway configuration', base);
       await panelRow(f).waitFor({ timeout: 30000 });
       await panelRow(f).locator('input[type="checkbox"]').check();
+      // Past three 15 s sweeps and the panel's first 45 s hold: only its renewals keep the sweep off.
+      await sleep(50000);
+      const kept = head() === base;
       await panel().getByLabel('Commit message').fill(`web config panel ${RUN}`);
       await button('Commit 1', panel()).click();
       const { h, drawn } = await movedOff('.', base);
       const left = cgit('.', `status --porcelain -- ${g2}`);
       asGw(`rm -f ${DATA}/${g2}`);
-      return pass(h && parentOf('.', h) === base && filesOf('.', h) === f && metaOf('.', h) === `admin|web config panel ${RUN}` && left === `?? ${g2}` && drawn,
-        `head ${h} files=${h && filesOf('.', h)} meta=${h && metaOf('.', h)} left=${JSON.stringify(left)} drawn=${drawn} ${await toastText()}`);
+      return pass(kept && h && parentOf('.', h) === base && filesOf('.', h) === f && metaOf('.', h) === `admin|web config panel ${RUN}` && left === `?? ${g2}` && drawn,
+        `HEAD kept while ticked=${kept} head ${h} files=${h && filesOf('.', h)} meta=${h && metaOf('.', h)} left=${JSON.stringify(left)} drawn=${drawn} ${await toastText()}`);
     });
 
     await check('Graph › right-click › Cherry-pick onto the branch… (gateway configuration) applies a side branch\'s commit as the signed-in user', async () => {

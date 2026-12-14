@@ -4,6 +4,7 @@ import {
   RepoArg,
   UncommittedResp,
   useCommitChangesMutation,
+  useCommitHoldMutation,
   useDiscardMutation,
   useGetStatusQuery,
 } from "./GitConfig.service";
@@ -37,6 +38,10 @@ export const ShortList = ({
   );
 };
 
+// How often the panel renews the gateway's 45 s hold on the config auto-commit: one renewal can be
+// missed before the hold lapses.
+const HOLD_RENEW_MS = 20000;
+
 // Ticks whole resources (or files) of the picked repository to commit, a message, Amend. The
 // gateway commits only the ticked ones, with --only, as the signed-in user.
 const CommitPanel = ({
@@ -62,6 +67,18 @@ const CommitPanel = ({
   const chosen = paths.filter((p) => ticked.has(p));
   const pushed = data.head?.pushed;
   const noHead = !data.head;
+  // The auto-commit sweeps every 15 s and would commit the ticked files and the rest under the
+  // user, so it is held while something is ticked or typed, and only then: an open tab alone
+  // never stops it.
+  const [hold] = useCommitHoldMutation();
+  const composing =
+    !!repo.config && !refused && (chosen.length > 0 || !!message.trim());
+  React.useEffect(() => {
+    if (!composing) return undefined;
+    hold();
+    const t = window.setInterval(() => hold(), HOLD_RENEW_MS);
+    return () => window.clearInterval(t);
+  }, [composing, hold]);
   const toggle = (p: string, on: boolean) => {
     const next = new Set(ticked);
     if (on) next.add(p);

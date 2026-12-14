@@ -586,6 +586,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/commit-changes").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleCommitChanges).mount();
+        routes.newRoute("/commit-hold").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleCommitHold).mount();
         routes.newRoute("/revert-commit").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler((req, resp) -> handleApplyCommit(req, resp, false)).mount();
@@ -1100,6 +1103,32 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 GitEvent.Builder ev = GitEvent.of(GitEvent.COMMIT).user(who).files(paths);
                 GitEvents.fire((t.project() == null ? ev.config() : ev.project(t.project())).failure(GitEvents.reason(e)));
             }
+            return error(resp, e);
+        }
+    }
+
+    /**
+     * Holds the config auto-commit while someone composes a commit in the Graph tab's commit panel,
+     * or its sweep commits everything dirty under them, the ticked file and the rest alike. The
+     * panel renews it every 20 s while a file is ticked or a message typed; 45 s outlasts one missed
+     * renewal, and once the panel stops the auto-commit resumes within a minute. Config only: in
+     * Combined the auto-commit leaves projects/ alone, so a project's panel never needs it.
+     */
+    static final long COMMIT_HOLD_MS = 45_000;
+
+    private Object handleCommitHold(RequestContext req, HttpServletResponse resp) {
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            if (!"config".equals(optString(body, "repo"))) {
+                throw new IllegalArgumentException("Only the gateway configuration repository is auto-committed.");
+            }
+            PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
+            ConfigAutoCommitter.hold(COMMIT_HOLD_MS);
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("heldMs", COMMIT_HOLD_MS);
+            return o.toString();
+        } catch (Exception e) {
             return error(resp, e);
         }
     }

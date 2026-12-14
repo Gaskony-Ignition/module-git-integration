@@ -54,10 +54,15 @@ upstream's; everything below is this fork.
   commit** fills in its message and adds the ticked ones to it; it is off, and says why, once that
   commit is on a remote branch. Works on the gateway repository and any project; in Combined a
   project's panel commits only that project's files (`--only`).
+  On the gateway repository the config auto-commit waits while a file is ticked or a message
+  typed, or its 15 s sweep committed everything dirty, the ticked file included, under the
+  gateway's name before the person pressed Commit. The panel holds it for 45 s at a time and
+  renews the hold every 20 s while it has a tick or a message; an open panel with neither holds
+  nothing, so the auto-commit carries on as before.
 - **Revert…** and **Cherry-pick onto <branch>…** on a commit's right-click menu, each after a confirm,
   as a new commit by the signed-in user. Refused while anything is uncommitted and for a merge commit;
   a conflict is undone, leaving the files and HEAD as they were, and named.
-- Routes `GET /uncommitted`, `POST /commit-changes`, `/revert-commit` and `/cherry-pick`.
+- Routes `GET /uncommitted`, `POST /commit-changes`, `/commit-hold`, `/revert-commit` and `/cherry-pick`.
 - **Reset <branch> to here…** on a commit's right-click menu: Soft, Mixed or Hard, with what it would
   do shown first (the commits that leave the branch; for Hard the files that change and the
   uncommitted changes it overwrites). A reset that would drop a commit already on the branch's

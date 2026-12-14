@@ -703,6 +703,14 @@ export const gitConfigApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ["uncommitted", "branches", "history", "events"],
     }),
+    // Keeps the config auto-commit off while the commit panel has a tick or a message.
+    commitHold: builder.mutation<{ ok: boolean; heldMs: number }, void>({
+      query: () => ({
+        url: `${BASE}/commit-hold`,
+        method: "POST",
+        body: { repo: "config" },
+      }),
+    }),
     revertCommit: builder.mutation<
       { ok: boolean; sha: string; message: string },
       RepoArg & { sha: string }
@@ -1415,6 +1423,7 @@ export const {
   useDeleteTagMutation,
   useGetUncommittedQuery,
   useCommitChangesMutation,
+  useCommitHoldMutation,
   useRevertCommitMutation,
   useCherryPickMutation,
   useResetPreviewQuery,

@@ -638,6 +638,23 @@ async function sep1() {
     commitRoutes('projects/Example_B', '', 'pc-sep', { project: 'Example_B' }, 'sep'));
   await check('commit-changes, revert-commit, cherry-pick on the gateway config repository', async () =>
     commitRoutes('.', '', 'config/pc-cfg', { repo: 'config' }, 'cfg'));
+  await check('commit-hold keeps a dirty config file from the auto-commit past its 15 s sweep, and once the 45 s hold lapses the sweep commits it', async () => {
+    const rel = `config/regtest-hold-${Date.now().toString(36)}.txt`;
+    const gwMs = () => +dexec('date +%s%3N');
+    const notProject = await api('POST', '/commit-hold', { project: 'Example_B' });
+    // Held before the write, so neither a sweep nor an auto-commit already pending can take the file.
+    const t0 = gwMs();
+    const h = await api('POST', '/commit-hold', { repo: 'config' });
+    asGw(`echo hold > ${DATA}/${rel}`);
+    // Two sweeps and their 2 s quiet period, with the hold still on.
+    await sleep(32000);
+    const held = cgit('.', `status --porcelain -- ${rel}`) === `?? ${rel}` && cgit('.', `log --format=%H -- ${rel}`) === '';
+    const at = await until(async () => +(cgit('.', `log -1 --diff-filter=A --format=%ct -- ${rel}`) || 0) * 1000, 60000, 1000);
+    const by = at ? cgit('.', `log -1 --diff-filter=A --format=%an -- ${rel}`) : '';
+    // %ct drops the milliseconds, so a commit at the hold's end can read up to 1 s before it.
+    return pass(refused(notProject) && ok(h) && h.json.heldMs === 45000 && held && at && at >= t0 + 44000 && at - t0 <= 70000 && by !== 'admin',
+      `project hold ${notProject.status}; hold ${h.status} ${h.text.slice(0, 100)}; uncommitted after 32 s=${held}; committed ${at ? (at - t0) / 1000 + ' s after the hold' : 'never'} by ${by}`);
+  });
   await check('commit routes refuse: a dirty tree, a merge commit, a conflict (undone, tree clean, HEAD kept), bad names and paths', async () => {
     const R = 'projects/Example_B';
     const B = { project: 'Example_B' };
