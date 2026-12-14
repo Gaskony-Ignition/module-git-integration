@@ -1788,7 +1788,8 @@ with zipfile.ZipFile(out, 'w') as z:
       return until(async () => {
         const t = await undoBtn().innerText().catch(() => '');
         const on = await undoBtn().isEnabled().catch(() => false);
-        return kind ? t === `Undo ${kind}…` && on : !on;
+        // Off counts only once it says why: the button is also off while its state is loading.
+        return kind ? t === `Undo ${kind}…` && on : !on && !!(await undoWhy());
       }, 30000, 500);
     }
     await check('Graph › right-click › Reset main to here… (project) lists the commits leaving; Mixed moves the branch and keeps the files as uncommitted changes', async () => {

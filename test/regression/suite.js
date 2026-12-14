@@ -945,6 +945,21 @@ async function sep1() {
       && ok(d) && dropped && ok(s2) && clean && ok(a) && applied && ok(d2) && refAt(R, 'refs/stash') === '' && gone.status === 409,
     `stash ${s1.status}; pop ${p.status} "${p.json.error}"; kept ${JSON.stringify(kept)}; drop ${d.status} dropped=${dropped}; stash2 ${s2.status} clean=${clean}; apply ${a.status} ${a.text.slice(0, 120)} applied=${applied}; drop2 ${d2.status}; again ${gone.status} ${gone.json.error}`);
   });
+  await check('stash pop onto an uncommitted edit of the same file is refused (409) with the edit and the stash kept', async () => {
+    const R = 'projects/Example_B';
+    const B = { project: 'Example_B' };
+    const g = 'stc/g.txt';
+    writeIn(`${R}/${g}`, 'stashed\n');
+    const s = await api('POST', '/stash', { ...B, message: 'over local' });
+    writeIn(`${R}/${g}`, 'local\n');
+    const p = await api('POST', '/stash-pop', { ...B, sha: s.json.sha });
+    const local = fileIn(`${R}/${g}`).trim();
+    const kept = refAt(R, 'refs/stash') === s.json.sha;
+    cgit(R, `checkout -q -- ${g}`);
+    const d = await api('POST', '/stash-drop', { ...B, sha: s.json.sha });
+    return pass(ok(s) && p.status === 409 && /would overwrite 1 uncommitted change/.test(p.json.error || '') && local === 'local' && kept && ok(d),
+      `stash ${s.status}; pop ${p.status} "${p.json.error}"; file "${local}" stash kept=${kept}; drop ${d.status}`);
+  });
   await check('undo takes back a stash (the changes come back, the entry goes) and a pop (the changes go, the entry comes back)', async () => {
     const R = 'projects/Example_B';
     const B = { project: 'Example_B' };
