@@ -58,9 +58,9 @@ status set up, under **Pull request status** on the Credentials tab (API base UR
 credential with read-only Pull requests and Commit statuses/Checks on that one repository; optional,
 and Fetch, Pull and Push never use it). `ssh.github.com` (SSH over port 443) counts as github.com.
 
-![A project's Branches tab: commit graph and branch list](images/versioning-branches.png)
+![The Graph tab on a project: commit graph, branches, tags and stashes, and the commit panel](images/versioning-graph.png)
 
-![The gateway's Branches tab: Update from a remote branch and Open pull request above the branch table](images/versioning-branches-actions.png)
+![Right-click on a commit: branch, tag, revert, cherry-pick, reset, copy SHA](images/versioning-graph-menu.png)
 
 In Combined, a Designer checkout of a branch or commit moves config and every
 project, so it is refused, naming the files, while anything in the repository is

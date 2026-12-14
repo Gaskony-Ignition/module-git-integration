@@ -37,11 +37,21 @@ The tree has a search, a top-level jump, and a filter that hides excluded rows.
 
 ![The Git ignore tree on the gateway Versioning page](docs/images/excluded-files.png)
 
+The **Graph** tab draws a repository's commits, with the branches, tags and stashes in a sidebar.
+The commit panel on the right lists uncommitted resources to tick and commit, amend or discard.
+Right-click a commit to branch, tag, revert, cherry-pick or reset. Fetch, Pull, Push, Stash, Pop
+and Undo sit in the toolbar.
+
+![The Graph tab: commit graph, sidebar, commit panel](docs/images/versioning-graph.png)
+
+A pull or merge that conflicts opens a **Conflicts** panel. Each file shows its Base, Ours and
+Theirs side by side, with Take ours, Take theirs and Edit merged.
+
+![A merge conflict: Base, Ours and Theirs for one file](docs/images/versioning-conflicts.png)
+
 The **Projects** tab lists every project on the gateway, unversioned ones
 included, and how changes reach each one. **Edit** opens a drawer with
-**Repository** and **Delivery** tabs; the **Graph** tab shows its commit graph, with **Fetch**,
-**Pull** and **Push** for it, a commit panel for its uncommitted resources (tick, message, Commit or
-Amend), and Revert and Cherry-pick on a commit's right-click menu. A project's Push and Pull there use the project's credential (the one
+**Repository** and **Delivery** tabs. A project's Push and Pull on the Graph tab use the project's credential (the one
 its delivery uses), not yours, and Push sends the branch's new tags with it. **Add
 from repository** brings in a project this gateway does not have yet: it reads
 the repository's branches and the project's title, clones the branch into a new
@@ -100,22 +110,9 @@ gateway as one repository. Switch under **Versioning → Configure versioning �
 Layout**. [docs/LAYOUT.md](docs/LAYOUT.md) has the differences,
 branch handling and what a switch does.
 
-**Delivery** — each project has one, chosen on the Projects tab. It only brings
-changes in; nothing is pushed.
-
-| Delivery | What happens |
-| --- | --- |
-| Off (default) | Nothing. A runner delivery for it is refused. |
-| Runner — release | A GitHub workflow uploads a release zip; the project is replaced by it, keeping its git repository and project properties, with no restart. |
-| Runner — repo updates | A workflow asks the gateway to pull the branch. |
-| Sync — pull | The gateway fetches on a timer and fast-forwards; refused while anyone has local changes. |
-| Sync — replace | The gateway fetches on a timer and makes the project match the branch exactly, rollbacks included. |
-
-Release and replace keep the gateway's own project properties (identity provider, default
-database) unless **Keep this gateway's project properties** is unticked for that project.
-
-Runner deliveries need the **Runner** tab's *Accept deliveries from a runner* on and a token.
-Repo updates and sync need a remote and a credential.
+**Delivery** — each project has one, chosen on the Projects tab: Off (default), Runner — release,
+Runner — repo updates, Sync — pull or Sync — replace. It only brings changes in; nothing is pushed.
+What each does: [docs/AUTOMATION.md](docs/AUTOMATION.md).
 
 **Deployment modes** — on an 8.3 gateway running in a mode (Dev, Prod), the
 **Policy** tab sets what the module may do there: push, Designer commits,

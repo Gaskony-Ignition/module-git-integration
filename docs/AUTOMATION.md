@@ -209,3 +209,22 @@ GitHub, and a release needs no git credentials on the gateway. Sync (pull) needs
 no machine beside the gateway, but the gateway needs a credential and a route to
 the git host, and whoever moved the branch learns nothing about whether it was
 applied — check Logs.
+
+## The deliveries at a glance
+
+Each project has one, chosen on the Projects tab. It only brings
+changes in; nothing is pushed.
+
+| Delivery | What happens |
+| --- | --- |
+| Off (default) | Nothing. A runner delivery for it is refused. |
+| Runner — release | A GitHub workflow uploads a release zip; the project is replaced by it, keeping its git repository and project properties, with no restart. |
+| Runner — repo updates | A workflow asks the gateway to pull the branch. |
+| Sync — pull | The gateway fetches on a timer and fast-forwards; refused while anyone has local changes. |
+| Sync — replace | The gateway fetches on a timer and makes the project match the branch exactly, rollbacks included. |
+
+Release and replace keep the gateway's own project properties (identity provider, default
+database) unless **Keep this gateway's project properties** is unticked for that project.
+
+Runner deliveries need the **Runner** tab's *Accept deliveries from a runner* on and a token.
+Repo updates and sync need a remote and a credential.
