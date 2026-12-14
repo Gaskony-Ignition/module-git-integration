@@ -29,6 +29,11 @@ function rsh(script, { allowFail = false } = {}) {
   if (r.status !== 0 && !allowFail) throw new Error(`rig sh failed (${r.status}): ${(r.stderr || '') + (r.stdout || '')}`.slice(0, 600));
   return (r.stdout || '').trim();
 }
+// docker cp of a file from this machine: through the rig's shell, since a rig has no copy of the path.
+function cpIn(local, dest) {
+  const tmp = `${D}/cp-${path.basename(local)}`;
+  rsh(`mkdir -p ${D} && echo ${fs.readFileSync(local).toString('base64')} | base64 -d > ${tmp} && docker cp ${tmp} ${E.CONTAINER}:${dest}`);
+}
 // git on a repository inside the running container (run.sh installs git there), as the gateway
 // user. rel is relative to the data folder.
 function cgit(rel, args) {
@@ -647,8 +652,11 @@ async function sep1() {
   });
   await check('commit-changes, revert-commit, cherry-pick on a project (Separate): listed by resource, each commit checked with git', async () =>
     commitRoutes('projects/Example_B', '', 'pc-sep', { project: 'Example_B' }, 'sep'));
-  await check('commit-changes, revert-commit, cherry-pick on the gateway config repository', async () =>
-    commitRoutes('.', '', 'config/pc-cfg', { repo: 'config' }, 'cfg'));
+  await check('commit-changes, revert-commit, cherry-pick on the gateway config repository', async () => {
+    // As the page does while someone composes: otherwise the 15 s sweep commits what is left unticked.
+    await api('POST', '/commit-hold', { repo: 'config' });
+    return commitRoutes('.', '', 'config/pc-cfg', { repo: 'config' }, 'cfg');
+  });
   await check('commit-hold keeps a dirty config file from the auto-commit past its 15 s sweep, and once the 45 s hold lapses the sweep commits it', async () => {
     const rel = `config/regtest-hold-${Date.now().toString(36)}.txt`;
     const gwMs = () => +dexec('date +%s%3N');
@@ -2763,7 +2771,7 @@ async function scheduled() {
     .map((l) => (l.trim() === RECORDS[0] ? '**/com.operametrix.ignition.git/' : l)).filter((l) => l.trim() !== RECORDS[1])
     .concat(others.map((x) => `/${x}`)).join('\n') + '\n';
   fs.writeFileSync(path.join(E.STATE_DIR, 'older.gitignore'), older);
-  rsh(`docker cp ${path.join(E.STATE_DIR, 'older.gitignore')} ${E.CONTAINER}:/tmp/older.gitignore`);
+  cpIn(path.join(E.STATE_DIR, 'older.gitignore'), '/tmp/older.gitignore');
   dexec(`cp /tmp/older.gitignore ${DATA}/.gitignore && echo root > ${DATA}/${rootFile} && chown 2003:2003 ${DATA}/.gitignore ${DATA}/${rootFile}`);
   cgit('.', `add -f .gitignore ${rootFile}`);
   cgit('.', 'commit -q -m "an older repository"');
@@ -2786,7 +2794,7 @@ async function scheduled() {
   // Changed while the gateway is down: only the start-up sweep can see it.
   const offline = `config/regtest-offline-${T}.txt`;
   fs.writeFileSync(path.join(E.STATE_DIR, 'offline.txt'), 'offline\n');
-  await bounce(() => rsh(`docker cp ${path.join(E.STATE_DIR, 'offline.txt')} ${E.CONTAINER}:${DATA}/${offline}`));
+  await bounce(() => cpIn(path.join(E.STATE_DIR, 'offline.txt'), `${DATA}/${offline}`));
   const up = startupAt();
 
   await check('start-up sweep commits a change made while the gateway was down (10 s after start)', async () => {
@@ -2852,7 +2860,7 @@ async function scheduled() {
 
   // Back to how the repository was, apart from the commits.
   fs.writeFileSync(path.join(E.STATE_DIR, 'older.gitignore'), ignoreBefore.endsWith('\n') ? ignoreBefore : ignoreBefore + '\n');
-  rsh(`docker cp ${path.join(E.STATE_DIR, 'older.gitignore')} ${E.CONTAINER}:/tmp/older.gitignore`);
+  cpIn(path.join(E.STATE_DIR, 'older.gitignore'), '/tmp/older.gitignore');
   // The auto-commit's sweep commits these.
   dexec(`cp /tmp/older.gitignore ${DATA}/.gitignore && chown 2003:2003 ${DATA}/.gitignore && rm -f ${DATA}/${rootFile} ${DATA}/${offline} ${DATA}/config/regtest-sweep-${T}.txt`);
 }

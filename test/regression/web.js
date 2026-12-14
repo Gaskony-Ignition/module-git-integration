@@ -1638,11 +1638,15 @@ with zipfile.ZipFile(out, 'w') as z:
     await check('Graph › commit panel (gateway configuration) open with nothing ticked or typed: the auto-commit still commits', async () => {
       await waitSettled();
       const f = `config/zz-web-auto-${RUN}.txt`;
+      // Held first so the sweep cannot take the file before the panel lists it; with nothing
+      // ticked the panel must not renew the hold, so the auto-commit takes it once it lapses.
+      const held = await api('POST', '/commit-hold', { repo: 'config' });
+      if (!ok(held)) throw new Error('commit-hold ' + held.status);
       asGw(`echo e > ${DATA}/${f}`);
       await graph('Gateway configuration', head());
       await panelRow(f).waitFor({ timeout: 30000 });
-      // The sweep runs every 15 s, then waits its 2 s quiet; an earlier operation's hold can add 30 s.
-      const c = await until(async () => cgit('.', `log -1 --format=%H -- ${f}`), 90000, 2000);
+      // 45 s hold, then the 15 s sweep and its 2 s quiet; an earlier operation's hold can add 30 s.
+      const c = await until(async () => cgit('.', `log -1 --format=%H -- ${f}`), 120000, 2000);
       const meta = c ? metaOf('.', c) : '';
       return pass(c && !meta.startsWith('admin|'), `committed=${c || 'no'} meta=${meta}`);
     });
