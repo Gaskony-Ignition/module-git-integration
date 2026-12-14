@@ -1158,7 +1158,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const md5 = () => dexec(`md5sum ${DATA}/${PROPS} | cut -c1-32`);
       // The gateway's properties name no identity provider; the release's name 'default'.
       rsh(`docker exec -u 0 ${E.CONTAINER} mkdir -p ${DATA}/projects/${PB}/ignition/global-props
-docker cp ${fx('no-idp.bin')} ${E.CONTAINER}:${DATA}/${PROPS}
+echo ${fs.readFileSync(fx('no-idp.bin')).toString('base64')} | base64 -d | docker exec -i -u 0 ${E.CONTAINER} sh -c 'cat > ${DATA}/${PROPS}'
 docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PB}/ignition`);
       const ours = md5();
       const theirs = require('crypto').createHash('md5').update(fs.readFileSync(fx('idp-default.bin'))).digest('hex');
