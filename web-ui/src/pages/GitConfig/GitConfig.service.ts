@@ -176,6 +176,34 @@ export interface Stash {
   // Every file is in the picked project (or, for the gateway configuration, outside projects/).
   inScope: boolean;
 }
+// A merge left open in the picked repository: its files in conflict, by resource.
+export interface ConflictsResp {
+  merging: boolean;
+  theirs: string | null;
+  message: string | null;
+  conflicts: { path: string; files: string[] }[];
+}
+// One file in conflict: each side's text (null where that side has no file) and the working tree's.
+export interface ConflictFileResp {
+  path: string;
+  binary: boolean;
+  base: string | null;
+  ours: string | null;
+  theirs: string | null;
+  merged: string | null;
+  oursComponents?: ViewComponentChange[];
+  theirsComponents?: ViewComponentChange[];
+}
+export type ConflictTake = "ours" | "theirs" | "merged";
+// What a pull answers; merging when it stopped on conflicts the person asked to resolve here.
+export interface PullResp {
+  ok: boolean;
+  changed: boolean;
+  message: string;
+  files?: string[];
+  merging?: boolean;
+  conflicts?: string[];
+}
 export interface ViewComponentChange {
   path: string;
   type: string;
@@ -828,6 +856,49 @@ export const gitConfigApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ["uncommitted", "branches", "events", "projects"],
     }),
+    getConflicts: builder.query<ConflictsResp, RepoArg>({
+      query: (repo) => `${BASE}/conflicts?${repoQuery(repo)}`,
+      providesTags: ["conflicts"],
+    }),
+    getConflictFile: builder.query<
+      ConflictFileResp,
+      RepoArg & { path: string }
+    >({
+      query: ({ path, ...repo }) =>
+        `${BASE}/conflict-file?${repoQuery(repo)}&path=${encodeURIComponent(path)}`,
+      providesTags: ["conflicts"],
+    }),
+    resolveConflict: builder.mutation<
+      { ok: boolean; message: string },
+      RepoArg & { paths: string[]; take: ConflictTake; content?: string }
+    >({
+      query: ({ project, config, ...body }) => ({
+        url: `${BASE}/resolve-conflict`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), ...body },
+      }),
+      invalidatesTags: ["conflicts", "uncommitted"],
+    }),
+    mergeEnd: builder.mutation<
+      { ok: boolean; message: string },
+      RepoArg & { action: "finish" | "abort" }
+    >({
+      query: ({ project, config, action }) => ({
+        url: `${BASE}/merge-${action}`,
+        method: "POST",
+        body: config ? { repo: "config" } : { project },
+      }),
+      invalidatesTags: [
+        "conflicts",
+        "uncommitted",
+        "branches",
+        "history",
+        "events",
+        "projects",
+        "status",
+        "remote",
+      ],
+    }),
     setBranchPrune: builder.mutation<{ ok: boolean }, { on: boolean }>({
       query: (body) => ({ url: `${BASE}/branch-prune`, method: "POST", body }),
       invalidatesTags: ["branches", "remote"],
@@ -884,12 +955,15 @@ export const gitConfigApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ["prs"],
     }),
-    pullConfig: builder.mutation<
-      { ok: boolean; changed: boolean; message: string; files: string[] },
-      void
-    >({
-      query: () => ({ url: `${BASE}/config-pull`, method: "POST", body: {} }),
+    pullConfig: builder.mutation<PullResp, { resolve?: boolean } | void>({
+      query: (arg) => ({
+        url: `${BASE}/config-pull`,
+        method: "POST",
+        body: arg ? arg : {},
+      }),
       invalidatesTags: [
+        "conflicts",
+        "uncommitted",
         "remote",
         "history",
         "branches",
@@ -904,6 +978,8 @@ export const gitConfigApi = baseApi.injectEndpoints({
     abortMerge: builder.mutation<{ ok: boolean }, void>({
       query: () => ({ url: `${BASE}/abort-merge`, method: "POST", body: {} }),
       invalidatesTags: [
+        "conflicts",
+        "uncommitted",
         "remote",
         "history",
         "branches",
@@ -946,11 +1022,18 @@ export const gitConfigApi = baseApi.injectEndpoints({
       invalidatesTags: ["branches", "projects"],
     }),
     projectPull: builder.mutation<
-      { changed: boolean; message: string },
-      { project: string }
+      PullResp,
+      { project: string; resolve?: boolean }
     >({
       query: (body) => ({ url: `${BASE}/project-pull`, method: "POST", body }),
-      invalidatesTags: ["branches", "projects", "history", "events"],
+      invalidatesTags: [
+        "branches",
+        "projects",
+        "history",
+        "events",
+        "conflicts",
+        "uncommitted",
+      ],
     }),
     projectPush: builder.mutation<
       { from: string; to: string; tags: string[] },
@@ -1459,6 +1542,10 @@ export const {
   useUndoMutation,
   useStashMutation,
   useStashActionMutation,
+  useGetConflictsQuery,
+  useGetConflictFileQuery,
+  useResolveConflictMutation,
+  useMergeEndMutation,
   useSetBranchPruneMutation,
   useMatchRemoteMutation,
   useGetIgnoredChangesQuery,

@@ -46,7 +46,11 @@ public final class ProjectRemote {
     public record Fetched(String branch, int ahead, int behind) {
     }
 
-    public record Pulled(boolean changed, String branch, String commit, String message) {
+    /** {@code conflicts}: the files a merge left open stopped on (only when asked to keep it). */
+    public record Pulled(boolean changed, String branch, String commit, String message, List<String> conflicts) {
+        public Pulled(boolean changed, String branch, String commit, String message) {
+            this(changed, branch, commit, message, List.of());
+        }
     }
 
     public record Pushed(String from, String to, String commit, List<String> tags, String user) {
@@ -137,9 +141,11 @@ public final class ProjectRemote {
 
     /**
      * Merges the remote copy of the checked-out branch: a fast-forward only when the Git policy says
-     * so. Refused while anything is uncommitted; a conflict is undone and its files named.
+     * so. Refused while anything is uncommitted; a conflict is undone and its files named, unless
+     * {@code keepConflicts} (the person chose "Pull and resolve conflicts"), which leaves the merge
+     * open for the Graph tab's conflict view.
      */
-    public static Pulled pull(String project) throws Exception {
+    public static Pulled pull(String project, boolean keepConflicts) throws Exception {
         PolicyGate.checkDelivery("pull");
         Target t = target(project);
         String name = project.trim();
@@ -151,6 +157,10 @@ public final class ProjectRemote {
             // The network part runs before the project's lock, as the sync timer's does.
             fetch(git, name, t);
             synchronized (GitManager.lockFor(t.repo())) {
+                if (PageMerge.merging(r)) {
+                    throw new Refusal("Not pulled: a merge is already in progress in " + name
+                            + ". Finish or abort it on the Graph tab first.");
+                }
                 String branch = r.getBranch();
                 String upstream = ProjectScope.pushTarget(r, t.remote(), null);
                 ObjectId tip = r.resolve(Constants.R_REMOTES + t.remote() + "/" + upstream);
@@ -182,10 +192,14 @@ public final class ProjectRemote {
                 }
                 if (st == MergeResult.MergeStatus.CONFLICTING) {
                     List<String> files = new ArrayList<>(git.status().call().getConflicting());
-                    ProjectScope.abortMerge(git, tip, untracked);
                     files.sort(null);
+                    if (keepConflicts) {
+                        return new Pulled(false, branch, before.getName(), "The merge of " + t.remote() + "/" + upstream
+                                + " stopped on " + files.size() + " conflict(s); resolve them on the Graph tab.", files);
+                    }
+                    ProjectScope.abortMerge(git, tip, untracked);
                     throw new Refusal("Not pulled: the merge conflicts in " + String.join(", ", files)
-                            + ". Nothing was changed. Pull in the Designer to resolve it.");
+                            + ". Nothing was changed.", files);
                 }
                 if (!st.isSuccessful()) {
                     throw new Refusal("Not pulled: " + st + ". Nothing was changed.");

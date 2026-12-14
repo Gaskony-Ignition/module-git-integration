@@ -11,12 +11,16 @@ import {
   useGetStatusQuery,
   usePushMutation,
 } from "./GitConfig.service";
-import { errorToast } from "./errors";
+import { errorMessage, errorToast } from "./errors";
 
 // Fetch, Pull (or Join remote history), Match remote and Remote sync for the gateway repository,
 // with their refusals and confirm dialogs. The page header and the Graph tab's toolbar both place
 // these, so each is one implementation; `modals` must be rendered wherever the buttons are.
-export const useConfigRemoteActions = () => {
+// onPullConflict: a pull refused because its merge conflicts, with the files; the Graph tab offers
+// to pull again leaving the merge open to resolve there. Without it the refusal is a toast.
+export const useConfigRemoteActions = (
+  onPullConflict?: (message: string, files: string[]) => void,
+) => {
   const { data: remote } = useGetRemoteQuery();
   const { data: status } = useGetStatusQuery();
   const toasts = useToastNotifications();
@@ -99,7 +103,14 @@ export const useConfigRemoteActions = () => {
               r.changed ? `Pulled: ${r.message}` : "Already up to date",
             ),
           )
-          .catch(errorToast(toasts, "Pull failed"))
+          .catch((e) => {
+            const files: string[] = e?.data?.conflicts ?? [];
+            if (onPullConflict && files.length) {
+              onPullConflict(errorMessage(e), files);
+            } else {
+              errorToast(toasts, "Pull failed")(e);
+            }
+          })
       }
     >
       {pulling ? "Pulling…" : behind > 0 ? `Pull (${behind})` : "Pull"}

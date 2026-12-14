@@ -78,6 +78,18 @@ upstream's; everything below is this fork.
   will do before it runs, and is off, saying why, once HEAD has moved since or the commit is on a
   remote. The last action is kept in `.git/gitcfg-last-action.json`.
 - Git policy **Reset and undo** (on by default): off refuses Reset, Discard and Undo.
+- **Conflicts** on the Graph tab. Pull on the Graph toolbar (a project's own repository, or the
+  gateway repository for the config and Combined projects) that hits a conflict is refused on the
+  page with the files, and nothing changes; **Pull and resolve conflicts…** pulls again and leaves
+  the merge open. The Conflicts panel lists each resource in conflict, also when a Designer's pull
+  left the merge open. Opening one shows Base, Ours and Theirs side by side (a view by component);
+  **Take ours**, **Take theirs** or **Edit merged…** (text files) resolves it. **Finish merge**
+  commits as the signed-in user and the gateway loads the result; **Abort merge…** puts every file
+  back and keeps the merge in a backup ref for 7 days. Resolve and Finish come under the policy's
+  **Commits**, Abort under **Reset and undo**. While the merge is open the commit panel and the
+  config auto-commit commit nothing. Routes `GET /conflicts`, `/conflict-file`, `POST
+  /resolve-conflict`, `/merge-finish`, `/merge-abort`; `resolve` on `/project-pull` and
+  `/config-pull`; audit rows `git conflict resolve`, `git merge finish`, `git merge abort`.
 - **Stash…** and **Pop** beside Undo on the Graph tab. Stash saves the picked repository's
   uncommitted changes (counted as the commit panel counts them, so Ignition's own rewrites of its
   JSON stay out) with an optional message and puts those files back as committed; Pop puts the

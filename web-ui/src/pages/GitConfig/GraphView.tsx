@@ -42,8 +42,11 @@ import {
   Stash,
   useStashMutation,
   useStashActionMutation,
+  useGetConflictsQuery,
+  usePullConfigMutation,
 } from "./GitConfig.service";
 import CommitPanel, { ShortList } from "./CommitPanel";
+import { ConflictsPanel, ConflictView } from "./ConflictPanel";
 import { useConfigRemoteActions } from "./ConfigRemoteActions";
 import { HelpButton, SelectInput, TextInput } from "./fields";
 import CommitResources from "./CommitResources";
@@ -356,11 +359,13 @@ const AheadBehind = ({ g }: { g: BranchGraphResp }) => {
 const GatewayRemoteToolbar = ({
   g,
   project,
+  onPullConflict,
 }: {
   g: BranchGraphResp;
   project?: string;
+  onPullConflict: (message: string, files: string[]) => void;
 }) => {
-  const a = useConfigRemoteActions();
+  const a = useConfigRemoteActions(onPullConflict);
   return (
     <div className="gitcfg-graph-toolbar" role="toolbar" aria-label="Remote">
       <AheadBehind g={g} />
@@ -383,9 +388,11 @@ const GatewayRemoteToolbar = ({
 const ProjectRemoteToolbar = ({
   g,
   project,
+  onPullConflict,
 }: {
   g: BranchGraphResp;
   project: string;
+  onPullConflict: (message: string, files: string[]) => void;
 }) => {
   const { data: projects } = useGetProjectsQuery();
   const { data: status } = useGetStatusQuery();
@@ -439,7 +446,11 @@ const ProjectRemoteToolbar = ({
                 r.changed ? r.message : "Already up to date",
               ),
             )
-            .catch(errorToast(toasts, "Pull failed"))
+            .catch((e) => {
+              const files: string[] = e?.data?.conflicts ?? [];
+              if (files.length) onPullConflict(errorMessage(e), files);
+              else errorToast(toasts, "Pull failed")(e);
+            })
         }
       >
         {pulling ? "Pulling…" : "Pull"}
@@ -806,10 +817,23 @@ const RepoGraph = ({ project, config }: Props) => {
   });
   const [configOpen, setConfigOpen] = React.useState(false);
   const [target, setTarget] = React.useState<string | null>(null);
+  // resolve: a pull refused on conflicts, which the person may pull again leaving the merge open.
   const [refusal, setRefusal] = React.useState<{
     message: string;
     files: string[];
+    resolve?: boolean;
   } | null>(null);
+  const onPullConflict = (message: string, files: string[]) =>
+    setRefusal({ message, files, resolve: true });
+  const [confirmResolve, setConfirmResolve] = React.useState(false);
+  const [pullConfig] = usePullConfigMutation();
+  const [pullProject] = useProjectPullMutation();
+  // A merge open in this repository (a pull left it to resolve here, or a Designer's pull).
+  const { data: conflicts } = useGetConflictsQuery(
+    { project, config },
+    { pollingInterval: 15000 },
+  );
+  const [openConflict, setOpenConflict] = React.useState<string | null>(null);
   const { data: stashData } = useGetStashesQuery({ project, config });
   const [typed, setTyped] = React.useState("");
   const [query, setQuery] = React.useState("");
@@ -1142,6 +1166,25 @@ const RepoGraph = ({ project, config }: Props) => {
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };
   const changeCount = uncommitted?.changes.length ?? 0;
+  const merging = !!conflicts?.merging;
+  const conflictGroup = merging
+    ? conflicts?.conflicts.find((c) => c.path === openConflict)
+    : undefined;
+  const doResolvePull = () => {
+    setConfirmResolve(false);
+    setRefusal(null);
+    (gatewayRepo
+      ? pullConfig({ resolve: true })
+      : pullProject({ project: project ?? "", resolve: true })
+    )
+      .unwrap()
+      .then((r) =>
+        toasts.notifySuccess(
+          r.merging ? r.message : r.changed ? r.message : "Already up to date",
+        ),
+      )
+      .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
+  };
   const doStash = (sha: string, action: "apply" | "pop" | "drop") => {
     setRefusal(null);
     stashAct({ project, config, sha, action })
@@ -1264,10 +1307,18 @@ const RepoGraph = ({ project, config }: Props) => {
       {switchRefused ? <p className="gitcfg-hint">{switchRefused}</p> : null}
       {gatewayRepo ? (
         hasRemote ? (
-          <GatewayRemoteToolbar g={g} project={project} />
+          <GatewayRemoteToolbar
+            g={g}
+            project={project}
+            onPullConflict={onPullConflict}
+          />
         ) : null
       ) : project ? (
-        <ProjectRemoteToolbar g={g} project={project} />
+        <ProjectRemoteToolbar
+          g={g}
+          project={project}
+          onPullConflict={onPullConflict}
+        />
       ) : null}
 
       {gatewayScope && hasRemote && g.branch ? (
@@ -1375,6 +1426,16 @@ const RepoGraph = ({ project, config }: Props) => {
                 </li>
               ))}
             </ul>
+          ) : null}
+          {refusal.resolve ? (
+            <Button
+              colorClass="secondary"
+              disabled={!!commitRefused}
+              title={commitRefused || undefined}
+              onClick={() => setConfirmResolve(true)}
+            >
+              Pull and resolve conflicts…
+            </Button>
           ) : null}
         </div>
       ) : null}
@@ -1551,89 +1612,101 @@ const RepoGraph = ({ project, config }: Props) => {
           </ul>
         </ScrollBox>
 
-        <ScrollBox
-          className="gitcfg-graph-pane"
-          wrapClassName="gitcfg-graph-wrap"
-        >
-          <div className="gitcfg-graph" style={{ height }}>
-            <svg width={width} height={height} aria-hidden="true">
-              {g.edges.map((e, i) => (
-                <path
-                  key={i}
-                  d={edgePath(e)}
-                  fill="none"
-                  strokeWidth={2}
-                  style={{
-                    stroke: colour(e.lane),
-                    opacity: lit(g.commits[e.from]) ? 1 : 0.3,
-                  }}
-                />
-              ))}
-              {g.commits.map((c, i) => (
-                <circle
-                  key={c.sha}
-                  cx={x(c.lane)}
-                  cy={y(i)}
-                  r={c.sha === g.headSha ? R + 1.5 : R}
-                  strokeWidth={c.sha === g.headSha ? 2 : 0}
-                  style={{
-                    fill: colour(c.lane),
-                    stroke: "var(--neutral-100)",
-                    opacity: lit(c) ? 1 : 0.3,
-                  }}
-                />
-              ))}
-            </svg>
-            <ol className="gitcfg-graph-rows" style={{ marginLeft: width }}>
-              {g.commits.map((c) => (
-                <li
-                  key={c.sha}
-                  data-sha={c.sha}
-                  className={[
-                    c.touches ? "" : "is-dim",
-                    matches
-                      ? matches.has(c.sha)
-                        ? "is-match"
-                        : "is-nomatch"
-                      : "",
-                    c.sha === selected ? "is-selected" : "",
-                  ].join(" ")}
-                  style={{ height: ROW }}
-                  tabIndex={0}
-                  aria-selected={c.sha === selected}
-                  onClick={() => setSelected(c.sha)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") setSelected(c.sha);
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    // The menu key reports no pointer position: open it under the row.
-                    const pointer = e.clientX || e.clientY;
-                    openMenu(
-                      c.sha,
-                      e.currentTarget,
-                      pointer ? e.clientX : undefined,
-                      pointer ? e.clientY : undefined,
-                    );
-                  }}
-                >
-                  {(byCommit.get(c.sha) || []).map(chip)}
-                  <span className="gitcfg-graph-subject">{c.subject}</span>
-                  <span className="gitcfg-meta">
-                    {c.shortSha} · {c.author} · {age(c.time)}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </div>
-          {g.truncated ? (
-            <p className="gitcfg-hint">
-              Showing the latest {g.commits.length} commits.
-            </p>
-          ) : null}
-        </ScrollBox>
+        {conflictGroup ? (
+          <ConflictView
+            key={conflictGroup.path}
+            repo={{ project, config }}
+            group={conflictGroup}
+            onClose={() => setOpenConflict(null)}
+            onRefused={(message) =>
+              setRefusal(message ? { message, files: [] } : null)
+            }
+          />
+        ) : (
+          <ScrollBox
+            className="gitcfg-graph-pane"
+            wrapClassName="gitcfg-graph-wrap"
+          >
+            <div className="gitcfg-graph" style={{ height }}>
+              <svg width={width} height={height} aria-hidden="true">
+                {g.edges.map((e, i) => (
+                  <path
+                    key={i}
+                    d={edgePath(e)}
+                    fill="none"
+                    strokeWidth={2}
+                    style={{
+                      stroke: colour(e.lane),
+                      opacity: lit(g.commits[e.from]) ? 1 : 0.3,
+                    }}
+                  />
+                ))}
+                {g.commits.map((c, i) => (
+                  <circle
+                    key={c.sha}
+                    cx={x(c.lane)}
+                    cy={y(i)}
+                    r={c.sha === g.headSha ? R + 1.5 : R}
+                    strokeWidth={c.sha === g.headSha ? 2 : 0}
+                    style={{
+                      fill: colour(c.lane),
+                      stroke: "var(--neutral-100)",
+                      opacity: lit(c) ? 1 : 0.3,
+                    }}
+                  />
+                ))}
+              </svg>
+              <ol className="gitcfg-graph-rows" style={{ marginLeft: width }}>
+                {g.commits.map((c) => (
+                  <li
+                    key={c.sha}
+                    data-sha={c.sha}
+                    className={[
+                      c.touches ? "" : "is-dim",
+                      matches
+                        ? matches.has(c.sha)
+                          ? "is-match"
+                          : "is-nomatch"
+                        : "",
+                      c.sha === selected ? "is-selected" : "",
+                    ].join(" ")}
+                    style={{ height: ROW }}
+                    tabIndex={0}
+                    aria-selected={c.sha === selected}
+                    onClick={() => setSelected(c.sha)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") setSelected(c.sha);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      // The menu key reports no pointer position: open it under the row.
+                      const pointer = e.clientX || e.clientY;
+                      openMenu(
+                        c.sha,
+                        e.currentTarget,
+                        pointer ? e.clientX : undefined,
+                        pointer ? e.clientY : undefined,
+                      );
+                    }}
+                  >
+                    {(byCommit.get(c.sha) || []).map(chip)}
+                    <span className="gitcfg-graph-subject">{c.subject}</span>
+                    <span className="gitcfg-meta">
+                      {c.shortSha} · {c.author} · {age(c.time)}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+            {g.truncated ? (
+              <p className="gitcfg-hint">
+                Showing the latest {g.commits.length} commits.
+              </p>
+            ) : null}
+          </ScrollBox>
+        )}
 
-        {selected ? (
+        {conflictGroup ? null : selected ? (
           <ScrollBox
             className="gitcfg-commit-detail"
             wrapClassName="gitcfg-detail-wrap"
@@ -1643,6 +1716,20 @@ const RepoGraph = ({ project, config }: Props) => {
               project={project}
               onClose={() => setSelected(null)}
               onActions={(el) => openMenu(selected, el)}
+            />
+          </ScrollBox>
+        ) : merging && conflicts ? (
+          <ScrollBox
+            className="gitcfg-commit-detail"
+            wrapClassName="gitcfg-detail-wrap"
+          >
+            <ConflictsPanel
+              repo={{ project, config }}
+              data={conflicts}
+              onOpen={setOpenConflict}
+              onRefused={(message) =>
+                setRefusal(message ? { message, files: [] } : null)
+              }
             />
           </ScrollBox>
         ) : uncommitted && changeCount ? (
@@ -1789,6 +1876,19 @@ const RepoGraph = ({ project, config }: Props) => {
         }}
         onClose={() => setApplying(null)}
         onConfirm={doApply}
+      />
+      <Modal
+        open={confirmResolve}
+        type="confirm"
+        title="Pull and resolve conflicts"
+        modalConfig={{
+          confirmationText: `Pulls again and leaves the merge open with its conflicts, so you can keep one side of each resource or edit it on this page. Nothing reaches the gateway until you Finish merge; Abort merge puts every file back. While it is open nothing else can be committed in ${gatewayRepo ? "the gateway repository (the config auto-commit waits)" : project}.`,
+          primaryText: "Pull and resolve",
+          secondaryText: "Cancel",
+          warningGeneral: true,
+        }}
+        onClose={() => setConfirmResolve(false)}
+        onConfirm={doResolvePull}
       />
       <ResetDialog
         key={resetting ?? ""}

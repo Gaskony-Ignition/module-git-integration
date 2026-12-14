@@ -10,8 +10,8 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 module.exports = (h) => {
-  const { E, GW, SRV, BR, D, DATA, api, plat, ok, check, pass, until, sleep, rsh, cgit, dexec,
-    remoteCommit, bareRev, logLines, events, project, topCommit, q } = h;
+  const { E, GW, SRV, BR, D, DATA, CODE, VIEW, api, plat, ok, check, pass, until, sleep, rsh, cgit, dexec,
+    remoteCommit, bareRev, logLines, events, project, topCommit, q, commitFiles, remoteFiles, viewText, parentsOf } = h;
   const PORT = +E.GIT_PORT;
   const WRITER = `${BR} — writer`;
   let pg;
@@ -154,7 +154,7 @@ module.exports = (h) => {
       for (let el = root && root.parentElement; el && el !== document.documentElement; el = el.parentElement) {
         if (el !== document.body && scrolling(el)) page.push(el.tagName + '.' + el.className);
       }
-      const panes = ['gitcfg-side', 'gitcfg-graph-pane', 'gitcfg-commit-detail'];
+      const panes = ['gitcfg-side', 'gitcfg-graph-pane', 'gitcfg-commit-detail', 'gitcfg-conflict-pane', 'gitcfg-conflict-text'];
       const stray = [...root.querySelectorAll('*')].filter((el) => scrolling(el)
         && !panes.some((c) => el.classList.contains(c))).map((el) => el.tagName + '.' + el.className);
       return { page, stray };
@@ -198,6 +198,34 @@ module.exports = (h) => {
   // The Graph tab's commit panel, one of its rows by path, and its tick.
   const panel = () => pg.locator('.gitcfg-commit-panel');
   const panelRow = (path) => panel().locator(`li[data-path="${path}"]`);
+  // The Graph tab's Conflicts panel (a merge open), one of its rows by resource, and the open conflict.
+  const conflicts = () => pg.locator('.gitcfg-commit-panel[aria-label="Conflicts"]');
+  const conflictRow = (path) => conflicts().locator(`li[data-path="${path}"]`);
+  const cview = () => pg.locator('.gitcfg-conflict-view');
+  // Pull on the toolbar, refused on the page with the files; then Pull and resolve conflicts…,
+  // confirmed, until the Conflicts panel lists them.
+  async function pullToResolve(pullButton) {
+    await pullButton.click();
+    const said = await until(async () => {
+      const t = await pg.locator('.gitcfg-refusal[role="alert"]').innerText().catch(() => '');
+      return /Not pulled: the merge conflicts/.test(t) ? t : null;
+    }, 30000, 500);
+    if (!said) return { said: null, listed: false };
+    await button('Pull and resolve conflicts…').click();
+    await confirm('Pull and resolve');
+    const listed = await conflicts().waitFor({ timeout: 30000 }).then(() => true, () => false);
+    return { said, listed };
+  }
+  async function openConflict(path) {
+    await conflictRow(path).getByRole('button').click();
+    await cview().waitFor({ timeout: 15000 });
+  }
+  // A resource opened, one of its buttons clicked, until it leaves the list.
+  async function takeSide(path, name) {
+    await openConflict(path);
+    await button(name, cview()).click();
+    return !!(await until(async () => (await conflictRow(path).count()) === 0, 20000, 500));
+  }
   // A commit in a repository: its parent, its files and 'author|subject'.
   const parentOf = (rel, ref) => cgit(rel, `rev-parse ${ref}~1`);
   const filesOf = (rel, ref) => cgit(rel, `show --name-only --format= ${ref}`).split('\n').filter(Boolean).sort().join(',');
@@ -969,6 +997,28 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const after = await until(async () => (await aheadBehind()) === '↑0 ↓0', 15000, 500);
       return pass(shown && fetched && pulled && drawn && after,
         `↑↓ after Fetch "${await aheadBehind()}" (${!!shown}); origin/main ${cgit('.', 'rev-parse refs/remotes/origin/main')} want ${tip}, file before pull=${!fetched}; pulled=${pulled} drawn=${drawn} ↑↓ after=${!!after} ${await toastText()}`);
+    });
+
+    await check('Graph › Conflicts (gateway repository) › toolbar Pull refused with the file; Pull and resolve conflicts…, Take theirs on a holiday and Finish merge commit as the signed-in user and the gateway loads the incoming holiday', async () => {
+      await inSync();
+      const { name } = await holiday();
+      await api('POST', '/push', {});
+      const HP = `${HOL(name)}/config.json`;
+      const cfg0 = cgit('.', `show HEAD:${HP}`);
+      const tip = remoteFiles('dev', 'gateway', { [HP]: cfg0.replace(/2026-12-24/, '2026-11-01') }, `web cfg theirs ${RUN}`);
+      const ours = commitFiles('.', { [HP]: cfg0.replace(/2026-12-24/, '2026-11-02') }, `web cfg ours ${RUN}`);
+      await api('POST', '/config-fetch', {});
+      await graph(undefined, ours);
+      const { said, listed } = await pullToResolve(toolbar().getByRole('button', { name: /^Pull/ }));
+      const took = await takeSide(HOL(name), 'Take theirs');
+      await button('Finish merge', conflicts()).click();
+      const { h: m } = await movedOff('.', ours);
+      const done = m ? { parents: parentsOf('.', m).join(',') === `${ours},${tip}`, meta: metaOf('.', m), disk: /2026-11-01/.test(dexec(`cat ${DATA}/${HP}`)) } : {};
+      const loaded = await until(async () => /2026-11-01/.test(JSON.stringify((await plat('GET', `/resources/find/ignition/holiday/${name}`)).json)), 30000, 1000);
+      await delHoliday(name);
+      await inSync();
+      return pass(said && said.includes(HP) && listed && took && m && done.parents && done.meta === 'admin|Merge origin/main' && done.disk && loaded,
+        `said "${(said || '').replace(/\n/g, ' ')}" listed=${listed} took=${took} merge ${m} ${JSON.stringify(done)} loaded=${!!loaded} ${await toastText()}`);
     });
 
     await check('Graph › Open pull request opens the host\'s compare page', async () => {
@@ -1796,6 +1846,93 @@ with zipfile.ZipFile(out, 'w') as z:
         return kind ? t === `Undo ${kind}…` && on : !on && !!(await undoWhy());
       }, 30000, 500);
     }
+    // ── Conflicts on a project (Separate) ──
+    const VG = 'com.inductiveautomation.perspective/views/Main';
+    const UG = 'ignition/script-python/util';
+    await check('Graph › Conflicts (project) › toolbar Pull refused with the files; Pull and resolve conflicts… lists them; a view opens with Base, Ours and Theirs and the page fits 1366×640; Take theirs, Take ours and Edit merged… resolve them; Finish merge commits as the signed-in user', async () => {
+      const T = `${RUN}c`;
+      const MF = `web-mf-${RUN}.txt`;
+      const view0 = cgit(RA, `show HEAD:${VIEW}`);
+      const code0 = cgit(RA, `show HEAD:${CODE}`) + '\n';
+      const tip = remoteFiles('dev', 'example-a', { [VIEW]: viewText(view0, `theirs ${T}`), [CODE]: code0 + `# theirs ${T}\n`, [MF]: 'theirs\n' }, `web theirs ${T}`);
+      const ours = commitFiles(RA, { [VIEW]: viewText(view0, `ours ${T}`), [CODE]: code0 + `# ours ${T}\n`, [MF]: 'ours\n' }, `web ours ${T}`);
+      await api('POST', '/project-fetch', { project: PA });
+      await graph(PA, ours);
+      const { said, listed } = await pullToResolve(button('Pull', toolbar()));
+      const open = refAt(RA, 'MERGE_HEAD') === tip;
+      const rows = await conflicts().locator('li[data-path]').evaluateAll((els) => els.map((e) => e.dataset.path).sort().join(','));
+      await openConflict(VG);
+      const pane = (n) => cview().locator(`section.gitcfg-conflict-pane[aria-label="${n}"]`).innerText().catch(() => '');
+      const sides = { base: await pane('Base'), ours: await pane('Ours (this gateway)'), theirs: await pane('Theirs (incoming)') };
+      const fit = await scrolls(1366, 640);
+      const viewTook = await (async () => { await button('Take theirs', cview()).click();
+        return !!(await until(async () => (await conflictRow(VG).count()) === 0, 20000, 500)); })();
+      const codeTook = await takeSide(UG, 'Take ours');
+      await openConflict(MF);
+      await button('Edit merged…', cview()).click();
+      const text = cview().getByLabel('Merged result');
+      const markers = /<<<<<<< /.test(await text.inputValue());
+      const editFit = await scrolls(1366, 640);
+      await text.fill(`merged ${T}\n`);
+      await button('Save merged', cview()).click();
+      const mfTook = !!(await until(async () => (await conflictRow(MF).count()) === 0, 20000, 500));
+      await button('Finish merge', conflicts()).click();
+      const { h: m, drawn } = await movedOff(RA, ours);
+      const done = m ? { parents: parentsOf(RA, m).join(',') === `${ours},${tip}`, meta: metaOf(RA, m),
+        view: JSON.parse(catIn(`${RA}/${VIEW}`)).root.children[0].props.text, code: catIn(`${RA}/${CODE}`).split('\n').includes(`# ours ${T}`) && !catIn(`${RA}/${CODE}`).includes(`# theirs ${T}`),
+        mf: catIn(`${RA}/${MF}`), merge: refAt(RA, 'MERGE_HEAD'), st: cgit(RA, `status --porcelain -- ${VIEW} ${CODE} ${MF}`) } : {};
+      const panelGone = !!(await until(async () => (await conflicts().count()) === 0, 30000, 500));
+      // Back in step with the remote for the checks after these.
+      await api('POST', '/project-push', { project: PA });
+      return pass(said && said.includes(CODE) && said.includes(VIEW) && said.includes(MF) && listed && open && rows === [MF, UG, VG].sort().join(',')
+        && sides.ours.includes(`ours ${T}`) && sides.theirs.includes(`theirs ${T}`) && !sides.base.includes(`ours ${T}`) && !sides.base.includes(`theirs ${T}`)
+        && !fit.page.length && !fit.stray.length && markers && !editFit.page.length && !editFit.stray.length
+        && viewTook && codeTook && mfTook && m && drawn && done.parents && done.meta === 'admin|Merge origin/main' && done.view === `theirs ${T}` && done.code
+        && done.mf === `merged ${T}` && done.merge === '' && done.st === '' && panelGone,
+      `said "${(said || '').replace(/\n/g, ' ')}" listed=${listed} open=${open} rows ${rows}; sides ${JSON.stringify(sides).slice(0, 300)}; fit ${JSON.stringify(fit)} edit ${JSON.stringify(editFit)} markers=${markers}; took ${viewTook} ${codeTook} ${mfTook}; merge ${m} ${JSON.stringify(done)} panel gone=${panelGone} ${await toastText()}`);
+    });
+
+    await check('Graph › Conflicts (project) › Finish merge is off with Commits off and Abort merge… with Reset and undo off, each saying why; Abort merge… › Cancel leaves it open; Abort merge puts HEAD and the files back and keeps the merge in a backup', async () => {
+      const T = `${RUN}a`;
+      const code0 = cgit(RA, `show HEAD:${CODE}`) + '\n';
+      remoteFiles('dev', 'example-a', { [CODE]: code0 + `# theirs ${T}\n`, [`web-in-${RUN}.txt`]: 'in\n' }, `web theirs ${T}`);
+      const ours = commitFiles(RA, { [CODE]: code0 + `# ours ${T}\n` }, `web ours ${T}`);
+      const backups0 = backupsIn(RA);
+      await api('POST', '/project-fetch', { project: PA });
+      await graph(PA, ours);
+      const { listed } = await pullToResolve(button('Pull', toolbar()));
+      const finishBtn = () => button('Finish merge', conflicts());
+      const abortBtn = () => button('Abort merge…', conflicts());
+      await api('POST', '/policy', { designerCommit: false });
+      await graph(PA, ours);
+      await conflicts().waitFor({ timeout: 30000 });
+      const commitsOff = { finish: await finishBtn().isDisabled(), why: await finishBtn().getAttribute('title') };
+      await api('POST', '/policy', { resetUndo: false });
+      await graph(PA, ours);
+      await conflicts().waitFor({ timeout: 30000 });
+      const resetOff = { abort: await abortBtn().isDisabled(), why: await abortBtn().getAttribute('title') };
+      await api('POST', '/policy', {});
+      await graph(PA, ours);
+      await conflicts().waitFor({ timeout: 30000 });
+      await abortBtn().click();
+      await cancelModal();
+      const keptOpen = refAt(RA, 'MERGE_HEAD') !== '';
+      await abortBtn().click();
+      await confirm('Abort merge');
+      const ended = !!(await until(async () => refAt(RA, 'MERGE_HEAD') === '', 30000, 500));
+      const panelGone = !!(await until(async () => (await conflicts().count()) === 0, 30000, 500));
+      const added = backupsIn(RA).filter((b) => !backups0.includes(b));
+      const out = { head: head(RA) === ours, code: catIn(`${RA}/${CODE}`).split('\n').includes(`# ours ${T}`) && !catIn(`${RA}/${CODE}`).includes(`# theirs ${T}`),
+        incoming: onDisk(`${RA}/web-in-${RUN}.txt`), st: cgit(RA, `status --porcelain -- ${CODE} web-in-${RUN}.txt`), added,
+        kept: added.length === 1 && /<<<<<<< /.test(cgit(RA, `show ${added[0]}:${CODE}`)) };
+      // Level with the remote again for the checks after these.
+      cgit(RA, 'reset -q --hard origin/main');
+      await plat('POST', '/scan/projects');
+      return pass(listed && commitsOff.finish && /^Commits are off/.test(commitsOff.why || '') && resetOff.abort && /^Reset, discard and undo are off/.test(resetOff.why || '')
+        && keptOpen && ended && panelGone && out.head && out.code && !out.incoming && out.st === '' && out.kept,
+      `listed=${listed} commits off ${JSON.stringify(commitsOff)} reset off ${JSON.stringify(resetOff)} cancel kept open=${keptOpen} ended=${ended} panel gone=${panelGone} ${JSON.stringify(out)} ${await toastText()}`);
+    });
+
     await check('Graph › right-click › Reset main to here… (project) lists the commits leaving; Mixed moves the branch and keeps the files as uncommitted changes', async () => {
       const base = head(RA);
       asGw(`mkdir -p ${DATA}/${RA}/${RS} && echo 1 > ${DATA}/${RA}/${RS}/one.txt && echo 2 > ${DATA}/${RA}/${RS}/two.txt`);
@@ -2934,6 +3071,26 @@ with zipfile.ZipFile(out, 'w') as z:
       const lines = newLog(n);
       return pass(said.includes(PA) && pushed && lines.some((l) => /-dev writer POST .*gateway.*git-receive-pack 200/.test(l)),
         `said "${said}"; remote main=${bareRev('dev', 'gateway', 'refs/heads/main')} want ${local} ${await toastText()}`);
+    });
+
+    await check('Graph (Combined) › Conflicts › toolbar Pull on a project refused with the file; Pull and resolve conflicts… lists the project\'s resource project-relative; Take ours and Finish merge commit the gateway repository as the signed-in user', async () => {
+      await inSync();
+      const PC = `projects/${PA}/${CODE}`;
+      const code0 = cgit('.', `show HEAD:${PC}`) + '\n';
+      const tip = remoteFiles('dev', 'gateway', { [PC]: code0 + `# theirs ${RUN}\n` }, `web comb theirs ${RUN}`);
+      const ours = commitFiles('.', { [PC]: code0 + `# ours ${RUN}\n` }, `web comb ours ${RUN}`);
+      await api('POST', '/config-fetch', {});
+      await graph(PA, ours);
+      const { said, listed } = await pullToResolve(toolbar().getByRole('button', { name: /^Pull/ }));
+      const rows = await conflicts().locator('li[data-path]').evaluateAll((els) => els.map((e) => e.dataset.path).join(','));
+      const took = await takeSide('ignition/script-python/util', 'Take ours');
+      await button('Finish merge', conflicts()).click();
+      const { h: m } = await movedOff('.', ours);
+      const done = m ? { parents: parentsOf('.', m).join(',') === `${ours},${tip}`, meta: metaOf('.', m),
+        code: dexec(`cat ${DATA}/${PC}`).split('\n').includes(`# ours ${RUN}`) && !dexec(`cat ${DATA}/${PC}`).split('\n').includes(`# theirs ${RUN}`) } : {};
+      await inSync();
+      return pass(said && said.includes(PC) && listed && rows === 'ignition/script-python/util' && took && m && done.parents && done.meta === 'admin|Merge origin/main' && done.code,
+        `said "${(said || '').replace(/\n/g, ' ')}" listed=${listed} rows ${rows} took=${took} merge ${m} ${JSON.stringify(done)} ${await toastText()}`);
     });
 
     await check('Configure versioning › Layout › Switch to Separate… with earlier history restored', async () => {

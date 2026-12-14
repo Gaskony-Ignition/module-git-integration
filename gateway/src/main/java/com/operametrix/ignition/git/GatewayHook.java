@@ -16,6 +16,7 @@ import com.operametrix.ignition.git.records.ModeStore;
 import com.operametrix.ignition.git.managers.BranchHygiene;
 import com.operametrix.ignition.git.managers.RefCreate;
 import com.operametrix.ignition.git.managers.PageCommit;
+import com.operametrix.ignition.git.managers.PageMerge;
 import com.operametrix.ignition.git.managers.PageReset;
 import com.operametrix.ignition.git.managers.PageStash;
 import com.operametrix.ignition.git.managers.PageUndo;
@@ -623,6 +624,21 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/stash-drop").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleStashDrop).mount();
+        routes.newRoute("/conflicts").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleConflicts).mount();
+        routes.newRoute("/conflict-file").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleConflictFile).mount();
+        routes.newRoute("/resolve-conflict").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleResolveConflict).mount();
+        routes.newRoute("/merge-finish").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleMergeFinish).mount();
+        routes.newRoute("/merge-abort").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleMergeAbort).mount();
         routes.newRoute("/branch-prune").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrune).mount();
@@ -790,7 +806,13 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             project = optString(body, "project");
-            ProjectRemote.Pulled p = ProjectRemote.pull(project);
+            ProjectRemote.Pulled p = ProjectRemote.pull(project, optBool(body, "resolve"));
+            if (!p.conflicts().isEmpty()) {
+                GitEvents.fire(GitEvent.of(GitEvent.PULL).project(project.trim()).user(who).branch(p.branch())
+                        .message(p.message()).files(p.conflicts()).success());
+                GitAudit.record(GitAudit.PULL, who, project.trim(), p.branch(), p.commit(), "merge left open on "
+                        + p.conflicts().size() + " conflict(s) to resolve; from the Versioning page");
+            }
             if (p.changed()) {
                 GitProjectManager.importProject(project.trim());
                 getContext().getProjectManager().requestScan();
@@ -803,6 +825,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             o.addProperty("ok", true);
             o.addProperty("changed", p.changed());
             o.addProperty("message", p.message());
+            o.addProperty("merging", !p.conflicts().isEmpty());
+            JsonArray conflicts = new JsonArray();
+            p.conflicts().forEach(conflicts::add);
+            o.add("conflicts", conflicts);
             return o.toString();
         } catch (Exception e) {
             if (project != null && !project.isBlank()) {
@@ -847,8 +873,24 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     private Object handleConfigPull(RequestContext req, HttpServletResponse resp) {
         String who = webUser(req).orElse(req.getActor());
         try {
-            DataDirGitManager.PullResult r = DataDirGitManager.pullConfig();
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            DataDirGitManager.PullResult r = DataDirGitManager.pullConfig(body != null && optBool(body, "resolve"));
             JsonObject o = new JsonObject();
+            if (r.merging()) {
+                String[] hb = DataDirGitManager.headAndBranch();
+                GitEvents.fire(GitEvent.of(GitEvent.PULL).config().user(who).branch(hb[1]).message(r.note())
+                        .files(r.files()).success());
+                GitAudit.record(GitAudit.PULL, who, null, hb[1], hb[0], "merge left open on " + r.files().size()
+                        + " conflict(s) to resolve; from the Versioning page");
+                o.addProperty("ok", true);
+                o.addProperty("changed", false);
+                o.addProperty("merging", true);
+                o.addProperty("message", r.note());
+                JsonArray conflicts = new JsonArray();
+                r.files().forEach(conflicts::add);
+                o.add("conflicts", conflicts);
+                return o.toString();
+            }
             o.addProperty("ok", r.changed() || "up to date".equals(r.note()));
             o.addProperty("changed", r.changed());
             o.addProperty("message", r.changed() ? r.files().size() + " changed file(s)" : r.note());
@@ -1482,6 +1524,176 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
             o.addProperty("message", "Dropped the stash \"" + c.getShortMessage() + "\"");
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** The merge open in the picked repository, if any, and its files in conflict by resource. */
+    private Object handleConflicts(RequestContext req, HttpServletResponse resp) {
+        try {
+            RepoLocator.Repo repo = readRepo(req);
+            PageMerge.State st;
+            try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
+                st = PageMerge.state(git, repo);
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("merging", st.merging());
+            o.addProperty("theirs", st.theirs());
+            o.addProperty("message", st.message());
+            JsonArray arr = new JsonArray();
+            for (PageMerge.Group g : st.conflicts()) {
+                JsonObject go = new JsonObject();
+                go.addProperty("path", g.path());
+                JsonArray files = new JsonArray();
+                g.files().forEach(files::add);
+                go.add("files", files);
+                arr.add(go);
+            }
+            o.add("conflicts", arr);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /**
+     * One file in conflict: base, ours and theirs from the index, the working tree's text (with the
+     * conflict markers) to edit; a Perspective view also gets base→ours and base→theirs by component.
+     */
+    private Object handleConflictFile(RequestContext req, HttpServletResponse resp) {
+        try {
+            RepoLocator.Repo repo = readRepo(req);
+            String path = req.getParameter("path");
+            PageMerge.Sides sd;
+            try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
+                sd = PageMerge.sides(git, repo, path);
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("path", path);
+            o.addProperty("binary", sd.binary());
+            o.addProperty("base", sd.base());
+            o.addProperty("ours", sd.ours());
+            o.addProperty("theirs", sd.theirs());
+            o.addProperty("merged", sd.merged());
+            if (!sd.binary() && ViewDiff.isView(path)) {
+                List<ViewDiff.Component> ours = ViewDiff.compare(nz(sd.base()), nz(sd.ours()));
+                List<ViewDiff.Component> theirs = ViewDiff.compare(nz(sd.base()), nz(sd.theirs()));
+                if (ours != null) {
+                    o.add("oursComponents", ViewDiff.toJson(ours));
+                }
+                if (theirs != null) {
+                    o.add("theirsComponents", ViewDiff.toJson(theirs));
+                }
+            }
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
+    /** Resolves files in conflict to ours, theirs or a merged text, and stages them. The Commits policy field. */
+    private Object handleResolveConflict(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
+            RefTarget t = refTarget(body);
+            List<String> paths = new ArrayList<>();
+            if (body.has("paths") && body.get("paths").isJsonArray()) {
+                body.getAsJsonArray("paths").forEach(e -> paths.add(e.getAsString()));
+            } else if (optString(body, "path") != null) {
+                paths.add(optString(body, "path"));
+            }
+            String take = optString(body, "take");
+            String content = body.has("content") && !body.get("content").isJsonNull()
+                    ? body.get("content").getAsString() : null;
+            List<String> done;
+            String branch;
+            String head;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    done = PageMerge.resolve(git, t.repo(), paths, take, content);
+                    branch = git.getRepository().getBranch();
+                    head = git.getRepository().resolve("HEAD").name();
+                }
+            }
+            GitAudit.record(GitAudit.RESOLVE, who, t.project(), branch, head, "took " + take + " for "
+                    + String.join(", ", done) + "; from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("message", "Resolved " + done.size() + " file(s) with " + ("merged".equals(take)
+                    ? "your edit" : take));
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** The merge commit, as the signed-in user, once nothing is in conflict; the gateway loads the result. */
+    private Object handleMergeFinish(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
+            RefTarget t = refTarget(body);
+            PageMerge.Finished f;
+            String branch;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    f = PageMerge.finish(git, who, GitManager.resolveUserEmail(who));
+                    branch = git.getRepository().getBranch();
+                }
+            }
+            loadChanged(t, f.changed());
+            GitEvent.Builder ev = GitEvent.of(GitEvent.COMMIT).user(who).branch(branch).commit(f.commit().name())
+                    .message(f.commit().getShortMessage()).files(f.changed());
+            GitEvents.fire((t.project() == null ? ev.config() : ev.project(t.project())).success());
+            GitAudit.record(GitAudit.MERGE_FINISH, who, t.project(), branch, f.commit().name(), "merge commit over "
+                    + f.before().name() + ", " + f.changed().size() + " file(s) changed; from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("sha", f.commit().name());
+            o.addProperty("message", "Merged as " + f.commit().abbreviate(7).name());
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Puts the repository back as it was before the merge, keeping its state in a backup ref. Reset and undo policy. */
+    private Object handleMergeAbort(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.RESET_UNDO);
+            RefTarget t = refTarget(body);
+            if (t.project() == null || t.repo().scoped()) {
+                ConfigAutoCommitter.hold(STASH_HOLD_MS);
+            }
+            PageMerge.Aborted a;
+            String branch;
+            String head;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    a = PageMerge.abort(git, who);
+                    branch = git.getRepository().getBranch();
+                    head = git.getRepository().resolve("HEAD").name();
+                }
+            }
+            loadChanged(t, a.changed());
+            GitAudit.record(GitAudit.MERGE_ABORT, who, t.project(), branch, head, "aborted the merge, "
+                    + a.changed().size() + " file(s) put back; backup " + a.backup() + "; from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("backup", a.backup());
+            o.addProperty("message", "Merge aborted; the files are as before it. The merge's state is kept in "
+                    + a.backup());
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);
@@ -3517,6 +3729,11 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         // A raw JGit failure in plain words, the original kept for the page's console.
         String plain = m.contains(PullGuard.DETAILS) ? null : PullGuard.plainOrNull(e);
         o.addProperty("error", plain == null ? m : plain + PullGuard.DETAILS + m);
+        if (e instanceof Refusal rf && !rf.conflicts().isEmpty()) {
+            JsonArray conflicts = new JsonArray();
+            rf.conflicts().forEach(conflicts::add);
+            o.add("conflicts", conflicts);
+        }
         return o.toString();
     }
 

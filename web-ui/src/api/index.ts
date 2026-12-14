@@ -58,6 +58,7 @@ const baseApi = createApi({
     "branches",
     "prs",
     "uncommitted",
+    "conflicts",
   ],
   endpoints: () => ({}),
   keepUnusedDataFor: 0,

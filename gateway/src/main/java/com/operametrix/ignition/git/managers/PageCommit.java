@@ -62,7 +62,7 @@ public final class PageCommit {
     }
 
     /** The resource folder a changed file belongs to (one with a resource.json, here or at HEAD), else the file. */
-    private static String resourceOf(Repository r, RepoLocator.Repo repo, String file) throws IOException {
+    static String resourceOf(Repository r, RepoLocator.Repo repo, String file) throws IOException {
         int i = file.lastIndexOf('/');
         if (i < 0) {
             return file;
@@ -127,6 +127,10 @@ public final class PageCommit {
         }
         ProjectScope.requireNoNestedRepo(repo);
         Repository r = git.getRepository();
+        if (PageMerge.merging(r)) {
+            // A commit now would take the merge's index with it, conflicts resolved or not.
+            throw new Refusal("A merge is in progress: resolve its conflicts and Finish merge, or Abort merge, first.");
+        }
         Set<String> listed = new HashSet<>();
         for (Change c : changes(git, repo)) {
             listed.add(c.path());

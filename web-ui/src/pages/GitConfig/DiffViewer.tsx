@@ -7,6 +7,8 @@ interface Props {
   oldText: string;
   newText: string;
   components?: ViewComponentChange[];
+  // Drawn only this way, with no Split / Inline switch (a narrow pane).
+  fixedMode?: Mode;
 }
 
 type Mode = "split" | "inline";
@@ -161,8 +163,15 @@ const ComponentChanges = ({ list }: { list: ViewComponentChange[] }) => (
 );
 
 // A file's old vs new content at a commit, side by side or as one column, with line numbers.
-const DiffViewer = ({ path, oldText, newText, components }: Props) => {
-  const [mode, setMode] = useState<Mode>(readMode);
+const DiffViewer = ({
+  path,
+  oldText,
+  newText,
+  components,
+  fixedMode,
+}: Props) => {
+  const [chosen, setMode] = useState<Mode>(readMode);
+  const mode = fixedMode ?? chosen;
   const ops = useMemo(
     () => lineDiff(lines(oldText), lines(newText)),
     [oldText, newText],
@@ -204,22 +213,24 @@ const DiffViewer = ({ path, oldText, newText, components }: Props) => {
     <div className="gitcfg-diff" data-mode={mode}>
       <div className="gitcfg-diff-title">
         <span>{path}</span>
-        <span
-          className="gitcfg-diff-modes"
-          role="group"
-          aria-label="Diff layout"
-        >
-          {(["split", "inline"] as Mode[]).map((m) => (
-            <button
-              key={m}
-              type="button"
-              aria-pressed={mode === m}
-              onClick={() => pick(m)}
-            >
-              {m === "split" ? "Split" : "Inline"}
-            </button>
-          ))}
-        </span>
+        {fixedMode ? null : (
+          <span
+            className="gitcfg-diff-modes"
+            role="group"
+            aria-label="Diff layout"
+          >
+            {(["split", "inline"] as Mode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={mode === m}
+                onClick={() => pick(m)}
+              >
+                {m === "split" ? "Split" : "Inline"}
+              </button>
+            ))}
+          </span>
+        )}
       </div>
       {components ? <ComponentChanges list={components} /> : null}
       <div className={`gitcfg-diff-rows ${mode}`}>

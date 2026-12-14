@@ -229,6 +229,8 @@ async function commitRoutes(rel, pre, dir, body, tag) {
   const exists = (x) => dexec(`test -e ${DATA}/${relp}${R(x)} && echo y || echo n`) === 'y';
   const json = pre ? 'project.json' : rel === '.' ? cgit(rel, "ls-files 'config/*resource.json' | head -1") : 'project.json';
   const base = head();
+  // Config files stay uncommitted for a while here: hold the auto-commit, as the page's panel does.
+  if (!body.project) await api('POST', '/commit-hold', { repo: 'config' });
   put('resA/resource.json', '{"scope":"A","version":1,"restricted":false,"overridable":true,"files":["code.py"],"attributes":{}}\n');
   put('resA/code.py', 'x = 1\n');
   put('b.txt', 'b\n');
@@ -621,6 +623,7 @@ async function sep1() {
       `no session/no CSRF ${JSON.stringify(got)}; policy ${lock.status} → ${JSON.stringify(pol)}; refs ${JSON.stringify(refs)}`);
   });
   await projectRemote();
+  await conflictsSeparate();
   await check('history, commit-files and file-diff take ?project= (Separate)', async () => {
     const h = (await api('GET', '/history?project=Example_B&skip=0&limit=5')).json.commits || [];
     const f = (await api('GET', `/commit-files?project=Example_B&hash=${ls.b}`)).json;
@@ -1386,6 +1389,132 @@ async function projectRemote() {
   });
 }
 
+// ── merge conflicts (the Graph tab's conflict view) ──
+// A file of a project as the running gateway has it loaded (the platform's project export), or null.
+async function gwFile(project, rel) {
+  const r = await ctx.request.get(`${GW}/data/api/v1/projects/export/${project}`, { failOnStatusCode: false, timeout: 60000 });
+  if (r.status() !== 200) return null;
+  const f = path.join(E.STATE_DIR, 'export.zip');
+  fs.writeFileSync(f, await r.body());
+  const out = spawnSync('unzip', ['-p', f, rel], { encoding: 'utf8' });
+  return out.status === 0 ? out.stdout : null;
+}
+const b64 = (text) => Buffer.from(text).toString('base64');
+// Writes files (path → text) in a repository of the container and commits them, in one shell, so the
+// config auto-commit's sweep cannot take them in between. rel is the repository's folder.
+function commitFiles(rel, files, msg) {
+  const relp = rel === '.' ? '' : `${rel}/`;
+  const writes = Object.entries(files).map(([f, t]) => `mkdir -p $(dirname ${DATA}/${relp}${f}) && echo ${b64(t)} | base64 -d > ${DATA}/${relp}${f}`).join(' && ');
+  const names = Object.keys(files).join(' ');
+  rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c "${writes} && cd ${DATA}/${relp} && git -c safe.directory='*' add ${names} && git -c safe.directory='*' -c user.name=regtest -c user.email=regtest@example.com commit -q -m '${msg}' -- ${names}"`);
+  return cgit(rel, 'rev-parse HEAD');
+}
+// The same files written in a clone of a bare repository on the git server, committed and pushed.
+const remoteFiles = (server, repo, files, msg) => remoteCommit(server, repo,
+  Object.entries(files).map(([f, t]) => `mkdir -p $(dirname ${f}) && echo ${b64(t)} | base64 -d > ${f}`).join(' && ')
+  + ` && git add -A && git commit -qm "${msg}"`);
+// A Perspective view's JSON with its Title label's text set.
+const viewText = (json, text) => { const v = JSON.parse(json); v.root.children[0].props.text = text; return JSON.stringify(v, null, 2) + '\n'; };
+const parentsOf = (rel, ref = 'HEAD') => cgit(rel, `rev-list --parents -n1 ${ref}`).split(' ').slice(1);
+
+async function conflictsSeparate() {
+  const R = 'projects/Example_A';
+  const A = { project: 'Example_A' };
+  const T = Date.now().toString(36).slice(-5);
+  const MF = `mf-${T}.txt`;
+  await check('pull and resolve conflicts on a project (Separate): a plain Pull refuses naming the files; with resolve the merge stays open, listed by resource with base, ours and theirs (a view by component); theirs, a merged text and ours resolve it; Finish makes the merge commit as the signed-in user and the gateway loads it', async () => {
+    const view0 = cgit(R, `show HEAD:${VIEW}`);
+    const code0 = cgit(R, `show HEAD:${CODE}`) + '\n';
+    const was = JSON.parse(view0).root.children[0].props.text;
+    const tip = remoteFiles('dev', 'example-a', { [VIEW]: viewText(view0, `theirs ${T}`), [CODE]: code0 + `# theirs ${T}\n`, [MF]: 'theirs\n' }, `theirs ${T}`);
+    const ours = commitFiles(R, { [VIEW]: viewText(view0, `ours ${T}`), [CODE]: code0 + `# ours ${T}\n`, [MF]: 'ours\n' }, `ours ${T}`);
+    const plain = await api('POST', '/project-pull', A);
+    const plainLeft = { head: cgit(R, 'rev-parse HEAD') === ours, merge: refAt(R, 'MERGE_HEAD'), st: cgit(R, 'status --porcelain') };
+    const p = await api('POST', '/project-pull', { ...A, resolve: true });
+    const open = { merge: refAt(R, 'MERGE_HEAD'), head: cgit(R, 'rev-parse HEAD') === ours };
+    const c = (await api('GET', '/conflicts?project=Example_A')).json;
+    const groups = (c.conflicts || []).map((g) => `${g.path}:${g.files.join('+')}`).join(',');
+    const v = (await api('GET', `/conflict-file?project=Example_A&path=${q(VIEW)}`)).json;
+    const m = (await api('GET', `/conflict-file?project=Example_A&path=${q(MF)}`)).json;
+    const vt = (j) => j && JSON.parse(j).root.children[0].props.text;
+    const comp = (list) => JSON.stringify((list || []).map((x) => [x.path, x.change, x.values.map((y) => `${y.key}=${y.new}`).join(';')]));
+    const commitIn = await api('POST', '/commit-changes', { ...A, paths: [MF], message: 'during merge' });
+    const early = await api('POST', '/merge-finish', A);
+    const notIn = await api('POST', '/resolve-conflict', { ...A, paths: ['project.json'], take: 'ours' });
+    const markers = await api('POST', '/resolve-conflict', { ...A, paths: [CODE], take: 'merged', content: code0 + '<<<<<<< HEAD\n' });
+    const r1 = await api('POST', '/resolve-conflict', { ...A, paths: [VIEW], take: 'theirs' });
+    const r2 = await api('POST', '/resolve-conflict', { ...A, paths: [CODE], take: 'merged', content: code0 + `# merged ${T}\n` });
+    const after2 = ((await api('GET', '/conflicts?project=Example_A')).json.conflicts || []).map((g) => g.path).join(',');
+    const r3 = await api('POST', '/resolve-conflict', { ...A, paths: [MF], take: 'ours' });
+    const f = await api('POST', '/merge-finish', A);
+    const head = cgit(R, 'rev-parse HEAD');
+    const done = { parents: parentsOf(R).join(',') === `${ours},${tip}`, sha: f.json.sha === head, meta: cgit(R, "log -1 --format='%an|%s'"),
+      view: vt(fileIn(`${R}/${VIEW}`)), code: fileIn(`${R}/${CODE}`).split('\n').includes(`# merged ${T}`) && !fileIn(`${R}/${CODE}`).split('\n').includes(`# ours ${T}`) && !fileIn(`${R}/${CODE}`).split('\n').includes(`# theirs ${T}`),
+      mf: fileIn(`${R}/${MF}`).trim(), merge: refAt(R, 'MERGE_HEAD'), st: cgit(R, `status --porcelain -- ${VIEW} ${CODE} ${MF}`) };
+    const loaded = await until(async () => vt(await gwFile('Example_A', VIEW)) === `theirs ${T}`
+      && ((await gwFile('Example_A', CODE)) || '').split('\n').includes(`# merged ${T}`), 30000);
+    const back = await api('POST', '/project-push', A);
+    return pass(plain.status === 409 && /the merge conflicts in/.test(plain.json.error || '') && JSON.stringify(plain.json.conflicts) === JSON.stringify([CODE, VIEW, MF].sort())
+      && plainLeft.head && plainLeft.merge === '' && plainLeft.st === ''
+      && ok(p) && p.json.merging === true && (p.json.conflicts || []).length === 3 && open.merge === tip && open.head
+      && c.merging && c.theirs === tip && groups === [`com.inductiveautomation.perspective/views/Main:${VIEW}`, `ignition/script-python/util:${CODE}`, `${MF}:${MF}`].sort().join(',')
+      && vt(v.base) === was && vt(v.ours) === `ours ${T}` && vt(v.theirs) === `theirs ${T}` && /<<<<<<</.test(v.merged || '') && v.binary === false
+      && comp(v.oursComponents) === JSON.stringify([['root/Title', 'changed', `props.text=ours ${T}`]])
+      && comp(v.theirsComponents) === JSON.stringify([['root/Title', 'changed', `props.text=theirs ${T}`]])
+      && m.base === null && m.ours === 'ours\n' && m.theirs === 'theirs\n'
+      && commitIn.status === 409 && /merge is in progress/.test(commitIn.json.error || '') && early.status === 409 && /still in conflict/.test(early.json.error || '')
+      && notIn.status === 409 && markers.status === 409 && /conflict markers/.test(markers.json.error || '')
+      && ok(r1) && ok(r2) && after2 === MF && ok(r3) && ok(f)
+      && done.parents && done.sha && done.meta === `admin|Merge origin/main` && done.view === `theirs ${T}` && done.code && done.mf === 'ours' && done.merge === '' && done.st === ''
+      && loaded && ok(back),
+    `plain ${plain.status} ${plain.text.slice(0, 200)} left ${JSON.stringify(plainLeft)}; resolve-pull ${p.status} ${p.text.slice(0, 160)} ${JSON.stringify(open)} want ${tip}; groups ${groups}; view ${vt(v.base)}/${vt(v.ours)}/${vt(v.theirs)} ours ${comp(v.oursComponents)} theirs ${comp(v.theirsComponents)}; mf ${JSON.stringify([m.base, m.ours, m.theirs])}; commit during ${commitIn.status} early finish ${early.status} not-in ${notIn.status} markers ${markers.status}; resolves ${r1.status} ${r2.status} ${r3.status} left after two ${after2}; finish ${f.status} ${f.text.slice(0, 120)} ${JSON.stringify(done)}; loaded ${!!loaded}; push ${back.status}`);
+  });
+  let open = null;
+  await check('conflict routes refuse no session, no CSRF token; resolve and Finish with Commits off, Abort with Reset and undo off; nothing changes', async () => {
+    const code0 = cgit(R, `show HEAD:${CODE}`) + '\n';
+    const tip = remoteFiles('dev', 'example-a', { [CODE]: code0 + `# theirs2 ${T}\n`, [`in-${T}.txt`]: 'incoming\n' }, `theirs2 ${T}`);
+    const ours = commitFiles(R, { [CODE]: code0 + `# ours2 ${T}\n` }, `ours2 ${T}`);
+    const p = await api('POST', '/project-pull', { ...A, resolve: true });
+    open = { tip, ours, code0 };
+    const routes = [['/resolve-conflict', { ...A, paths: [CODE], take: 'theirs' }], ['/merge-finish', A], ['/merge-abort', A]];
+    const got = [];
+    for (const [r, b] of routes) {
+      const anon = spawnSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', 'POST', '-H', 'Content-Type: application/json', '-d', JSON.stringify(b), `${GW}/data/git-config${r}`], { encoding: 'utf8' }).stdout;
+      const nocsrf = await ctx.request.fetch(`${GW}/data/git-config${r}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(b), failOnStatusCode: false });
+      got.push([r, +anon, nocsrf.status()]);
+    }
+    await api('POST', '/policy', { ...OPEN_POLICY, designerCommit: false });
+    const pol = [];
+    for (const [r, b] of routes.slice(0, 2)) { const x = await api('POST', r, b); pol.push([r, x.status, x.json.error]); }
+    await api('POST', '/policy', { ...OPEN_POLICY, resetUndo: false });
+    const ab = await api('POST', '/merge-abort', A);
+    await api('POST', '/policy', OPEN_POLICY);
+    const still = { merge: refAt(R, 'MERGE_HEAD'), head: cgit(R, 'rev-parse HEAD'), conflicted: cgit(R, 'diff --name-only --diff-filter=U') };
+    return pass(ok(p) && p.json.merging && got.every(([, a, n]) => a >= 400 && n >= 400)
+      && pol.every(([, st, e]) => st === 403 && /^Commits are off/.test(e || '')) && ab.status === 403 && /^Reset, discard and undo are off/.test(ab.json.error || '')
+      && still.merge === tip && still.head === ours && still.conflicted === CODE,
+    `pull ${p.status} ${p.text.slice(0, 120)}; no session/no CSRF ${JSON.stringify(got)}; commits off ${JSON.stringify(pol)}; abort with reset off ${ab.status} ${ab.json.error}; still ${JSON.stringify(still)}`);
+  });
+  await check('Abort merge on a project (Separate) puts HEAD and every file back as before the pull, keeps the resolutions in a backup ref, and the gateway keeps its own version', async () => {
+    if (!open) throw new Error('no open merge from the check before');
+    const r = await api('POST', '/resolve-conflict', { ...A, paths: [CODE], take: 'theirs' });
+    const resolved = /# theirs2 /.test(fileIn(`${R}/${CODE}`));
+    const before = backups(R);
+    const a = await api('POST', '/merge-abort', A);
+    const made = backups(R).filter((x) => !before.includes(x));
+    const out = { head: cgit(R, 'rev-parse HEAD') === open.ours, merge: refAt(R, 'MERGE_HEAD'), code: /# ours2 /.test(fileIn(`${R}/${CODE}`)) && !/# theirs2 /.test(fileIn(`${R}/${CODE}`)),
+      incoming: dexec(`test -e ${DATA}/${R}/in-${T}.txt && echo y || echo n`), st: cgit(R, `status --porcelain -- ${CODE} in-${T}.txt`), made: made.length, said: a.json.backup === made[0],
+      kept: made[0] ? /# theirs2 /.test(cgit(R, `show ${made[0]}:${CODE}`)) : false, merging: (await api('GET', '/conflicts?project=Example_A')).json.merging };
+    const gw = await until(async () => /# ours2 /.test((await gwFile('Example_A', CODE)) || ''), 30000);
+    // Back level with the remote for the checks after these.
+    cgit(R, 'reset -q --hard origin/main');
+    await scanProjects();
+    return pass(ok(r) && resolved && ok(a) && out.head && out.merge === '' && out.code && out.incoming === 'n' && out.st === '' && out.made === 1 && out.said && out.kept
+      && out.merging === false && gw,
+    `resolve ${r.status} on disk=${resolved}; abort ${a.status} ${a.text.slice(0, 160)}; ${JSON.stringify(out)}; gateway has ours2=${!!gw}`);
+  });
+}
+
 // A second gateway user, a copy of admin with its password, signed in in a context of its own.
 const OTHER = 'regtest-op';
 let otherSession;
@@ -1669,6 +1798,55 @@ async function comb() {
     const p = await api('POST', '/push', {});
     return pass(ok(p) && p.json.to === 'main' && bareRev('dev', 'gateway', 'main') === cgit('.', 'rev-parse HEAD'), `${p.status} ${p.text.slice(0, 200)}`);
   });
+  // Example_A's script as Combined found it; put back after these checks, so the switch back to
+  // Separate brings no change of it to merge with the remote's later edit.
+  const combCode = cgit('.', `show HEAD:projects/Example_A/${CODE}`) + '\n';
+  await check('pull and resolve conflicts with a project in Combined: the project view lists a config file in conflict with a leading /, resolves it and nothing else outside; Finish as the signed-in user, the gateway loads the project', async () => {
+    const T = Date.now().toString(36).slice(-5);
+    const PC = `projects/Example_A/${CODE}`;
+    const CC = `config/regtest-cc-${T}.txt`;
+    await until(async () => cgit('.', 'status --porcelain') === '', 40000, 1000);
+    const code0 = cgit('.', `show HEAD:${PC}`) + '\n';
+    const tip = remoteFiles('dev', 'gateway', { [PC]: code0 + `# theirs ${T}\n`, [CC]: 'theirs\n' }, `comb theirs ${T}`);
+    const ours = commitFiles('.', { [PC]: code0 + `# ours ${T}\n`, [CC]: 'ours\n' }, `comb ours ${T}`);
+    await api('POST', '/config-fetch', {});
+    const p = await api('POST', '/config-pull', { resolve: true });
+    const groups = ((await api('GET', '/conflicts?project=Example_A')).json.conflicts || []).map((g) => `${g.path}:${g.files.join('+')}`).join(',');
+    const outside = await api('POST', '/resolve-conflict', { project: 'Example_A', paths: ['/config/regtest-none.txt'], take: 'ours' });
+    const r1 = await api('POST', '/resolve-conflict', { project: 'Example_A', paths: [`/${CC}`], take: 'theirs' });
+    const r2 = await api('POST', '/resolve-conflict', { project: 'Example_A', paths: [CODE], take: 'merged', content: code0 + `# merged ${T}\n` });
+    const f = await api('POST', '/merge-finish', { project: 'Example_A' });
+    const m = cgit('.', 'rev-parse HEAD');
+    const done = { parents: parentsOf('.', m).join(',') === `${ours},${tip}`, meta: cgit('.', `log -1 --format='%an|%s' ${m}`), cc: fileIn(CC).trim(),
+      code: fileIn(PC).split('\n').includes(`# merged ${T}`), merge: refAt('.', 'MERGE_HEAD') };
+    const loaded = await until(async () => ((await gwFile('Example_A', CODE)) || '').split('\n').includes(`# merged ${T}`), 30000);
+    const pushed = await api('POST', '/push', {});
+    return pass(ok(p) && p.json.merging && groups === [`/${CC}:/${CC}`, `ignition/script-python/util:${CODE}`].join(',')
+      && outside.status === 400 && ok(r1) && ok(r2) && ok(f) && done.parents && done.meta === 'admin|Merge origin/main' && done.cc === 'theirs' && done.code
+      && done.merge === '' && loaded && ok(pushed),
+    `pull ${p.status} ${p.text.slice(0, 160)}; groups ${groups}; outside ${outside.status} ${outside.json.error}; resolves ${r1.status} ${r2.status}; finish ${f.status} ${f.text.slice(0, 120)} ${JSON.stringify(done)}; loaded ${!!loaded}; push ${pushed.status}`);
+  });
+  await check('Abort merge with a project in Combined puts the gateway repository\'s HEAD and files back and keeps the merge in a backup ref', async () => {
+    const T = Date.now().toString(36).slice(-5);
+    const PC = `projects/Example_A/${CODE}`;
+    await until(async () => cgit('.', 'status --porcelain') === '', 40000, 1000);
+    const code0 = cgit('.', `show HEAD:${PC}`) + '\n';
+    remoteFiles('dev', 'gateway', { [PC]: code0 + `# theirs ${T}\n`, [`projects/Example_A/in-${T}.txt`]: 'in\n' }, `comb theirs2 ${T}`);
+    const ours = commitFiles('.', { [PC]: code0 + `# ours ${T}\n` }, `comb ours2 ${T}`);
+    await api('POST', '/config-fetch', {});
+    const p = await api('POST', '/config-pull', { resolve: true });
+    const a = await api('POST', '/merge-abort', { project: 'Example_A' });
+    const out = { head: cgit('.', 'rev-parse HEAD') === ours, merge: refAt('.', 'MERGE_HEAD'), code: fileIn(PC).split('\n').includes(`# ours ${T}`) && !fileIn(PC).split('\n').includes(`# theirs ${T}`),
+      incoming: dexec(`test -e ${DATA}/projects/Example_A/in-${T}.txt && echo y || echo n`), st: cgit('.', `status --porcelain -- ${PC} projects/Example_A/in-${T}.txt`),
+      kept: a.json.backup ? /<<<<<<</.test(cgit('.', `show ${a.json.backup}:${PC}`)) : false, mid: (await api('GET', '/status')).json.midOperation || null };
+    // Back level with the remote for the checks after these.
+    cgit('.', 'reset -q --hard origin/main');
+    commitFiles('.', { [PC]: combCode }, `comb put back ${T}`);
+    await api('POST', '/push', {});
+    await scanProjects();
+    return pass(ok(p) && p.json.merging && ok(a) && out.head && out.merge === '' && out.code && out.incoming === 'n' && out.st === '' && out.kept && !out.mid,
+      `pull ${p.status} ${p.text.slice(0, 120)}; abort ${a.status} ${a.text.slice(0, 160)}; ${JSON.stringify(out)}`);
+  });
   await check('project-fetch, -pull and -push in Combined refuse, naming the gateway repository; nothing moves', async () => {
     const refs = () => rsh(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname) %(objectname)'`) + rsh(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname) %(objectname)'`);
     const before = refs();
@@ -1861,6 +2039,49 @@ async function sep3() {
     const pl = await api('POST', '/config-pull', {});
     return pass(ok(f) && f.json.behind === 1 && !f.json.unrelated && ok(pl) && pl.json.changed && fileIn('config/regtest-pulled.md').includes('pulled'),
       `fetch ${f.text.slice(0, 120)}; pull ${pl.text.slice(0, 160)}`);
+  });
+  await check('pull and resolve conflicts on the gateway config repository: a plain Pull refuses with the files; with resolve the merge stays open; once resolved the auto-commit still commits nothing until Finish, which makes the merge commit, the gateway reloads the holiday, and the sweep then commits the waiting file', async () => {
+    const T = Date.now().toString(36).slice(-5);
+    const name = `regmerge-${T}`;
+    const HP = `config/resources/core/ignition/holiday/${name}`;
+    const MC = `config/regtest-mc-${T}.txt`;
+    const MID = `config/regtest-mid-${T}.txt`;
+    const c = await plat('POST', '/resources/ignition/holiday', [{ name, enabled: true, config: { date: '2026-12-25T00:00:00Z', repeatAnnually: true } }]);
+    const committed = await until(async () => cgit('.', `ls-files ${HP}/config.json`) !== '' && cgit('.', `status --porcelain -- ${HP}`) === '', 40000, 1000);
+    const pushed = await api('POST', '/push', {});
+    const cfg0 = cgit('.', `show HEAD:${HP}/config.json`);
+    const date = (d) => cfg0.replace(/2026-12-25/, d);
+    const tip = remoteFiles('dev', 'gateway', { [`${HP}/config.json`]: date('2026-12-01'), [MC]: 'theirs\n' }, `theirs ${T}`);
+    const ours = commitFiles('.', { [`${HP}/config.json`]: date('2026-12-02'), [MC]: 'ours\n' }, `ours ${T}`);
+    await api('POST', '/config-fetch', {});
+    const plain = await api('POST', '/config-pull', {});
+    const plainLeft = { head: cgit('.', 'rev-parse HEAD') === ours, merge: refAt('.', 'MERGE_HEAD') };
+    const p = await api('POST', '/config-pull', { resolve: true });
+    const mid = (await api('GET', '/status')).json.midOperation;
+    const groups = ((await api('GET', '/conflicts?repo=config')).json.conflicts || []).map((g) => `${g.path}:${g.files.join('+')}`).join(',');
+    const r1 = await api('POST', '/resolve-conflict', { repo: 'config', paths: [`${HP}/config.json`], take: 'theirs' });
+    const r2 = await api('POST', '/resolve-conflict', { repo: 'config', paths: [MC], take: 'merged', content: 'both\n' });
+    // Everything resolved: a commit now would complete the merge. The pull's own hold (30 s) and the
+    // 15 s sweep both run out before this looks again.
+    asGw(`echo waiting > ${DATA}/${MID}`);
+    await sleep(52000);
+    const held = { head: cgit('.', 'rev-parse HEAD') === ours, merge: refAt('.', 'MERGE_HEAD') === tip, mid: cgit('.', `status --porcelain -- ${MID}`) };
+    const f = await api('POST', '/merge-finish', { repo: 'config' });
+    const m = cgit('.', 'rev-parse HEAD');
+    const done = { parents: parentsOf('.', m).join(',') === `${ours},${tip}`, meta: cgit('.', `log -1 --format='%an|%s' ${m}`),
+      files: cgit('.', `diff --name-only ${ours} ${m}`).split('\n').sort().join(','), mc: fileIn(MC).trim(), cfg: /2026-12-01/.test(fileIn(`${HP}/config.json`)) };
+    const reloaded = await until(async () => /2026-12-01/.test(JSON.stringify((await plat('GET', `/resources/find/ignition/holiday/${name}`)).json)), 30000, 1000);
+    const swept = await until(async () => cgit('.', `ls-files ${MID}`) !== '' && cgit('.', 'rev-parse HEAD') !== m, 60000, 1000);
+    asGw(`rm -rf ${DATA}/${HP} ${DATA}/${MID} ${DATA}/${MC}`);
+    await plat('POST', '/scan/config');
+    await until(async () => cgit('.', `status --porcelain -- ${HP} ${MID} ${MC}`) === '', 40000, 1000);
+    await api('POST', '/push', {});
+    return pass(ok(c) && committed && ok(pushed) && plain.status === 409 && JSON.stringify(plain.json.conflicts) === JSON.stringify([`${HP}/config.json`, MC].sort())
+      && plainLeft.head && plainLeft.merge === '' && ok(p) && p.json.merging && /merge is in progress/.test(mid || '')
+      && groups === [`${HP}:${HP}/config.json`, `${MC}:${MC}`].sort().join(',') && ok(r1) && ok(r2)
+      && held.head && held.merge && held.mid === `?? ${MID}` && ok(f) && done.parents && done.meta === 'admin|Merge origin/main'
+      && done.files === [`${HP}/config.json`, MC].sort().join(',') && done.mc === 'both' && done.cfg && reloaded && swept,
+    `holiday ${c.status} committed=${!!committed} push ${pushed.status}; plain ${plain.status} ${plain.text.slice(0, 200)} ${JSON.stringify(plainLeft)}; pull ${p.status} ${p.text.slice(0, 120)} mid="${mid}"; groups ${groups}; resolves ${r1.status} ${r2.status}; held ${JSON.stringify(held)}; finish ${f.status} ${f.text.slice(0, 120)} ${JSON.stringify(done)}; reloaded ${!!reloaded}; swept after ${!!swept}`);
   });
   await check('Update from main: merge commit, up to date, conflict undone; Delete refuses unpushed work', async () => {
     remoteCommit('dev', 'gateway', 'git checkout -qb task-x && echo x > config/regtest-x.md && git add -A && git commit -qm "task x"');
@@ -2147,6 +2368,34 @@ async function audit() {
       && one('git stash pop', /popped "On main: aud one", 1 file\(s\); from the Versioning page/) && one('git stash apply', /applied "On main: aud two", 1 file\(s\)/)
       && one('git stash drop', /dropped "On main: aud two"/),
     `${s.status} ${p.status} ${s2.status} ${a.status} ${d.status}; rows ${JSON.stringify(rows).slice(0, 700)}`);
+  });
+  await check('conflict resolve, merge finish and merge abort from the page write one row each', async () => {
+    const R = 'projects/Example_B';
+    const B = { project: 'Example_B' };
+    const merge = (side) => rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com -C ${DATA}/${R} merge -q ${side}`, { allowFail: true });
+    const conflict = (n) => {
+      const main = cgit(R, 'rev-parse --abbrev-ref HEAD');
+      cgit(R, `checkout -q -b aud-side-${n}`);
+      commitFiles(R, { [`aud-m${n}.txt`]: 'side\n' }, `aud side ${n}`);
+      cgit(R, `checkout -q ${main}`);
+      commitFiles(R, { [`aud-m${n}.txt`]: 'main\n' }, `aud main ${n}`);
+      merge(`aud-side-${n}`);
+      return refAt(R, 'MERGE_HEAD');
+    };
+    const m1 = conflict(1);
+    const t0 = gwNow();
+    const r = await api('POST', '/resolve-conflict', { ...B, paths: ['aud-m1.txt'], take: 'ours' });
+    const f = await api('POST', '/merge-finish', B);
+    const m2 = conflict(2);
+    const a = await api('POST', '/merge-abort', B);
+    cgit(R, 'branch -D aud-side-1 aud-side-2');
+    const rows = (await auditRows(t0)).map((i) => ({ action: i.action, actor: i.actor, text: `${i.actionTarget} ${i.actionValue}` }))
+      .filter((i) => /^Example_B /.test(i.text));
+    const one = (act, re) => { const x = rows.filter((i) => i.action === act); return x.length === 1 && x[0].actor === 'admin' && re.test(x[0].text); };
+    return pass(m1 && m2 && ok(r) && ok(f) && ok(a) && one('git conflict resolve', /took ours for aud-m1\.txt; from the Versioning page/)
+      && one('git merge finish', /merge commit over [0-9a-f]{40}, 0 file\(s\) changed; from the Versioning page/)
+      && one('git merge abort', /aborted the merge, 1 file\(s\) put back; backup refs\/gitcfg\/backup\/.*-merge-abort; from the Versioning page/),
+    `merges ${m1} ${m2}; ${r.status} ${f.status} ${a.status}; rows ${JSON.stringify(rows).slice(0, 700)}`);
   });
   await check('project added from repository writes one row', async () => {
     const r = await oneRow(gwNow(), 'git project added from repository', async () =>
@@ -2865,7 +3114,7 @@ async function scheduled() {
   dexec(`cp /tmp/older.gitignore ${DATA}/.gitignore && chown 2003:2003 ${DATA}/.gitignore && rm -f ${DATA}/${rootFile} ${DATA}/${offline} ${DATA}/config/regtest-sweep-${T}.txt`);
 }
 
-const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, CODE, api, plat, call, ok, check, pass, until, sleep, rsh, cgit,
+const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, CODE, VIEW, commitFiles, remoteFiles, viewText, parentsOf, api, plat, call, ok, check, pass, until, sleep, rsh, cgit,
   dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, ctx: () => ctx, setPhase: (p) => { phase = p; } });
 const designer = require('./designer.js')({ E, GW, SRV, BR, D, DATA, CODE, api, plat, call, ok, check, pass, until, sleep, rsh,
   cgit, dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, setPhase: (p) => { phase = p; } });

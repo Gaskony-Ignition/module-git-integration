@@ -695,8 +695,8 @@ public class DataDirGitManager {
         return switch (state) {
             case SAFE, BARE -> null;
             case MERGING, MERGING_RESOLVED -> "a merge is in progress in the gateway repository (a pull stopped"
-                    + " on conflicts). Resolve it in the Designer, or Abort the merge on the Versioning page,"
-                    + " first.";
+                    + " on conflicts). Resolve it on the Graph tab's Conflicts panel or in the Designer, or abort"
+                    + " the merge, first.";
             default -> "the gateway repository is in the middle of an operation (" + state.getDescription()
                     + "). Finish or abort it first.";
         };
@@ -1582,6 +1582,11 @@ public class DataDirGitManager {
      * unattended deliveries. Refuses with the files when anything is uncommitted.
      */
     public static PullResult pullConfig() {
+        return pullConfig(false);
+    }
+
+    /** {@code keepConflicts}: a merge that conflicts is left open for the Graph tab's conflict view. */
+    public static PullResult pullConfig(boolean keepConflicts) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
@@ -1595,7 +1600,7 @@ public class DataDirGitManager {
                 throw new RuntimeException(e);
             }
         }
-        return pullFromBranch(branch, false);
+        return pullFromBranch(branch, false, keepConflicts);
     }
 
     /** Where Join remote history leaves the branch's previous tip (this gateway's own history). */
@@ -2275,9 +2280,15 @@ public class DataDirGitManager {
 
     /** Outcome of one {@link #pullFromBranch} run. */
     /** {@code warn}: a refusal to show on the Logs tab as a warning, once per tip. */
-    public record PullResult(boolean changed, String commit, List<String> files, String note, boolean warn) {
+    /** {@code merging}: the merge stopped on conflicts and was left open ({@code files} are they). */
+    public record PullResult(boolean changed, String commit, List<String> files, String note, boolean warn,
+                             boolean merging) {
         public PullResult(boolean changed, String commit, List<String> files, String note) {
-            this(changed, commit, files, note, false);
+            this(changed, commit, files, note, false, false);
+        }
+
+        public PullResult(boolean changed, String commit, List<String> files, String note, boolean warn) {
+            this(changed, commit, files, note, warn, false);
         }
     }
 
@@ -2293,6 +2304,15 @@ public class DataDirGitManager {
 
     /** {@code delivery}: an unattended delivery, which "Only deliver commits merged on GitHub" applies to. */
     public static PullResult pullFromBranch(String branch, boolean delivery) {
+        return pullFromBranch(branch, delivery, false);
+    }
+
+    /**
+     * {@code keepConflicts}: a manual pull the person asked to resolve here; a merge that conflicts
+     * stays open (MERGE_HEAD, the conflicted files on disk), nothing is loaded into the gateway, and
+     * the auto-commit commits nothing until it is finished or aborted ({@link #midOperation}).
+     */
+    public static PullResult pullFromBranch(String branch, boolean delivery, boolean keepConflicts) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote is configured to pull from.");
@@ -2396,7 +2416,18 @@ public class DataDirGitManager {
                         if (!merge.getMergeStatus().isSuccessful()) {
                             // A merge that failed outright wrote nothing; only a conflict left files to undo.
                             if (merge.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {
+                                List<String> conflicts = new ArrayList<>(new java.util.TreeSet<>(
+                                        git.status().call().getConflicting()));
+                                if (keepConflicts && !delivery) {
+                                    return new PullResult(false, "", conflicts, "The merge of " + ORIGIN + "/" + branch
+                                            + " stopped on " + conflicts.size()
+                                            + " conflict(s); resolve them on the Graph tab.", false, true);
+                                }
                                 ProjectScope.abortMerge(git, tip, untracked);
+                                if (switchedFrom == null) {
+                                    throw new Refusal("Not pulled: the merge conflicts in " + String.join(", ", conflicts)
+                                            + ". Nothing was changed.", conflicts);
+                                }
                             }
                             // The checkout above already happened; say so rather than "nothing changed".
                             throw new RuntimeException("Pull failed: merge " + merge.getMergeStatus() + (switchedFrom == null

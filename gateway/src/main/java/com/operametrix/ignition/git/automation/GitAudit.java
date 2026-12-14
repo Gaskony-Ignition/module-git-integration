@@ -56,6 +56,9 @@ public final class GitAudit {
     public static final String STASH_POP = "git stash pop";
     public static final String STASH_APPLY = "git stash apply";
     public static final String STASH_DROP = "git stash drop";
+    public static final String RESOLVE = "git conflict resolve";
+    public static final String MERGE_FINISH = "git merge finish";
+    public static final String MERGE_ABORT = "git merge abort";
     public static final String REMOTE = "git remote change";
 
     /** The gateway repository, where an action has no project. */
