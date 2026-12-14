@@ -376,34 +376,38 @@ public final class PageReset {
 
     /** Writes each path as {@code commit} has it into the working tree, deleting it where the commit has none. */
     public static void putBack(Git git, ObjectId commit, List<String> paths) throws IOException {
+        try (RevWalk w = new RevWalk(git.getRepository())) {
+            putBackTree(git, w.parseCommit(commit).getTree(), paths);
+        }
+    }
+
+    /** As {@link #putBack}, from a tree. */
+    public static void putBackTree(Git git, ObjectId tree, List<String> paths) throws IOException {
         Repository r = git.getRepository();
         Path work = r.getWorkTree().toPath();
-        try (RevWalk w = new RevWalk(r)) {
-            var tree = w.parseCommit(commit).getTree();
-            for (String p : paths) {
-                Path f = work.resolve(SafePaths.repoPath(p)).normalize();
-                if (!f.startsWith(work)) {
-                    continue;
-                }
-                try (TreeWalk tw = TreeWalk.forPath(r, p, tree)) {
-                    if (tw == null || tw.getFileMode(0).getObjectType() != Constants.OBJ_BLOB) {
-                        Files.deleteIfExists(f);
-                        // A resource folder left empty would linger as a resource with no resource.json.
-                        for (Path d = f.getParent(); d != null && !d.equals(work); d = d.getParent()) {
-                            try (var ls = Files.list(d)) {
-                                if (ls.findAny().isPresent()) {
-                                    break;
-                                }
-                            } catch (IOException e) {
+        for (String p : paths) {
+            Path f = work.resolve(SafePaths.repoPath(p)).normalize();
+            if (!f.startsWith(work)) {
+                continue;
+            }
+            try (TreeWalk tw = TreeWalk.forPath(r, p, tree)) {
+                if (tw == null || tw.getFileMode(0).getObjectType() != Constants.OBJ_BLOB) {
+                    Files.deleteIfExists(f);
+                    // A resource folder left empty would linger as a resource with no resource.json.
+                    for (Path d = f.getParent(); d != null && !d.equals(work); d = d.getParent()) {
+                        try (var ls = Files.list(d)) {
+                            if (ls.findAny().isPresent()) {
                                 break;
                             }
-                            Files.deleteIfExists(d);
+                        } catch (IOException e) {
+                            break;
                         }
-                    } else {
-                        ObjectLoader l = r.open(tw.getObjectId(0));
-                        Files.createDirectories(f.getParent());
-                        Files.write(f, l.getBytes());
+                        Files.deleteIfExists(d);
                     }
+                } else {
+                    ObjectLoader l = r.open(tw.getObjectId(0));
+                    Files.createDirectories(f.getParent());
+                    Files.write(f, l.getBytes());
                 }
             }
         }

@@ -172,6 +172,9 @@ export interface Stash {
   sha: string;
   message: string;
   time: string;
+  files: number;
+  // Every file is in the picked project (or, for the gateway configuration, outside projects/).
+  inScope: boolean;
 }
 export interface ViewComponentChange {
   path: string;
@@ -802,6 +805,29 @@ export const gitConfigApi = baseApi.injectEndpoints({
         "projects",
       ],
     }),
+    stash: builder.mutation<
+      { ok: boolean; sha: string; files: number; message: string },
+      RepoArg & { message: string }
+    >({
+      query: ({ project, config, message }) => ({
+        url: `${BASE}/stash`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), message },
+      }),
+      invalidatesTags: ["uncommitted", "branches", "events", "projects"],
+    }),
+    // apply leaves the entry on the list, pop drops it after, drop only drops it.
+    stashAction: builder.mutation<
+      { ok: boolean; message: string },
+      RepoArg & { sha: string; action: "apply" | "pop" | "drop" }
+    >({
+      query: ({ project, config, sha, action }) => ({
+        url: `${BASE}/stash-${action}`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), sha },
+      }),
+      invalidatesTags: ["uncommitted", "branches", "events", "projects"],
+    }),
     setBranchPrune: builder.mutation<{ ok: boolean }, { on: boolean }>({
       query: (body) => ({ url: `${BASE}/branch-prune`, method: "POST", body }),
       invalidatesTags: ["branches", "remote"],
@@ -1431,6 +1457,8 @@ export const {
   useDiscardMutation,
   useGetUndoStateQuery,
   useUndoMutation,
+  useStashMutation,
+  useStashActionMutation,
   useSetBranchPruneMutation,
   useMatchRemoteMutation,
   useGetIgnoredChangesQuery,

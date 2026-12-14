@@ -78,6 +78,24 @@ upstream's; everything below is this fork.
   will do before it runs, and is off, saying why, once HEAD has moved since or the commit is on a
   remote. The last action is kept in `.git/gitcfg-last-action.json`.
 - Git policy **Reset and undo** (on by default): off refuses Reset, Discard and Undo.
+- **Stash…** and **Pop** beside Undo on the Graph tab. Stash saves the picked repository's
+  uncommitted changes (counted as the commit panel counts them, so Ignition's own rewrites of its
+  JSON stay out) with an optional message and puts those files back as committed; Pop puts the
+  newest stash that belongs to the picked repository back and takes it off the list. Each stash row
+  in the sidebar has **Actions**: Apply (the stash stays), Pop, and Drop… after a confirm. The
+  gateway loads the files that change, as after a Pull.
+  In Combined the gateway repository and its stash list are shared, so a stash holds only the
+  picked project's files (the gateway configuration's: everything outside `projects/`); another
+  project's uncommitted work is left where it is. An entry holding files outside the picked
+  repository is dimmed there, and its Apply, Pop and Drop are refused. An apply or pop that
+  conflicts with the branch, would overwrite an uncommitted change, or would recreate an untracked
+  file that exists again is refused with the reason on the page; nothing is written and the stash is
+  kept. Stash, Apply and Pop come under the policy's **Commits**, Drop under **Reset and undo**.
+  Undo takes back a stash (the changes come back, the entry goes) and a pop or apply (the files it
+  wrote go back to the commit; a popped stash goes back on the list), while those files are as it
+  left them. A stash or pop of the gateway configuration holds the config auto-commit while it runs.
+  Routes `POST /stash`, `/stash-apply`, `/stash-pop`, `/stash-drop`; `GET /stashes` carries `files`
+  and `inScope`. Audit rows `git stash`, `git stash pop`, `git stash apply`, `git stash drop`.
 - Routes `GET /reset-preview`, `/undo-state`; `POST /reset`, `/discard`, `/undo`. Audit rows
   `git reset`, `git discard`, `git undo`.
 - `GET /file-diff` carries `components` for a `view.json`.

@@ -2013,6 +2013,187 @@ with zipfile.ZipFile(out, 'w') as z:
         `${JSON.stringify(out)} kept (HEAD, files, tag)=${kept}`);
     });
 
+    // Stash and Pop beside Undo; a sidebar stash row's Actions menu.
+    const graphTools = () => pg.locator('.gitcfg-graph-search');
+    const stashMenu = () => pg.locator('ul.gitcfg-ctxmenu[role="menu"][aria-label="Stash actions"]');
+    const ST = `web-st-${RUN}`;
+    const stashRef = () => refAt(RA, 'refs/stash');
+    async function stashActions(message, item) {
+      const li = pg.locator('.gitcfg-side li[data-ref^="stash:"]').filter({ hasText: message }).first();
+      await li.waitFor({ timeout: 30000 });
+      await button('Actions', li).click();
+      if (item) await stashMenu().getByRole('menuitem', { name: item, exact: true }).click();
+    }
+    await check('Graph › toolbar Stash… with a message stashes the uncommitted change and puts the file back; the sidebar lists it; Pop puts it back and takes it off', async () => {
+      asGw(`mkdir -p ${DATA}/${RA}/${ST} && echo base > ${DATA}/${RA}/${ST}/f.txt`);
+      cgit(RA, `add ${ST}`);
+      cgit(RA, `commit -q -m "web stash base ${RUN}" --only ${ST}`);
+      asGw(`echo mine > ${DATA}/${RA}/${ST}/f.txt && echo new > ${DATA}/${RA}/${ST}/n.txt`);
+      const at = head(RA);
+      await graph(PA, at);
+      await panelRow(`${ST}/f.txt`).waitFor({ timeout: 30000 });
+      await button('Stash…', graphTools()).click();
+      const said = await modal().innerText();
+      await modal().getByLabel('Message (optional)').fill(`web stash ${RUN}`);
+      await confirm('Stash');
+      const stashed = await until(async () => stashRef() !== '', 30000, 500);
+      const after = { f: catIn(`${RA}/${ST}/f.txt`), n: onDisk(`${RA}/${ST}/n.txt`), list: cgit(RA, 'stash list') };
+      const listed = await until(async () => (await pg.locator('.gitcfg-side li[data-ref^="stash:"]').allInnerTexts()).join('|').includes(`On main: web stash ${RUN}`), 30000, 500);
+      await button('Pop', graphTools()).click();
+      const popped = await until(async () => stashRef() === '', 30000, 500);
+      const back = { f: catIn(`${RA}/${ST}/f.txt`), n: catIn(`${RA}/${ST}/n.txt`) };
+      const gone = await until(async () => (await pg.locator('.gitcfg-side li[data-ref^="stash:"]').count()) === 0, 30000, 500);
+      return pass(/Saves the 2 uncommitted change\(s\)/.test(said) && stashed && after.f === 'base' && !after.n && /On main: web stash /.test(after.list) && listed
+        && popped && back.f === 'mine' && back.n === 'new' && gone && head(RA) === at,
+      `confirm "${said.replace(/\n/g, ' ').slice(0, 200)}"; stashed=${!!stashed} after ${JSON.stringify(after)} listed=${!!listed}; popped=${!!popped} back ${JSON.stringify(back)} gone=${!!gone} ${await toastText()}`);
+    });
+
+    await check('Graph › toolbar Undo stash… puts the stashed changes back and takes the stash off; Undo pop… puts the stash back', async () => {
+      const at = head(RA);
+      await graph(PA, at);
+      await panelRow(`${ST}/f.txt`).waitFor({ timeout: 30000 });
+      await button('Stash…', graphTools()).click();
+      await confirm('Stash');
+      const stashed = await until(async () => stashRef(), 30000, 500);
+      const offered = await undoOffered('stash');
+      await undoBtn().click();
+      const will = await modal().innerText();
+      await confirm('Undo');
+      const undone = await until(async () => stashRef() === '' && catIn(`${RA}/${ST}/f.txt`) === 'mine', 30000, 500);
+      await button('Stash…', graphTools()).click();
+      await modal().getByLabel('Message (optional)').fill(`web stash ${RUN}`);
+      await confirm('Stash');
+      const s2 = await until(async () => stashRef(), 30000, 500);
+      await button('Pop', graphTools()).click();
+      await until(async () => stashRef() === '', 30000, 500);
+      const offered2 = await undoOffered('pop');
+      await undoBtn().click();
+      await confirm('Undo');
+      const undone2 = await until(async () => stashRef() === s2 && catIn(`${RA}/${ST}/f.txt`) === 'base' && !onDisk(`${RA}/${ST}/n.txt`), 30000, 500);
+      return pass(stashed && offered && /Puts the 2 stashed file change\(s\) back/.test(will) && undone && s2 && offered2 && undone2,
+        `stashed=${!!stashed} offered=${!!offered} will "${will.replace(/\n/g, ' ')}" undone=${!!undone}; second ${s2} offered pop=${!!offered2} undone=${!!undone2} ${await toastText()}`);
+    });
+
+    await check('Graph › sidebar stash › Actions › Apply keeps the entry; Pop takes it off; Drop… › Cancel keeps it; Drop… (confirmed) removes it', async () => {
+      const at = head(RA);
+      const s = stashRef();
+      await graph(PA, at);
+      await stashActions(`web stash ${RUN}`, 'Apply');
+      const applied = await until(async () => catIn(`${RA}/${ST}/f.txt`) === 'mine' && catIn(`${RA}/${ST}/n.txt`) === 'new', 30000, 500);
+      const kept = stashRef() === s;
+      cgit(RA, `checkout -q -- ${ST}/f.txt`);
+      asGw(`rm -f ${DATA}/${RA}/${ST}/n.txt`);
+      await graph(PA, at);
+      await stashActions(`web stash ${RUN}`, 'Pop');
+      const popped = await until(async () => stashRef() === '' && catIn(`${RA}/${ST}/f.txt`) === 'mine' && catIn(`${RA}/${ST}/n.txt`) === 'new', 30000, 500);
+      const s2 = (await api('POST', '/stash', { project: PA, message: `web stash ${RUN}` })).json.sha;
+      await graph(PA, at);
+      await stashActions(`web stash ${RUN}`, 'Drop…');
+      const said = await modal().innerText();
+      await cancelModal();
+      const cancelled = stashRef() === s2;
+      await stashActions(`web stash ${RUN}`, 'Drop…');
+      await confirm('Drop');
+      const dropped = await until(async () => stashRef() === '', 30000, 500);
+      return pass(s && applied && kept && popped && s2 && /Throws away this stash and its 2 file change\(s\)/.test(said) && cancelled && dropped
+        && catIn(`${RA}/${ST}/f.txt`) === 'base' && !onDisk(`${RA}/${ST}/n.txt`) && head(RA) === at,
+      `stash ${s} applied=${!!applied} kept=${kept} popped=${!!popped} restashed ${s2} confirm "${said.replace(/\n/g, ' ')}" cancel kept=${cancelled} dropped=${!!dropped} ${await toastText()}`);
+    });
+
+    await check('Graph › Pop of a stash that conflicts is refused on the page with the reason; the file and the stash stay', async () => {
+      asGw(`echo mine > ${DATA}/${RA}/${ST}/f.txt`);
+      const s = (await api('POST', '/stash', { project: PA, message: `web conflict ${RUN}` })).json.sha;
+      asGw(`echo theirs > ${DATA}/${RA}/${ST}/f.txt`);
+      cgit(RA, `commit -q -m "web stash theirs ${RUN}" --only ${ST}/f.txt`);
+      const at = head(RA);
+      await graph(PA, at);
+      await button('Pop', graphTools()).click();
+      const alert = await until(async () => {
+        const t = await pg.locator('.gitcfg-refusal[role="alert"]').innerText().catch(() => '');
+        return /conflicts with main/.test(t) ? t : null;
+      }, 30000, 500);
+      const kept = stashRef() === s && catIn(`${RA}/${ST}/f.txt`) === 'theirs' && cgit(RA, `status --porcelain -- ${ST}`) === '' && head(RA) === at;
+      await api('POST', '/stash-drop', { project: PA, sha: s });
+      return pass(s && alert && alert.includes(`${ST}/f.txt`) && /the stash is kept/.test(alert) && kept,
+        `stash ${s}; alert "${alert}"; kept=${kept} ${await toastText()}`);
+    });
+
+    await check('Graph › with Commits off, Stash… and Pop are off and say why; with Reset and undo off, the stash menu\'s Drop… is off', async () => {
+      asGw(`echo mine > ${DATA}/${RA}/${ST}/f.txt`);
+      const s = (await api('POST', '/stash', { project: PA, message: `web policy ${RUN}` })).json.sha;
+      asGw(`echo other > ${DATA}/${RA}/${ST}/f.txt`);
+      const at = head(RA);
+      const r1 = await api('POST', '/policy', { designerCommit: false });
+      await graph(PA, at);
+      await panelRow(`${ST}/f.txt`).waitFor({ timeout: 30000 });
+      const stashBtn = button('Stash…', graphTools());
+      const popBtn = button('Pop', graphTools());
+      const off1 = { stash: await stashBtn.isDisabled(), stashWhy: await stashBtn.getAttribute('title'), pop: await popBtn.isDisabled(), popWhy: await popBtn.getAttribute('title') };
+      await stashActions(`web policy ${RUN}`);
+      const items1 = await stashMenu().getByRole('menuitem').evaluateAll((els) => els.map((e) => `${e.textContent}:${e.disabled}:${e.title}`));
+      await pg.keyboard.press('Escape');
+      const r2 = await api('POST', '/policy', { resetUndo: false });
+      await graph(PA, at);
+      await stashActions(`web policy ${RUN}`);
+      const items2 = await stashMenu().getByRole('menuitem').evaluateAll((els) => els.map((e) => `${e.textContent}:${e.disabled}:${e.title}`));
+      await pg.keyboard.press('Escape');
+      await api('POST', '/policy', {});
+      const kept = stashRef() === s && catIn(`${RA}/${ST}/f.txt`) === 'other';
+      cgit(RA, `checkout -q -- ${ST}/f.txt`);
+      await api('POST', '/stash-drop', { project: PA, sha: s });
+      const c = /^Commits are off/;
+      const re = /^Reset, discard and undo are off/;
+      return pass(ok(r1) && off1.stash && c.test(off1.stashWhy || '') && off1.pop && c.test(off1.popWhy || '')
+        && /^Apply:true:Commits are off/.test(items1[0]) && /^Pop:true:Commits are off/.test(items1[1]) && /^Drop…:false:/.test(items1[2])
+        && ok(r2) && /^Apply:false:/.test(items2[0]) && /^Drop…:true:Reset, discard and undo are off/.test(items2[2]) && kept,
+      `commits off ${JSON.stringify(off1)} menu ${JSON.stringify(items1)}; reset off menu ${JSON.stringify(items2)}; kept=${kept}`);
+    });
+
+    await check('Graph › the Stash dialog, the stash menu and the Drop confirm fit at 1366×640 with no page scroll', async () => {
+      asGw(`echo mine > ${DATA}/${RA}/${ST}/f.txt`);
+      const s = (await api('POST', '/stash', { project: PA, message: `web fit ${RUN}` })).json.sha;
+      asGw(`echo fit > ${DATA}/${RA}/${ST}/f.txt`);
+      const at = head(RA);
+      const inside = (loc) => loc.evaluate((root) => [root, ...root.querySelectorAll('*')].every((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const scrolls = /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
+          && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+        return !scrolls && (!r.width || !r.height || (r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight));
+      }));
+      const out = {};
+      try {
+        await graph(PA, at);
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await sleep(500);
+        out.row = { ...(await scrolls(1366, 640)) };
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await sleep(500);
+        out.buttons = await graphTools().evaluate((el) => [...el.querySelectorAll('button')].every((b) => {
+          const r = b.getBoundingClientRect();
+          return r.right <= window.innerWidth && r.bottom <= window.innerHeight;
+        }));
+        await button('Stash…', graphTools()).click();
+        out.stash = { inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+        await cancelModal();
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await sleep(500);
+        await stashActions(`web fit ${RUN}`);
+        out.menu = { inside: await inside(stashMenu()) };
+        await stashMenu().getByRole('menuitem', { name: 'Drop…', exact: true }).click();
+        out.drop = { inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+        await cancelModal();
+      } finally {
+        await pg.setViewportSize({ width: 1440, height: 900 });
+      }
+      const kept = stashRef() === s && catIn(`${RA}/${ST}/f.txt`) === 'fit';
+      cgit(RA, `checkout -q -- ${ST}/f.txt`);
+      await api('POST', '/stash-drop', { project: PA, sha: s });
+      return pass(!out.row.page.length && !out.row.stray.length && out.buttons && out.menu.inside
+        && ['stash', 'drop'].every((k) => out[k].inside && !out[k].page.length && !out[k].stray.length) && kept,
+      `${JSON.stringify(out)} kept=${kept}`);
+    });
+
     await check('Projects › Rename to main (offered when the automatic rename failed)', async () => {
       const rel = `projects/${PA}`;
       onlyBranch(rel, 'main');
@@ -2698,6 +2879,41 @@ with zipfile.ZipFile(out, 'w') as z:
       }
       return pass(/moves the whole\s+gateway/.test(hard) && /outside this project/.test(alert) && off && /moves the whole\s+gateway/.test(soft) && softOn && kept,
         `hard "${hard.replace(/\n/g, ' ').slice(0, 300)}" alert "${alert}" off=${off}; soft enabled=${softOn}; kept=${kept}`);
+    });
+
+    await check('Graph (Combined) › Stash… on a project takes only its files (another project\'s edit stays); from that project the entry\'s Apply, Pop and Drop… are off; Pop puts it back', async () => {
+      await waitSettled();
+      const at = head();
+      const mine = `projects/${PA}/web-stc-${RUN}.txt`;
+      const theirs = `projects/${PB}/web-stc-${RUN}.txt`;
+      const stashRef = () => refAt('.', 'refs/stash');
+      asGw(`echo a > ${DATA}/${mine} && echo b > ${DATA}/${theirs}`);
+      let s = '', files = '', menuB = [], popped = false, left = '';
+      try {
+        await graph(PA, at);
+        await panelRow(`web-stc-${RUN}.txt`).waitFor({ timeout: 30000 });
+        await button('Stash…', pg.locator('.gitcfg-graph-search')).click();
+        await modal().getByLabel('Message (optional)').fill(`web comb stash ${RUN}`);
+        await confirm('Stash');
+        s = await until(async () => stashRef(), 30000, 500);
+        files = s ? cgit('.', 'stash show --include-untracked --name-only stash@{0}') : '';
+        left = `${onDisk(mine)}|${dexec(`cat ${DATA}/${theirs}`).trim()}`;
+        await graph(PB, at);
+        const li = pg.locator('.gitcfg-side li[data-ref^="stash:"]').filter({ hasText: `web comb stash ${RUN}` }).first();
+        await li.waitFor({ timeout: 30000 });
+        await button('Actions', li).click();
+        menuB = await pg.locator('ul.gitcfg-ctxmenu[aria-label="Stash actions"]').getByRole('menuitem')
+          .evaluateAll((els) => els.map((e) => `${e.textContent}:${e.disabled}`));
+        await pg.keyboard.press('Escape');
+        await graph(PA, at);
+        await button('Pop', pg.locator('.gitcfg-graph-search')).click();
+        popped = await until(async () => stashRef() === '' && onDisk(mine), 30000, 500);
+      } finally {
+        asGw(`rm -f ${DATA}/${mine} ${DATA}/${theirs}`);
+        if (stashRef()) cgit('.', 'stash drop -q');
+      }
+      return pass(s && files === `projects/${PA}/web-stc-${RUN}.txt` && left === 'false|b' && menuB.join(',') === 'Apply:true,Pop:true,Drop…:true' && popped && head() === at,
+        `stash ${s} files "${files}" left ${left}; menu from ${PB} ${JSON.stringify(menuB)}; popped=${!!popped} ${await toastText()}`);
     });
 
     await check('Graph (Combined) › a project\'s toolbar says it acts on the gateway repository; Remote sync pushes it as writer', async () => {

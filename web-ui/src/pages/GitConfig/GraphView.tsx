@@ -39,6 +39,9 @@ import {
   useResetMutation,
   useGetUndoStateQuery,
   useUndoMutation,
+  Stash,
+  useStashMutation,
+  useStashActionMutation,
 } from "./GitConfig.service";
 import CommitPanel, { ShortList } from "./CommitPanel";
 import { useConfigRemoteActions } from "./ConfigRemoteActions";
@@ -201,10 +204,12 @@ const CommitMenu = ({
   at,
   items,
   onClose,
+  label = "Commit actions",
 }: {
   at: { x: number; y: number };
   items: MenuItem[];
   onClose: () => void;
+  label?: string;
 }) => {
   const ref = React.useRef<HTMLUListElement>(null);
   const [pos, setPos] = React.useState(at);
@@ -250,7 +255,7 @@ const CommitMenu = ({
       <ul
         ref={ref}
         role="menu"
-        aria-label="Commit actions"
+        aria-label={label}
         className="gitcfg-ctxmenu"
         style={{ left: pos.x, top: pos.y }}
         onKeyDown={onKeyDown}
@@ -661,6 +666,106 @@ const UndoButton = ({
   );
 };
 
+// Stash (with an optional message) and Pop of the newest stash this repository pick may take: in
+// Combined the stash list is the whole gateway's, so an entry holding other projects' files is
+// skipped here, and refused by the gateway.
+const StashButtons = ({
+  repo,
+  stashes,
+  changeCount,
+  onRefused,
+}: {
+  repo: { project?: string; config?: boolean };
+  stashes: Stash[];
+  changeCount: number;
+  onRefused: (message: string | null) => void;
+}) => {
+  const toasts = useToastNotifications();
+  const { data: status } = useGetStatusQuery();
+  const refused = status?.policy?.refused?.DESIGNER_COMMIT;
+  const [stash, { isLoading: stashing }] = useStashMutation();
+  const [act, { isLoading: popping }] = useStashActionMutation();
+  const [open, setOpen] = React.useState(false);
+  const [message, setMessage] = React.useState("");
+  const top = stashes.find((s) => s.inScope);
+  const where = repo.config ? "the gateway configuration" : repo.project;
+  return (
+    <>
+      <Button
+        colorClass="secondary"
+        disabled={!!refused || !changeCount || stashing}
+        title={
+          refused ||
+          (changeCount
+            ? `Saves the uncommitted changes of ${where} and puts its files back as committed.`
+            : "Nothing uncommitted to stash.")
+        }
+        onClick={() => {
+          setMessage("");
+          setOpen(true);
+        }}
+      >
+        {stashing ? "Stashing…" : "Stash…"}
+      </Button>
+      <Button
+        colorClass="secondary"
+        disabled={!!refused || !top || popping}
+        title={
+          refused ||
+          (top
+            ? `Puts "${top.message}" back and takes it off the list.`
+            : "No stash to pop here.")
+        }
+        onClick={() => {
+          if (!top) return;
+          onRefused(null);
+          act({ ...repo, sha: top.sha, action: "pop" })
+            .unwrap()
+            .then((r) => toasts.notifySuccess(r.message))
+            .catch((e) => onRefused(errorMessage(e)));
+        }}
+      >
+        {popping ? "Popping…" : "Pop"}
+      </Button>
+      <Modal
+        open={open}
+        type="confirm"
+        title="Stash uncommitted changes"
+        modalConfig={{
+          confirmationText: (
+            <div className="gitcfg gitcfg-form">
+              <TextInput
+                label="Message (optional)"
+                value={message}
+                autoFocus
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setMessage(e.target.value)
+                }
+              />
+              <p className="gitcfg-hint">
+                Saves the {changeCount} uncommitted change(s) of {where} on the
+                stash list and puts those files back as committed. Pop puts them
+                back.
+              </p>
+            </div>
+          ),
+          primaryText: "Stash",
+          secondaryText: "Cancel",
+        }}
+        onClose={() => setOpen(false)}
+        onConfirm={() => {
+          setOpen(false);
+          onRefused(null);
+          stash({ ...repo, message: message.trim() })
+            .unwrap()
+            .then((r) => toasts.notifySuccess(r.message))
+            .catch((e) => onRefused(errorMessage(e)));
+        }}
+      />
+    </>
+  );
+};
+
 // One repository's commit graph with search, its branches, tags and stashes beside it, and the
 // commit picked. The lanes come from the gateway, so this only draws.
 const RepoGraph = ({ project, config }: Props) => {
@@ -746,6 +851,15 @@ const RepoGraph = ({ project, config }: Props) => {
   const [pick, { isLoading: picking }] = useCherryPickMutation();
   const [resetting, setResetting] = React.useState<string | null>(null);
   const [reset] = useResetMutation();
+  // A stash entry's menu, and the entry waiting for Drop's confirm.
+  const [stashMenu, setStashMenu] = React.useState<{
+    stash: Stash;
+    x: number;
+    y: number;
+    back: HTMLElement;
+  } | null>(null);
+  const [dropping, setDropping] = React.useState<Stash | null>(null);
+  const [stashAct] = useStashActionMutation();
   // Designers edit the project meanwhile, so the list is asked for again every 15 s.
   const { data: uncommitted } = useGetUncommittedQuery(
     { project, config },
@@ -1028,6 +1142,40 @@ const RepoGraph = ({ project, config }: Props) => {
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };
   const changeCount = uncommitted?.changes.length ?? 0;
+  const doStash = (sha: string, action: "apply" | "pop" | "drop") => {
+    setRefusal(null);
+    stashAct({ project, config, sha, action })
+      .unwrap()
+      .then((r) => toasts.notifySuccess(r.message))
+      .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
+  };
+  const stashItems = (st: Stash): MenuItem[] => {
+    const outside = st.inScope
+      ? ""
+      : `It also holds files outside ${config ? "the gateway configuration" : project}; pick that in the Repository list to use it.`;
+    const off = commitRefused || outside;
+    return [
+      {
+        text: "Apply",
+        disabled: !!off,
+        title: off || "Puts these changes back; the stash stays on the list.",
+        onSelect: () => doStash(st.sha, "apply"),
+      },
+      {
+        text: "Pop",
+        disabled: !!off,
+        title:
+          off || "Puts these changes back and takes the stash off the list.",
+        onSelect: () => doStash(st.sha, "pop"),
+      },
+      {
+        text: "Drop…",
+        disabled: !!(resetRefused || outside),
+        title: resetRefused || outside || "Throws this stash away.",
+        onSelect: () => setDropping(st),
+      },
+    ];
+  };
   const doApply = () => {
     const a = applying;
     setApplying(null);
@@ -1252,6 +1400,14 @@ const RepoGraph = ({ project, config }: Props) => {
           repo={{ project, config }}
           onRefused={(message) => setRefusal({ message, files: [] })}
         />
+        <StashButtons
+          repo={{ project, config }}
+          stashes={stashes}
+          changeCount={changeCount}
+          onRefused={(message) =>
+            setRefusal(message ? { message, files: [] } : null)
+          }
+        />
         {changeCount > 0 && selected ? (
           <Button colorClass="secondary" onClick={() => setSelected(null)}>
             {`${changeCount} uncommitted — Commit…`}
@@ -1370,9 +1526,26 @@ const RepoGraph = ({ project, config }: Props) => {
               <li
                 key={st.ref}
                 data-ref={`stash:${st.ref}`}
-                title={`${st.ref} · ${age(st.time)}`}
+                className={st.inScope ? "" : "is-dim"}
+                title={`${st.ref} · ${st.files} file(s) · ${age(st.time)}`}
               >
                 <span className="gitcfg-side-name">{st.message}</span>
+                <button
+                  type="button"
+                  className="gitcfg-linkbtn"
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setStashMenu({
+                      stash: st,
+                      x: r.left,
+                      y: r.bottom,
+                      back: e.currentTarget,
+                    });
+                  }}
+                >
+                  Actions
+                </button>
               </li>
             ))}
           </ul>
@@ -1624,6 +1797,34 @@ const RepoGraph = ({ project, config }: Props) => {
         sha={resetting}
         onClose={() => setResetting(null)}
         onConfirm={doReset}
+      />
+      {stashMenu ? (
+        <CommitMenu
+          at={{ x: stashMenu.x, y: stashMenu.y }}
+          items={stashItems(stashMenu.stash)}
+          label="Stash actions"
+          onClose={() => {
+            stashMenu.back.focus();
+            setStashMenu(null);
+          }}
+        />
+      ) : null}
+      <Modal
+        open={dropping !== null}
+        type="confirm"
+        title={`Drop stash "${dropping?.message ?? ""}"`}
+        modalConfig={{
+          confirmationText: `Throws away this stash and its ${dropping?.files ?? 0} file change(s). It cannot be undone from this page.`,
+          primaryText: "Drop",
+          secondaryText: "Cancel",
+          warningGeneral: true,
+        }}
+        onClose={() => setDropping(null)}
+        onConfirm={() => {
+          const st = dropping;
+          setDropping(null);
+          if (st) doStash(st.sha, "drop");
+        }}
       />
       <Modal
         open={tagDelete !== null}

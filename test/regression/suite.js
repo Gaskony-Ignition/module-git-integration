@@ -352,6 +352,17 @@ const viewWant = (was, text) => JSON.stringify([
     { key: 'position.basis', old: null, new: '40px' }, { key: 'props.text', old: was, new: text }] },
   { path: 'root/DiffAdded', type: 'ia.display.label', change: 'added', values: [] }]);
 const CODE = 'ignition/script-python/util/code.py';
+// A script-python resource's resource.json, for a new resource written to disk.
+const RES_JSON = '{"scope":"A","version":1,"restricted":false,"overridable":true,"files":["code.py"],"attributes":{}}\n';
+// Whether the running gateway holds a project file: the platform's project export, which is built
+// from the project as the gateway has it loaded, not from the folder on disk.
+async function gwHas(project, rel) {
+  const r = await ctx.request.get(`${GW}/data/api/v1/projects/export/${project}`, { failOnStatusCode: false, timeout: 60000 });
+  if (r.status() !== 200) return false;
+  const f = path.join(E.STATE_DIR, 'export.zip');
+  fs.writeFileSync(f, await r.body());
+  return (spawnSync('unzip', ['-Z1', f], { encoding: 'utf8' }).stdout || '').split('\n').includes(rel);
+}
 async function scanProjects() { await plat('POST', '/scan/projects'); await sleep(3000); }
 async function events() { return (await api('GET', '/events')).json.log || []; }
 async function restart(mode) {
@@ -867,6 +878,131 @@ async function sep1() {
     return pass(got.every(([, a, n]) => a >= 400 && n >= 400) && ok(lock) && pol.every(([, st, e]) => st === 403 && /^Reset, discard and undo are off/.test(e))
       && /^Reset, discard and undo are off/.test(said.RESET_UNDO || '') && kept,
     `no session/no CSRF ${JSON.stringify(got)}; policy ${lock.status} → ${JSON.stringify(pol)}; status says "${said.RESET_UNDO}"; HEAD, file and tag kept=${kept}`);
+  });
+  await check('stash and pop on a project (Separate): stash takes the edit and the new resource onto refs/stash, puts the files back and the gateway drops the resource; pop puts both back, the gateway loads it, the entry is dropped', async () => {
+    const R = 'projects/Example_B';
+    const B = { project: 'Example_B' };
+    const res = 'ignition/script-python/stashmod';
+    const ex = (x) => dexec(`test -e ${DATA}/${R}/${x} && echo y || echo n`) === 'y';
+    const st = () => cgit(R, `status --porcelain -uall -- ${CODE} ${res}`);
+    const head0 = cgit(R, 'rev-parse HEAD');
+    const codeWas = fileIn(`${R}/${CODE}`);
+    asGw(`mkdir -p ${DATA}/${R}/${res}`);
+    writeIn(`${R}/${res}/resource.json`, RES_JSON);
+    writeIn(`${R}/${res}/code.py`, 'x = 1\n');
+    asGw(`echo '# stash edit' >> ${DATA}/${R}/${CODE}`);
+    await scanProjects();
+    const loaded0 = await until(() => gwHas('Example_B', `${res}/code.py`), 30000);
+    const s = await api('POST', '/stash', { ...B, message: 'reg stash sep' });
+    const after = { head: cgit(R, 'rev-parse HEAD') === head0, st: st(), code: fileIn(`${R}/${CODE}`) === codeWas, res: ex(res),
+      list: cgit(R, 'stash list'), sha: refAt(R, 'refs/stash') === s.json.sha,
+      files: cgit(R, 'stash show --include-untracked --name-only stash@{0}').split('\n').sort().join(',') };
+    const unloaded = await until(async () => !(await gwHas('Example_B', `${res}/code.py`)), 30000);
+    const listed = ((await api('GET', '/stashes?project=Example_B')).json.stashes || [])[0] || {};
+    const p = await api('POST', '/stash-pop', { ...B, sha: s.json.sha });
+    const back = { st: st(), code: /# stash edit/.test(fileIn(`${R}/${CODE}`)), res: fileIn(`${R}/${res}/code.py`).trim(), stash: refAt(R, 'refs/stash'),
+      head: cgit(R, 'rev-parse HEAD') === head0 };
+    const reloaded = await until(() => gwHas('Example_B', `${res}/code.py`), 30000);
+    asGw(`rm -rf ${DATA}/${R}/${res}`);
+    cgit(R, `checkout -q -- ${CODE}`);
+    await scanProjects();
+    return pass(loaded0 && ok(s) && after.head && after.st === '' && after.code && !after.res && /^stash@\{0\}: On main: reg stash sep$/.test(after.list) && after.sha
+      && after.files === [CODE, `${res}/code.py`, `${res}/resource.json`].sort().join(',') && unloaded
+      && listed.sha === s.json.sha && listed.inScope === true && listed.files === 3
+      && ok(p) && back.st === ` M ${CODE}\n?? ${res}/code.py\n?? ${res}/resource.json`.trim() && back.code && back.res === 'x = 1' && back.stash === '' && back.head && reloaded,
+    `loaded ${!!loaded0}; stash ${s.status} ${s.text.slice(0, 160)}; after ${JSON.stringify(after)}; unloaded ${!!unloaded}; listed ${JSON.stringify(listed)}; pop ${p.status} ${p.text.slice(0, 160)}; back ${JSON.stringify(back)}; reloaded ${!!reloaded}`);
+  });
+  await check('stash pop that conflicts is refused (409) with nothing changed and the stash kept; apply keeps the entry; drop removes it', async () => {
+    const R = 'projects/Example_B';
+    const B = { project: 'Example_B' };
+    const f = 'stc/f.txt';
+    const g = 'stc/g.txt';
+    asGw(`mkdir -p ${DATA}/${R}/stc`);
+    writeIn(`${R}/${f}`, 'base\n');
+    writeIn(`${R}/${g}`, 'base\n');
+    cgit(R, 'add stc');
+    cgit(R, 'commit -q -m "stash conflict base" --only stc');
+    writeIn(`${R}/${f}`, 'mine\n');
+    const s1 = await api('POST', '/stash', { ...B, message: 'conflicting' });
+    writeIn(`${R}/${f}`, 'theirs\n');
+    cgit(R, `commit -q -m "stash conflict theirs" --only ${f}`);
+    const head1 = cgit(R, 'rev-parse HEAD');
+    const p = await api('POST', '/stash-pop', { ...B, sha: s1.json.sha });
+    const kept = { f: fileIn(`${R}/${f}`).trim(), st: cgit(R, 'status --porcelain -- stc'), stash: refAt(R, 'refs/stash') === s1.json.sha,
+      head: cgit(R, 'rev-parse HEAD') === head1, merge: dexec(`ls ${DATA}/${R}/.git | grep -c MERGE || true`) };
+    const d = await api('POST', '/stash-drop', { ...B, sha: s1.json.sha });
+    const dropped = refAt(R, 'refs/stash') === '' && fileIn(`${R}/${f}`).trim() === 'theirs';
+    writeIn(`${R}/${g}`, 'applied\n');
+    const s2 = await api('POST', '/stash', { ...B, message: 'to apply' });
+    const clean = fileIn(`${R}/${g}`).trim() === 'base';
+    const a = await api('POST', '/stash-apply', { ...B, sha: s2.json.sha });
+    const applied = fileIn(`${R}/${g}`).trim() === 'applied' && refAt(R, 'refs/stash') === s2.json.sha;
+    cgit(R, `checkout -q -- ${g}`);
+    const d2 = await api('POST', '/stash-drop', { ...B, sha: s2.json.sha });
+    const gone = await api('POST', '/stash-drop', { ...B, sha: s2.json.sha });
+    return pass(ok(s1) && p.status === 409 && /conflicts with main at stc\/f\.txt/.test(p.json.error || '') && /the stash is kept/.test(p.json.error || '')
+      && kept.f === 'theirs' && kept.st === '' && kept.stash && kept.head && kept.merge === '0'
+      && ok(d) && dropped && ok(s2) && clean && ok(a) && applied && ok(d2) && refAt(R, 'refs/stash') === '' && gone.status === 409,
+    `stash ${s1.status}; pop ${p.status} "${p.json.error}"; kept ${JSON.stringify(kept)}; drop ${d.status} dropped=${dropped}; stash2 ${s2.status} clean=${clean}; apply ${a.status} ${a.text.slice(0, 120)} applied=${applied}; drop2 ${d2.status}; again ${gone.status} ${gone.json.error}`);
+  });
+  await check('undo takes back a stash (the changes come back, the entry goes) and a pop (the changes go, the entry comes back)', async () => {
+    const R = 'projects/Example_B';
+    const B = { project: 'Example_B' };
+    const f = 'stu/f.txt';
+    asGw(`mkdir -p ${DATA}/${R}/stu`);
+    writeIn(`${R}/${f}`, 'base\n');
+    cgit(R, 'add stu');
+    cgit(R, 'commit -q -m "stash undo base" --only stu');
+    writeIn(`${R}/${f}`, 'work\n');
+    const s = await api('POST', '/stash', { ...B, message: 'undo me' });
+    const st1 = (await api('GET', '/undo-state?project=Example_B')).json;
+    const u1 = await api('POST', '/undo', { ...B, id: st1.id });
+    const one = { f: fileIn(`${R}/${f}`).trim(), stash: refAt(R, 'refs/stash') };
+    const s2 = await api('POST', '/stash', { ...B, message: 'pop me' });
+    const p = await api('POST', '/stash-pop', { ...B, sha: s2.json.sha });
+    const popped = fileIn(`${R}/${f}`).trim() === 'work' && refAt(R, 'refs/stash') === '';
+    const st2 = (await api('GET', '/undo-state?project=Example_B')).json;
+    const u2 = await api('POST', '/undo', { ...B, id: st2.id });
+    const two = { f: fileIn(`${R}/${f}`).trim(), stash: refAt(R, 'refs/stash') === s2.json.sha, msg: cgit(R, 'stash list') };
+    await api('POST', '/stash-drop', { ...B, sha: s2.json.sha });
+    return pass(ok(s) && st1.available && st1.kind === 'stash' && /Puts the 1 stashed/.test(st1.will || '') && ok(u1) && one.f === 'work' && one.stash === ''
+      && ok(s2) && ok(p) && popped && st2.available && st2.kind === 'pop' && /puts the stash back/.test(st2.will || '') && ok(u2)
+      && two.f === 'base' && two.stash && /On main: pop me/.test(two.msg),
+    `stash ${s.status}; state ${JSON.stringify(st1)}; undo ${u1.status} ${JSON.stringify(one)}; pop ${p.status} popped=${popped}; state ${JSON.stringify(st2)}; undo ${u2.status} ${JSON.stringify(two)}`);
+  });
+  await check('stash routes refuse no session, no CSRF token; Stash, Apply and Pop with Commits off, Drop with Reset and undo off', async () => {
+    const R = 'projects/Example_B';
+    const B = { project: 'Example_B' };
+    asGw(`mkdir -p ${DATA}/${R}/stp`);
+    writeIn(`${R}/stp/a.txt`, 'a\n');
+    const s = await api('POST', '/stash', { ...B, message: 'policy' });
+    // The stash put stp/ back as committed: gone, as it never was.
+    asGw(`mkdir -p ${DATA}/${R}/stp`);
+    writeIn(`${R}/stp/b.txt`, 'b\n');
+    const routes = [['/stash', B], ['/stash-apply', { ...B, sha: s.json.sha }], ['/stash-pop', { ...B, sha: s.json.sha }], ['/stash-drop', { ...B, sha: s.json.sha }]];
+    const got = [];
+    for (const [r, b] of routes) {
+      const anon = spawnSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', 'POST', '-H', 'Content-Type: application/json', '-d', JSON.stringify(b), `${GW}/data/git-config${r}`], { encoding: 'utf8' }).stdout;
+      const nocsrf = await ctx.request.fetch(`${GW}/data/git-config${r}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(b), failOnStatusCode: false });
+      got.push([r, +anon, nocsrf.status()]);
+    }
+    const pol = [];
+    await api('POST', '/policy', { ...OPEN_POLICY, designerCommit: false });
+    for (const [r, b] of routes.slice(0, 3)) { const x = await api('POST', r, b); pol.push([r, x.status, x.json.error]); }
+    const dropOn = await api('POST', '/stash-drop', routes[3][1]);
+    const dropKept = refAt(R, 'refs/stash') === '';
+    // The drop just went through with Commits off; a new stash for the Reset and undo check.
+    await api('POST', '/policy', OPEN_POLICY);
+    const s2 = await api('POST', '/stash', { ...B, message: 'policy 2' });
+    await api('POST', '/policy', { ...OPEN_POLICY, resetUndo: false });
+    const d = await api('POST', '/stash-drop', { ...B, sha: s2.json.sha });
+    await api('POST', '/policy', OPEN_POLICY);
+    const kept = refAt(R, 'refs/stash') === s2.json.sha && cgit(R, 'stash list').split('\n').length === 1 && !/b\.txt/.test(cgit(R, 'status --porcelain -- stp'));
+    await api('POST', '/stash-drop', { ...B, sha: s2.json.sha });
+    asGw(`rm -rf ${DATA}/${R}/stp`);
+    return pass(ok(s) && got.every(([, a, n]) => a >= 400 && n >= 400) && pol.every(([, st, e]) => st === 403 && /^Commits are off/.test(e))
+      && ok(dropOn) && dropKept && ok(s2) && d.status === 403 && /^Reset, discard and undo are off/.test(d.json.error || '') && kept,
+    `no session/no CSRF ${JSON.stringify(got)}; commits off ${JSON.stringify(pol)}; drop with commits off ${dropOn.status}; reset off drop ${d.status} ${d.json.error}; kept=${kept}`);
   });
   await check('Sync — pull brings a remote commit in', async () => {
     const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-pull', branch: 'main', intervalSeconds: 3600 });
@@ -1431,6 +1567,67 @@ async function comb() {
       && r.status === 409 && r.json.error === hard.refused && kept,
     `hard ${JSON.stringify(hard).slice(0, 300)}; soft refused=${soft.refused} whole=${soft.wholeGateway}; reset ${r.status} "${r.json.error}"; kept=${kept}`);
   });
+  await check('stash on a project in Combined takes only that project: another project\'s and the config\'s uncommitted files stay and are not in it; from another project it is refused; pop puts it back and the gateway loads it', async () => {
+    const A = 'projects/Example_A';
+    const Bp = 'projects/Example_B';
+    const res = 'ignition/script-python/stashcomb';
+    const cfg = `config/regtest-stash-${Date.now().toString(36)}.txt`;
+    const hold = await api('POST', '/commit-hold', { repo: 'config' });
+    asGw(`mkdir -p ${DATA}/${A}/${res}`);
+    writeIn(`${A}/${res}/resource.json`, RES_JSON);
+    writeIn(`${A}/${res}/code.py`, 'y = 1\n');
+    asGw(`echo '# comb stash' >> ${DATA}/${A}/${CODE}`);
+    asGw(`echo '# other project' >> ${DATA}/${Bp}/${CODE}`);
+    asGw(`echo cfg > ${DATA}/${cfg}`);
+    await scanProjects();
+    const loaded0 = await until(() => gwHas('Example_A', `${res}/code.py`), 30000);
+    const s = await api('POST', '/stash', { project: 'Example_A', message: 'comb A' });
+    const files = cgit('.', 'stash show --include-untracked --name-only stash@{0}').split('\n').sort().join(',');
+    const after = { a: !/# comb stash/.test(fileIn(`${A}/${CODE}`)), res: dexec(`test -e ${DATA}/${A}/${res} && echo y || echo n`),
+      other: /# other project/.test(fileIn(`${Bp}/${CODE}`)), cfg: fileIn(cfg).trim(), st: cgit('.', `status --porcelain -uall -- ${A}`) };
+    const unloaded = await until(async () => !(await gwHas('Example_A', `${res}/code.py`)), 30000);
+    const fromB = ((await api('GET', '/stashes?project=Example_B')).json.stashes || []).find((x) => x.sha === s.json.sha) || {};
+    const popB = await api('POST', '/stash-pop', { project: 'Example_B', sha: s.json.sha });
+    const popCfg = await api('POST', '/stash-pop', { repo: 'config', sha: s.json.sha });
+    const dropB = await api('POST', '/stash-drop', { project: 'Example_B', sha: s.json.sha });
+    const stillThere = refAt('.', 'refs/stash') === s.json.sha;
+    const p = await api('POST', '/stash-pop', { project: 'Example_A', sha: s.json.sha });
+    const back = { a: /# comb stash/.test(fileIn(`${A}/${CODE}`)), res: fileIn(`${A}/${res}/code.py`).trim(), other: /# other project/.test(fileIn(`${Bp}/${CODE}`)),
+      cfg: fileIn(cfg).trim(), stash: refAt('.', 'refs/stash') };
+    const reloaded = await until(() => gwHas('Example_A', `${res}/code.py`), 30000);
+    asGw(`rm -rf ${DATA}/${A}/${res} ${DATA}/${cfg}`);
+    cgit('.', `checkout -q -- ${A}/${CODE} ${Bp}/${CODE}`);
+    await scanProjects();
+    return pass(ok(hold) && loaded0 && ok(s) && files === [`${A}/${CODE}`, `${A}/${res}/code.py`, `${A}/${res}/resource.json`].sort().join(',')
+      && after.a && after.res === 'n' && after.other && after.cfg === 'cfg' && after.st === '' && unloaded
+      && fromB.inScope === false && popB.status === 409 && /outside this project/.test(popB.json.error || '') && popCfg.status === 409
+      && /outside the gateway configuration/.test(popCfg.json.error || '') && dropB.status === 409 && stillThere
+      && ok(p) && back.a && back.res === 'y = 1' && back.other && back.cfg === 'cfg' && back.stash === '' && reloaded,
+    `hold ${hold.status}; loaded ${!!loaded0}; stash ${s.status} ${s.text.slice(0, 120)} files ${files}; after ${JSON.stringify(after)}; unloaded ${!!unloaded}; from B ${JSON.stringify(fromB)} pop ${popB.status} "${popB.json.error}" config ${popCfg.status} "${popCfg.json.error}" drop ${dropB.status}; kept=${stillThere}; pop ${p.status} ${p.text.slice(0, 120)}; back ${JSON.stringify(back)}; reloaded ${!!reloaded}`);
+  });
+  await check('stash of the gateway configuration in Combined takes only config: a project\'s uncommitted edit stays; the gateway drops the stashed holiday and pop brings it back', async () => {
+    const A = 'projects/Example_A';
+    const name = `regstash-${Date.now().toString(36)}`;
+    const holidays = async () => JSON.stringify((await plat('GET', '/resources/names/ignition/holiday')).json);
+    const hold = await api('POST', '/commit-hold', { repo: 'config' });
+    const c = await plat('POST', '/resources/ignition/holiday', [{ name, enabled: true, config: { date: '2026-12-25T00:00:00Z', repeatAnnually: true } }]);
+    const made = await until(async () => cgit('.', `status --porcelain -uall -- config`).includes(`/holiday/${name}/`), 20000, 1000);
+    asGw(`echo '# project during config stash' >> ${DATA}/${A}/${CODE}`);
+    const s = await api('POST', '/stash', { repo: 'config', message: 'comb config' });
+    const files = cgit('.', 'stash show --include-untracked --name-only stash@{0}').split('\n').filter(Boolean);
+    const after = { project: /# project during config stash/.test(fileIn(`${A}/${CODE}`)), cfgClean: cgit('.', 'status --porcelain -uall -- config') };
+    const dropped = await until(async () => !(await holidays()).includes(name), 30000, 1000);
+    const fromA = await api('POST', '/stash-pop', { project: 'Example_A', sha: s.json.sha });
+    const p = await api('POST', '/stash-pop', { repo: 'config', sha: s.json.sha });
+    const back = await until(async () => (await holidays()).includes(name), 30000, 1000);
+    const projectStill = /# project during config stash/.test(fileIn(`${A}/${CODE}`));
+    asGw(`rm -rf ${DATA}/config/resources/core/ignition/holiday/${name}`);
+    await plat('POST', '/scan/config');
+    cgit('.', `checkout -q -- ${A}/${CODE}`);
+    return pass(ok(hold) && ok(c) && made && ok(s) && files.length > 0 && files.every((f) => f.startsWith('config/')) && files.some((f) => f.includes(`/holiday/${name}/`))
+      && after.project && after.cfgClean === '' && dropped && fromA.status === 409 && ok(p) && back && projectStill && refAt('.', 'refs/stash') === '',
+    `hold ${hold.status}; holiday ${c.status} on disk=${!!made}; stash ${s.status} ${s.text.slice(0, 120)} files ${files.join(',')}; after ${JSON.stringify(after)}; gateway dropped it=${!!dropped}; from A ${fromA.status}; pop ${p.status} ${p.text.slice(0, 120)}; back=${!!back}; project edit kept=${projectStill}`);
+  });
   await check('file-diff of a view.json lists its components with ?project= and on the gateway repository (Combined)', async () => {
     const rel = `projects/Example_A/${VIEW}`;
     const was = JSON.parse(fileIn(rel)).root.children[0].props.text;
@@ -1907,6 +2104,26 @@ async function audit() {
     return pass(ok(r) && ok(u) && ok(d) && one('git reset', /mixed reset from [0-9a-f]{40}; from the Versioning page/) && one('git undo', /undid the reset/)
       && one('git discard', /discarded 1 file\(s\) of 1 resource\(s\); backup refs\/gitcfg\/backup\//),
     `${r.status} ${u.status} ${d.status}; rows ${JSON.stringify(rows).slice(0, 500)}`);
+  });
+  await check('stash, pop, apply and drop from the page write one row each', async () => {
+    const R = 'projects/Example_A';
+    const A = { project: 'Example_A' };
+    writeIn(`${R}/aud-stash.txt`, 'x\n');
+    const t0 = gwNow();
+    const s = await api('POST', '/stash', { ...A, message: 'aud one' });
+    const p = await api('POST', '/stash-pop', { ...A, sha: s.json.sha });
+    const s2 = await api('POST', '/stash', { ...A, message: 'aud two' });
+    const a = await api('POST', '/stash-apply', { ...A, sha: s2.json.sha });
+    const d = await api('POST', '/stash-drop', { ...A, sha: s2.json.sha });
+    asGw(`rm -f ${DATA}/${R}/aud-stash.txt`);
+    const rows = (await auditRows(t0)).map((i) => ({ action: i.action, actor: i.actor, text: `${i.actionTarget} ${i.actionValue}` }))
+      .filter((i) => /^Example_A /.test(i.text));
+    const one = (act, re) => { const x = rows.filter((i) => i.action === act); return x.length === 1 && x[0].actor === 'admin' && re.test(x[0].text); };
+    const stashes = rows.filter((i) => i.action === 'git stash');
+    return pass(ok(s) && ok(p) && ok(s2) && ok(a) && ok(d) && stashes.length === 2 && stashes.every((i) => i.actor === 'admin' && /stashed 1 file\(s\) as "On main: aud (one|two)"; from the Versioning page/.test(i.text))
+      && one('git stash pop', /popped "On main: aud one", 1 file\(s\); from the Versioning page/) && one('git stash apply', /applied "On main: aud two", 1 file\(s\)/)
+      && one('git stash drop', /dropped "On main: aud two"/),
+    `${s.status} ${p.status} ${s2.status} ${a.status} ${d.status}; rows ${JSON.stringify(rows).slice(0, 700)}`);
   });
   await check('project added from repository writes one row', async () => {
     const r = await oneRow(gwNow(), 'git project added from repository', async () =>

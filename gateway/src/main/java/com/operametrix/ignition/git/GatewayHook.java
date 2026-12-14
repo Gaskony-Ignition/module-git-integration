@@ -17,6 +17,7 @@ import com.operametrix.ignition.git.managers.BranchHygiene;
 import com.operametrix.ignition.git.managers.RefCreate;
 import com.operametrix.ignition.git.managers.PageCommit;
 import com.operametrix.ignition.git.managers.PageReset;
+import com.operametrix.ignition.git.managers.PageStash;
 import com.operametrix.ignition.git.managers.PageUndo;
 import com.operametrix.ignition.git.managers.ProjectRemote;
 import com.operametrix.ignition.git.managers.Refusal;
@@ -610,6 +611,18 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/undo").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleUndo).mount();
+        routes.newRoute("/stash").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleStash).mount();
+        routes.newRoute("/stash-apply").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler((req, resp) -> handleStashApply(req, resp, false)).mount();
+        routes.newRoute("/stash-pop").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler((req, resp) -> handleStashApply(req, resp, true)).mount();
+        routes.newRoute("/stash-drop").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleStashDrop).mount();
         routes.newRoute("/branch-prune").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrune).mount();
@@ -1372,6 +1385,109 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
+    /**
+     * How long a stash, apply or pop of the gateway repository keeps the config auto-commit away, so
+     * it cannot commit a half-written state; loading the result holds it again.
+     */
+    static final long STASH_HOLD_MS = 30_000;
+
+    /** Stashes the picked repository's uncommitted changes (in Combined only the picked scope's). */
+    private Object handleStash(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
+            RefTarget t = refTarget(body);
+            if (t.project() == null) {
+                ConfigAutoCommitter.hold(STASH_HOLD_MS);
+            }
+            PageStash.Saved s;
+            String branch;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    s = PageStash.save(git, t.repo(), t.project() == null, optString(body, "message"), who,
+                            GitManager.resolveUserEmail(who));
+                    branch = git.getRepository().getBranch();
+                    remember(git, t, "stash", who, null, null, null, s.files(), s.stash().name(), null, null);
+                }
+            }
+            loadChanged(t, s.files());
+            GitAudit.record(GitAudit.STASH, who, t.project(), branch, s.stash().name(), "stashed "
+                    + s.files().size() + " file(s) as \"" + s.stash().getShortMessage() + "\"; from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("sha", s.stash().name());
+            o.addProperty("files", s.files().size());
+            o.addProperty("message", "Stashed " + s.files().size() + " file change(s)");
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Applies a stash entry ({@code sha}) to the picked repository; a pop drops it after. */
+    private Object handleStashApply(RequestContext req, HttpServletResponse resp, boolean pop) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
+            RefTarget t = refTarget(body);
+            if (t.project() == null) {
+                ConfigAutoCommitter.hold(STASH_HOLD_MS);
+            }
+            PageStash.Applied a;
+            String branch;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    a = PageStash.apply(git, t.repo(), t.project() == null, optString(body, "sha"), pop);
+                    org.eclipse.jgit.lib.Repository r = git.getRepository();
+                    branch = r.getBranch();
+                    String kind = pop ? "pop" : "apply";
+                    String backup = PageReset.writeBackup(r, r.resolve("HEAD"), a.files(), kind, who);
+                    remember(git, t, kind, who, null, null, backup, a.files(), a.stash().name(), null, null);
+                }
+            }
+            loadChanged(t, a.files());
+            GitAudit.record(pop ? GitAudit.STASH_POP : GitAudit.STASH_APPLY, who, t.project(), branch,
+                    a.stash().name(), (pop ? "popped" : "applied") + " \"" + a.stash().getShortMessage() + "\", "
+                            + a.files().size() + " file(s); from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("files", a.files().size());
+            o.addProperty("message", (pop ? "Popped" : "Applied") + " the stash: " + a.files().size()
+                    + " file change(s)" + (pop ? "" : "; it stays on the list"));
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Drops a stash entry ({@code sha}): its changes are gone. The Reset and undo policy field. */
+    private Object handleStashDrop(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.RESET_UNDO);
+            RefTarget t = refTarget(body);
+            org.eclipse.jgit.revwalk.RevCommit c;
+            String branch;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    c = PageStash.drop(git, t.repo(), t.project() == null, optString(body, "sha"));
+                    branch = git.getRepository().getBranch();
+                }
+            }
+            GitAudit.record(GitAudit.STASH_DROP, who, t.project(), branch, c.name(),
+                    "dropped \"" + c.getShortMessage() + "\"; from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("message", "Dropped the stash \"" + c.getShortMessage() + "\"");
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
     private Object handleBranchPrune(RequestContext req, HttpServletResponse resp) {
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
@@ -1912,13 +2028,16 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             RepoLocator.Repo repo = readRepo(req);
             JsonArray arr = new JsonArray();
             try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
-                int i = 0;
-                for (org.eclipse.jgit.revwalk.RevCommit c : git.stashList().call()) {
+                for (PageStash.Entry e : PageStash.entries(git, repo, req.getParameter("project") == null)) {
+                    org.eclipse.jgit.revwalk.RevCommit c = e.commit();
                     JsonObject so = new JsonObject();
-                    so.addProperty("ref", "stash@{" + i++ + "}");
+                    so.addProperty("ref", "stash@{" + e.index() + "}");
                     so.addProperty("sha", c.name());
                     so.addProperty("message", c.getShortMessage());
                     so.addProperty("time", java.time.Instant.ofEpochSecond(c.getCommitTime()).toString());
+                    so.addProperty("files", e.files().size());
+                    // In Combined the list is the gateway repository's, every project's and the config's.
+                    so.addProperty("inScope", e.inScope());
                     arr.add(so);
                 }
             }

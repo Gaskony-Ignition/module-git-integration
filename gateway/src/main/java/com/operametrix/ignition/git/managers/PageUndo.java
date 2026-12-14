@@ -23,7 +23,7 @@ import java.util.Set;
 
 /**
  * One level of Undo for the Graph tab: the last page action on a repository (commit, amend, revert,
- * cherry-pick, reset, discard, branch or tag created), kept in {@code .git/gitcfg-last-action.json}
+ * cherry-pick, reset, discard, branch or tag created, stash, pop or apply of a stash), kept in {@code .git/gitcfg-last-action.json}
  * with HEAD before and after it and its backup ref. It can be undone only while the repository is
  * still as the action left it: HEAD and its branch unchanged and, for a new commit, not on a remote.
  */
@@ -35,13 +35,15 @@ public final class PageUndo {
     }
 
     /**
-     * @param kind   commit, amend, revert, cherry-pick, reset, discard, branch or tag
+     * @param kind   commit, amend, revert, cherry-pick, reset, discard, branch, tag, stash, pop or apply
      * @param target the project it was done on, or "config" for the gateway repository picked whole
      * @param branch the full name HEAD was on afterwards
-     * @param before HEAD before (the same as after for discard, branch and tag)
-     * @param backup the backup ref of a hard reset or discard, else null
-     * @param paths  repo-relative files a discard threw away (they are in the backup)
-     * @param name   the branch or tag created
+     * @param before HEAD before (the same as after for discard, branch, tag and the stash kinds)
+     * @param backup the backup ref of a hard reset or discard, else null; for a pop or apply, the
+     *               files as it wrote them
+     * @param paths  repo-relative files a discard threw away (they are in the backup), a stash took
+     *               or a pop or apply wrote
+     * @param name   the branch or tag created, or the stash commit
      * @param at     the commit that branch or tag was created at
      * @param mode   the reset's mode
      */
@@ -129,6 +131,8 @@ public final class PageUndo {
         return switch (kind) {
             case "branch" -> "branch creation";
             case "tag" -> "tag creation";
+            case "pop" -> "stash pop";
+            case "apply" -> "stash apply";
             default -> kind;
         };
     }
@@ -180,6 +184,19 @@ public final class PageUndo {
                     return new State(a, "Branch " + a.name() + " is checked out, so its creation cannot be undone.", null);
                 }
             }
+            case "stash" -> {
+                if (PageStash.indexOf(git, a.name()) < 0) {
+                    return new State(a, "The stash can no longer be undone: it is no longer on the stash list.", null);
+                }
+            }
+            case "pop", "apply" -> {
+                List<String> edited = PageStash.editedSince(r, r.resolve(a.backup() + "^{commit}"),
+                        a.paths() == null ? List.of() : a.paths());
+                if (!edited.isEmpty()) {
+                    return new State(a, edited.size() + " file(s) the " + what + " wrote have changed since (first: "
+                            + repo.toProjectPath(edited.get(0)) + "), so it can no longer be undone.", null);
+                }
+            }
             default -> {
             }
         }
@@ -208,6 +225,11 @@ public final class PageUndo {
                     + " discarded file change(s) saved in " + a.backup() + ".";
             case "branch" -> "Deletes branch " + a.name() + ".";
             case "tag" -> "Deletes tag " + a.name() + " on this gateway.";
+            case "stash" -> "Puts the " + count(a) + " stashed file change(s) back and takes the stash off the list.";
+            case "pop" -> "Takes the " + count(a) + " file change(s) the pop wrote back out and puts the stash back on"
+                    + " the list.";
+            case "apply" -> "Takes the " + count(a) + " file change(s) the apply wrote back out. The stash stays on"
+                    + " the list.";
             default -> null;
         };
         if (will == null) {
@@ -216,7 +238,11 @@ public final class PageUndo {
         return new State(a, null, will);
     }
 
-    /** The repo-relative files undoing {@code a} writes on disk. */
+    private static int count(Action a) {
+        return a.paths() == null ? 0 : a.paths().size();
+    }
+
+    /** The repo-relative files undoing {@code a} writes on disk (a pop's or apply's are checked against its backup). */
     private static List<String> writes(Repository r, Action a) throws IOException {
         Set<String> out = new LinkedHashSet<>();
         boolean tree = "revert".equals(a.kind()) || "cherry-pick".equals(a.kind())
@@ -226,6 +252,9 @@ public final class PageUndo {
         }
         if (a.backup() != null && ("discard".equals(a.kind()) || "reset".equals(a.kind()))) {
             out.addAll(backupPaths(r, a));
+        }
+        if ("stash".equals(a.kind()) && a.paths() != null) {
+            out.addAll(a.paths());
         }
         return new ArrayList<>(out);
     }
@@ -278,6 +307,16 @@ public final class PageUndo {
                 List<String> saved = backupPaths(r, a);
                 PageReset.putBack(git, r.resolve(a.backup() + "^{commit}"), saved);
                 changed.addAll(saved);
+            }
+            case "stash" -> changed.addAll(PageStash.apply(git, repo, "config".equals(target), a.name(), true).files());
+            case "pop", "apply" -> {
+                PageReset.putBack(git, before, a.paths());
+                changed.addAll(a.paths());
+                if ("pop".equals(a.kind())) {
+                    try (org.eclipse.jgit.revwalk.RevWalk w = new org.eclipse.jgit.revwalk.RevWalk(r)) {
+                        PageStash.restore(r, w.parseCommit(ObjectId.fromString(a.name())), a.user());
+                    }
+                }
             }
             case "branch", "tag" -> {
                 RefUpdate u = r.updateRef(("branch".equals(a.kind()) ? Constants.R_HEADS : Constants.R_TAGS) + a.name());
