@@ -16,6 +16,7 @@ const FLAGS: [keyof PolicyFields, string][] = [
   ["pushAllowed", "Push to remotes"],
   ["forcePushAllowed", "Force push (Designer, after a rejected push)"],
   ["designerCommit", "Commits"],
+  ["resetUndo", "Reset and undo"],
   ["branchSwitch", "Create, switch and delete branches"],
   ["layoutSwitch", "Switch the repository layout"],
   [
@@ -33,6 +34,8 @@ const HELP: Record<string, string> = {
     "When a remote rejects a Designer's push because it has commits this gateway lacks, offers to overwrite the remote branch. Off: pull first. Overwriting removes those newer commits from the remote.",
   designerCommit:
     "Committing, amending, reverting, cherry-picking and completing a merge, from a Designer or this page's Graph tab. Off: changes and history can still be seen. The gateway's own config commits are not affected.",
+  resetUndo:
+    "On the Graph tab: resetting a branch to an earlier commit, discarding uncommitted changes, and Undo of the last action there. A reset never drops commits already on the remote, and anything thrown away is kept in a backup for 7 days. Off: none of the three.",
   branchSwitch:
     "Creating, checking out and deleting branches, and checking out an older commit, from a Designer or this page. Off: each repository stays on its current branch.",
   layoutSwitch:
@@ -65,6 +68,7 @@ const DEFAULTS: PolicyFields = {
   pushAllowed: true,
   forcePushAllowed: true,
   designerCommit: true,
+  resetUndo: true,
   branchSwitch: true,
   layoutSwitch: true,
   allowInsecureRemotes: false,
@@ -103,6 +107,7 @@ const fromForm = (f: Record<string, unknown>): PolicyFields => ({
   pushAllowed: !!f.pushAllowed,
   forcePushAllowed: !!f.forcePushAllowed,
   designerCommit: !!f.designerCommit,
+  resetUndo: !!f.resetUndo,
   branchSwitch: !!f.branchSwitch,
   layoutSwitch: !!f.layoutSwitch,
   allowInsecureRemotes: !!f.allowInsecureRemotes,
@@ -182,7 +187,7 @@ const PolicyForm = () => {
               Versioned with the config, so a mode&apos;s definition travels to
               every gateway that follows the branch.
             </p>
-            {FLAGS.slice(0, 5).map(([k, t]) => check(k, t))}
+            {FLAGS.slice(0, 6).map(([k, t]) => check(k, t))}
           </Card>
         </section>
         <section id="git-policy-branches">
@@ -207,7 +212,7 @@ const PolicyForm = () => {
             {DELIVERIES.map(([d, t]) =>
               check("deliveries", t, `delivery_${d}`),
             )}
-            {check("githubMergedOnly", FLAGS[6][1])}
+            {check("githubMergedOnly", FLAGS[7][1])}
             {text("githubHosts", "GitHub hosts", "github.com")}
           </Card>
         </section>
@@ -218,7 +223,7 @@ const PolicyForm = () => {
               "Allowed remote hosts",
               "github.com, *.example.com",
             )}
-            {check("allowInsecureRemotes", FLAGS[5][1])}
+            {check("allowInsecureRemotes", FLAGS[6][1])}
           </Card>
         </section>
         <section id="git-policy-audit">

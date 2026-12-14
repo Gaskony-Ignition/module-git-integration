@@ -67,7 +67,7 @@ public final class PolicyWatch {
                 + "\ndeliveries=" + String.join(",", p.deliveries()) + "\nhosts=" + String.join(",", p.hosts())
                 + "\ninsecure=" + p.insecureRemotes() + "\ngithubMerged=" + p.githubMerged() + "\ngithubHosts=" + String.join(",", p.gitHubHosts())
                 + "\nffOnly=" + p.fastForwardOnly()
-                + "\nquiet=" + p.quietSeconds() + "\n";
+                + "\nquiet=" + p.quietSeconds() + "\nresetUndo=" + p.resetAndUndo() + "\n";
     }
 
     static GitPolicy decode(String text) {
@@ -85,6 +85,7 @@ public final class PolicyWatch {
                 list.apply("hosts"), Boolean.valueOf(m.get("forcePush")), Boolean.valueOf(m.get("insecure")),
                 Boolean.valueOf(m.get("githubMerged")), list.apply("githubHosts"),
                 Boolean.valueOf(m.get("ffOnly")),
-                m.containsKey("quiet") ? Integer.valueOf(m.get("quiet")) : null);
+                m.containsKey("quiet") ? Integer.valueOf(m.get("quiet")) : null,
+                m.containsKey("resetUndo") ? Boolean.valueOf(m.get("resetUndo")) : null);
     }
 }

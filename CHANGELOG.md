@@ -58,6 +58,23 @@ upstream's; everything below is this fork.
   as a new commit by the signed-in user. Refused while anything is uncommitted and for a merge commit;
   a conflict is undone, leaving the files and HEAD as they were, and named.
 - Routes `GET /uncommitted`, `POST /commit-changes`, `/revert-commit` and `/cherry-pick`.
+- **Reset <branch> to here…** on a commit's right-click menu: Soft, Mixed or Hard, with what it would
+  do shown first (the commits that leave the branch; for Hard the files that change and the
+  uncommitted changes it overwrites). A reset that would drop a commit already on the branch's
+  upstream is refused, with the reason in the dialog. Hard first keeps the old HEAD and any
+  uncommitted work in a backup commit under `refs/gitcfg/backup/<UTC time>-reset`; backups older than
+  7 days are deleted each time a new one is written. In Combined the dialog says the reset moves the
+  whole gateway, and Hard is refused while anything outside the picked project (or, for the gateway
+  configuration, any project) has uncommitted changes. The gateway loads the result as after a Pull.
+- **Discard…** in the commit panel throws away the ticked resources' uncommitted changes, after a
+  confirm, keeping them first in a backup (`…-discard`).
+- **Undo** on the Graph tab takes back the last action taken there on that repository, one level:
+  commit, amend, revert, cherry-pick, reset, discard, or a branch or tag created. It shows what it
+  will do before it runs, and is off, saying why, once HEAD has moved since or the commit is on a
+  remote. The last action is kept in `.git/gitcfg-last-action.json`.
+- Git policy **Reset and undo** (on by default): off refuses Reset, Discard and Undo.
+- Routes `GET /reset-preview`, `/undo-state`; `POST /reset`, `/discard`, `/undo`. Audit rows
+  `git reset`, `git discard`, `git undo`.
 - `GET /file-diff` carries `components` for a `view.json`.
 - Routes `GET /log-search` and `GET /stashes`; `/history`, `/commit-files` and `/file-diff` take
   `?project=` (paths project-relative; in Combined only that project's files).

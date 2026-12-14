@@ -34,8 +34,13 @@ import {
   useProjectPushMutation,
   useRevertCommitMutation,
   useUpdateFromBranchMutation,
+  ResetMode,
+  useResetPreviewQuery,
+  useResetMutation,
+  useGetUndoStateQuery,
+  useUndoMutation,
 } from "./GitConfig.service";
-import CommitPanel from "./CommitPanel";
+import CommitPanel, { ShortList } from "./CommitPanel";
 import { useConfigRemoteActions } from "./ConfigRemoteActions";
 import { HelpButton, SelectInput, TextInput } from "./fields";
 import CommitResources from "./CommitResources";
@@ -478,6 +483,184 @@ const ProjectRemoteToolbar = ({
   );
 };
 
+const MODES: { value: ResetMode; label: string; help: string }[] = [
+  {
+    value: "soft",
+    label: "Soft",
+    help: "Moves the branch only. What those commits changed stays, staged.",
+  },
+  {
+    value: "mixed",
+    label: "Mixed",
+    help: "Moves the branch; what those commits changed stays on disk as uncommitted changes.",
+  },
+  {
+    value: "hard",
+    label: "Hard",
+    help: "Moves the branch and makes the files match that commit. The current state is kept in a backup for 7 days.",
+  },
+];
+
+// Reset <branch> to a commit: the mode, then what it would do, from the gateway, before Reset.
+const ResetDialog = ({
+  repo,
+  branch,
+  sha,
+  onClose,
+  onConfirm,
+}: {
+  repo: { project?: string; config?: boolean };
+  branch: string;
+  sha: string | null;
+  onClose: () => void;
+  onConfirm: (sha: string, mode: ResetMode) => void;
+}) => {
+  const [mode, setMode] = React.useState<ResetMode>("mixed");
+  const { data: p, isFetching } = useResetPreviewQuery(
+    { ...repo, sha: sha ?? "", mode },
+    { skip: !sha },
+  );
+  const fresh = p && !isFetching && p.mode === mode;
+  return (
+    <Modal
+      open={sha !== null}
+      type="confirm"
+      title={`Reset ${branch} to ${sha?.slice(0, 7) ?? ""}`}
+      modalConfig={{
+        confirmationText: (
+          <div className="gitcfg gitcfg-reset">
+            <div role="radiogroup" aria-label="Reset mode">
+              {MODES.map((m) => (
+                <label key={m.value} className="gitcfg-check" title={m.help}>
+                  <input
+                    type="radio"
+                    name="gitcfg-reset-mode"
+                    value={m.value}
+                    checked={mode === m.value}
+                    onChange={() => setMode(m.value)}
+                  />
+                  <span>{m.label}</span>
+                </label>
+              ))}
+            </div>
+            <p className="gitcfg-hint">
+              {MODES.find((m) => m.value === mode)?.help}
+            </p>
+            {!fresh ? (
+              <p className="gitcfg-hint">Working out what it would do…</p>
+            ) : (
+              <div className="gitcfg-reset-preview" aria-label="Reset preview">
+                {p.wholeGateway ? (
+                  <p className="gitcfg-reset-whole">
+                    This is the gateway repository: the reset moves the whole
+                    gateway, its config and every project, not only this view.
+                  </p>
+                ) : null}
+                <p>
+                  {p.leavingCount} commit(s) leave {branch}:
+                </p>
+                <ShortList
+                  label="Commits leaving the branch"
+                  items={p.leaving.map((c) => (
+                    <span key={c.sha} data-sha={c.sha}>
+                      <code>{c.sha.slice(0, 7)}</code> {c.subject}
+                    </span>
+                  ))}
+                  total={p.leavingCount}
+                  max={4}
+                />
+                {mode === "hard" ? (
+                  <>
+                    <p>{p.files.length} file(s) change on disk:</p>
+                    <ShortList
+                      label="Files that change"
+                      items={p.files}
+                      max={4}
+                    />
+                    {p.uncommitted.length ? (
+                      <>
+                        <p>
+                          {p.uncommitted.length} uncommitted change(s) are
+                          overwritten and kept in the backup:
+                        </p>
+                        <ShortList
+                          label="Uncommitted changes overwritten"
+                          items={p.uncommitted}
+                          max={3}
+                        />
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
+                {p.refused ? (
+                  <p className="gitcfg-dialog-error" role="alert">
+                    {p.refused}
+                  </p>
+                ) : null}
+              </div>
+            )}
+          </div>
+        ),
+        primaryText: "Reset",
+        secondaryText: "Cancel",
+        primaryDisabled: !fresh || !!p?.refused,
+        warningGeneral: true,
+      }}
+      onClose={onClose}
+      onConfirm={() => sha && onConfirm(sha, mode)}
+    />
+  );
+};
+
+// Undo of the last action this page took on the repository: offered while nothing has moved
+// since, with what it will do shown before it runs.
+const UndoButton = ({
+  repo,
+  onRefused,
+}: {
+  repo: { project?: string; config?: boolean };
+  onRefused: (message: string) => void;
+}) => {
+  const toasts = useToastNotifications();
+  const { data: status } = useGetStatusQuery();
+  const refused = status?.policy?.refused?.RESET_UNDO;
+  const { data: u } = useGetUndoStateQuery(repo, { pollingInterval: 15000 });
+  const [undo, { isLoading }] = useUndoMutation();
+  const [open, setOpen] = React.useState(false);
+  const why = refused || (u && !u.available ? u.reason : null) || "";
+  const what = u?.kind ? ` ${u.kind}` : "";
+  return (
+    <span className="gitcfg-undo" title={why || u?.will || undefined}>
+      <Button
+        colorClass="secondary"
+        disabled={!u || !!why || isLoading}
+        onClick={() => setOpen(true)}
+      >
+        {isLoading ? "Undoing…" : `Undo${what}…`}
+      </Button>
+      <Modal
+        open={open}
+        type="confirm"
+        title={`Undo the${what}`}
+        modalConfig={{
+          confirmationText: `${u?.will ?? ""}${u?.user ? ` It was done by ${u.user}.` : ""}`,
+          primaryText: "Undo",
+          secondaryText: "Cancel",
+          warningGeneral: true,
+        }}
+        onClose={() => setOpen(false)}
+        onConfirm={() => {
+          setOpen(false);
+          undo({ ...repo, id: u?.id })
+            .unwrap()
+            .then((r) => toasts.notifySuccess(r.message))
+            .catch((e) => onRefused(errorMessage(e)));
+        }}
+      />
+    </span>
+  );
+};
+
 // One repository's commit graph with search, its branches, tags and stashes beside it, and the
 // commit picked. The lanes come from the gateway, so this only draws.
 const RepoGraph = ({ project, config }: Props) => {
@@ -561,6 +744,8 @@ const RepoGraph = ({ project, config }: Props) => {
   } | null>(null);
   const [revert, { isLoading: reverting }] = useRevertCommitMutation();
   const [pick, { isLoading: picking }] = useCherryPickMutation();
+  const [resetting, setResetting] = React.useState<string | null>(null);
+  const [reset] = useResetMutation();
   // Designers edit the project meanwhile, so the list is asked for again every 15 s.
   const { data: uncommitted } = useGetUncommittedQuery(
     { project, config },
@@ -833,6 +1018,15 @@ const RepoGraph = ({ project, config }: Props) => {
     }
   };
   const commitRefused = status?.policy?.refused?.DESIGNER_COMMIT;
+  const resetRefused = status?.policy?.refused?.RESET_UNDO;
+  const doReset = (sha: string, mode: ResetMode) => {
+    setResetting(null);
+    setRefusal(null);
+    reset({ project, config, sha, mode })
+      .unwrap()
+      .then((r) => toasts.notifySuccess(r.message))
+      .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
+  };
   const changeCount = uncommitted?.changes.length ?? 0;
   const doApply = () => {
     const a = applying;
@@ -874,6 +1068,18 @@ const RepoGraph = ({ project, config }: Props) => {
         disabled: !!off || !g.branch || picking,
         title: off || `Applies this commit's change onto ${g.branch}.`,
         onSelect: () => setApplying({ kind: "pick", sha }),
+      },
+      {
+        text: `Reset ${g.branch ?? "the branch"} to here…`,
+        disabled: !!resetRefused || !g.branch || sha === g.headSha,
+        title:
+          resetRefused ||
+          (!g.branch
+            ? "HEAD is not on a branch."
+            : sha === g.headSha
+              ? `${g.branch} is already here.`
+              : `Moves ${g.branch} to this commit: soft, mixed or hard. Shows what it would do first.`),
+        onSelect: () => setResetting(sha),
       },
       { text: "Copy SHA", onSelect: () => copySha(toasts, sha) },
     ];
@@ -1041,6 +1247,10 @@ const RepoGraph = ({ project, config }: Props) => {
           onChange={(e: unknown) =>
             setField((selectValue(e) as SearchField) || "message")
           }
+        />
+        <UndoButton
+          repo={{ project, config }}
+          onRefused={(message) => setRefusal({ message, files: [] })}
         />
         {changeCount > 0 && selected ? (
           <Button colorClass="secondary" onClick={() => setSelected(null)}>
@@ -1406,6 +1616,14 @@ const RepoGraph = ({ project, config }: Props) => {
         }}
         onClose={() => setApplying(null)}
         onConfirm={doApply}
+      />
+      <ResetDialog
+        key={resetting ?? ""}
+        repo={{ project, config }}
+        branch={g.branch ?? ""}
+        sha={resetting}
+        onClose={() => setResetting(null)}
+        onConfirm={doReset}
       />
       <Modal
         open={tagDelete !== null}

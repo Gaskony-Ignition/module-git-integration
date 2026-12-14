@@ -262,6 +262,75 @@ async function commitRoutes(rel, pre, dir, body, tag) {
     && four.parent && four.files === R('c.txt') && four.meta === `admin|side ${tag}` && four.there && four.notSide,
   `listed ${mine} (reformatted ${json} listed=${reformatListed}); commit ${c1.status} ${JSON.stringify(one)}; amend ${c2.status} ${JSON.stringify(two)}; revert ${rv.status} ${rv.text.slice(0, 120)} ${JSON.stringify(three)}; cherry-pick ${cp.status} ${cp.text.slice(0, 120)} ${JSON.stringify(four)}`);
 }
+// The backup refs of a repository (refs/gitcfg/backup/…), by name.
+const backups = (rel) => cgit(rel, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter(Boolean);
+// A commit on HEAD made with git plumbing (same tree), so nothing staged rides along; answers its SHA.
+const emptyCommit = (rel, msg) => { const c = cgit(rel, `commit-tree HEAD^{tree} -p HEAD -m "${msg}"`); cgit(rel, `update-ref HEAD ${c}`); return c; };
+// Reset on one repository (body: project or repo; rel its folder under the data directory, pre the
+// project's prefix there, dir a fresh folder): three commits, then each mode in modes previewed, run
+// and undone. Soft leaves the third file staged, mixed untracked; hard (with a tracked file edited and
+// an untracked one, when dirty) removes the later files, keeps the edit in a new backup commit on the
+// old HEAD, and Undo puts both back. Checked with git: HEAD, status, files and the backup's content.
+async function resetRoutes(rel, pre, dir, body, tag, { dirty = true, modes = ['soft', 'mixed', 'hard'] } = {}) {
+  const relp = rel === '.' ? '' : `${rel}/`;
+  const qs = body.project ? `project=${body.project}` : 'repo=config';
+  const head = () => cgit(rel, 'rev-parse HEAD');
+  const R = (x) => `${pre}${dir}/${x}`;
+  const at = (x) => `${relp}${R(x)}`;
+  const exists = (x) => dexec(`test -e ${DATA}/${at(x)} && echo y || echo n`) === 'y';
+  const st = () => cgit(rel, `status --porcelain -- ${pre}${dir}`);
+  asGw(`mkdir -p ${DATA}/${relp}${pre}${dir}`);
+  const c = [];
+  for (const n of [1, 2, 3]) {
+    writeIn(at(`f${n}.txt`), `${n}\n`);
+    cgit(rel, `add ${R(`f${n}.txt`)}`);
+    cgit(rel, `commit -q -m "reset ${tag} ${n}" --only ${R(`f${n}.txt`)}`);
+    c.push(head());
+  }
+  const pv = async (sha, mode) => (await api('GET', `/reset-preview?${qs}&sha=${sha}&mode=${mode}`)).json;
+  const out = {};
+  const good = [];
+  const p0 = await pv(c[0], 'soft');
+  out.preview = { leaving: (p0.leaving || []).map((x) => x.sha).join(',') === `${c[2]},${c[1]}`, count: p0.leavingCount, refused: p0.refused || null };
+  good.push(out.preview.leaving && out.preview.count === 2 && !out.preview.refused);
+  for (const mode of modes.filter((m) => m !== 'hard')) {
+    const r = await api('POST', '/reset', { ...body, sha: c[1], mode });
+    const after = { ok: ok(r), head: head() === c[1], st: st() };
+    const u = await api('POST', '/undo', body);
+    out[mode] = { ...after, undo: ok(u), back: head() === c[2], stAfter: st() };
+    good.push(after.ok && after.head && after.st === (mode === 'soft' ? 'A  ' : '?? ') + R('f3.txt') && ok(u) && head() === c[2] && st() === '');
+  }
+  if (modes.includes('hard')) {
+    if (dirty) {
+      writeIn(at('f1.txt'), 'dirty\n');
+      writeIn(at('u.txt'), 'untracked\n');
+    }
+    const ph = await pv(c[0], 'hard');
+    out.hardPreview = { files: (ph.files || []).join(','), uncommitted: (ph.uncommitted || []).join(','), refused: ph.refused || null };
+    const before = backups(rel);
+    const r = await api('POST', '/reset', { ...body, sha: c[0], mode: 'hard' });
+    const made = backups(rel).filter((x) => !before.includes(x));
+    const b = made[0];
+    out.hard = { ok: ok(r), head: head() === c[0], gone: !exists('f2.txt') && !exists('f3.txt'), f1: fileIn(at('f1.txt')).trim(),
+      untracked: dirty ? fileIn(at('u.txt')).trim() : '-', made: made.length, said: r.json.backup === b,
+      parent: !!b && cgit(rel, `rev-parse ${b}~1`) === c[2], kept: b ? cgit(rel, `show ${b}:${R('f1.txt')}`) : '' };
+    const s = (await api('GET', `/undo-state?${qs}`)).json;
+    const u = await api('POST', '/undo', { ...body, id: s.id });
+    out.hardUndo = { state: s.available && s.kind === 'reset' && (s.will || '').includes(b), ok: ok(u), head: head() === c[2],
+      back: exists('f2.txt') && exists('f3.txt'), f1: fileIn(at('f1.txt')).trim(), st: st() };
+    const rp = (x) => (pre ? R(x).slice(pre.length) : R(x));
+    good.push(out.hardPreview.files === `${rp('f2.txt')},${rp('f3.txt')}` && out.hardPreview.uncommitted === (dirty ? rp('f1.txt') : '') && !out.hardPreview.refused
+      && out.hard.ok && out.hard.head && out.hard.gone && out.hard.f1 === '1' && out.hard.untracked === (dirty ? 'untracked' : '-') && out.hard.made === 1
+      && out.hard.said && out.hard.parent && out.hard.kept === (dirty ? 'dirty' : '1')
+      && out.hardUndo.state && out.hardUndo.ok && out.hardUndo.head && out.hardUndo.back && out.hardUndo.f1 === (dirty ? 'dirty' : '1')
+      && out.hardUndo.st === (dirty ? `M ${R('f1.txt')}\n?? ${R('u.txt')}` : ''));  // cgit trims the leading space of ' M'
+    if (dirty) {
+      cgit(rel, `checkout -q -- ${R('f1.txt')}`);
+      asGw(`rm -f ${DATA}/${at('u.txt')}`);
+    }
+  }
+  return pass(good.every(Boolean), `${good.map((g) => (g ? 'y' : 'n')).join('')} ${JSON.stringify(out)}`);
+}
 const ls = {};
 // The fixtures' Main view, edited as the Designer would save it: the Title label's text changed
 // and given a position, a label added. Answers the original bytes (base64), for a restore.
@@ -643,6 +712,145 @@ async function sep1() {
       && /^Commits are off/.test(said.DESIGNER_COMMIT || '') && kept,
     `no session/no CSRF ${JSON.stringify(got)}; policy ${lock.status} → ${JSON.stringify(pol)}; status says "${said.DESIGNER_COMMIT}"; HEAD and file kept=${kept}`);
   });
+  await check('reset-preview and reset on a project (Separate): soft, mixed and hard each move the branch and are undone; hard keeps the uncommitted edit in a backup', async () =>
+    resetRoutes('projects/Example_B', '', 'rs-sep', { project: 'Example_B' }, 'sep'));
+  await check('reset hard on the gateway config repository, and undone', async () =>
+    resetRoutes('.', '', 'config/rs-cfg', { repo: 'config' }, 'cfg', { dirty: false, modes: ['hard'] }));
+  await check('a hard reset prunes backups older than 7 days and keeps newer ones', async () => {
+    const R = 'projects/Example_B';
+    const now = +dexec('date +%s');
+    const stamp = (sec) => new Date(sec * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const old = `refs/gitcfg/backup/${stamp(now - 8 * 86400)}-reset`;
+    const recent = `refs/gitcfg/backup/${stamp(now - 6 * 86400)}-discard`;
+    cgit(R, `update-ref ${old} HEAD`);
+    cgit(R, `update-ref ${recent} HEAD`);
+    const base = cgit(R, 'rev-parse HEAD');
+    emptyCommit(R, 'prune me');
+    const r = await api('POST', '/reset', { project: 'Example_B', sha: base, mode: 'hard' });
+    const refs = backups(R);
+    cgit(R, `update-ref -d ${recent}`);
+    return pass(ok(r) && cgit(R, 'rev-parse HEAD') === base && !refs.includes(old) && refs.includes(recent) && refs.includes(r.json.backup),
+      `${r.status} ${r.text.slice(0, 160)}; backups ${refs.join(' ')}; old ${old} recent ${recent}`);
+  });
+  await check('discard puts the ticked resources back as committed, keeping them in a backup; undo restores them', async () => {
+    const R = 'projects/Example_B';
+    const B = { project: 'Example_B' };
+    const ex = (x) => dexec(`test -e ${DATA}/${R}/${x} && echo y || echo n`) === 'y';
+    asGw(`mkdir -p ${DATA}/${R}/dd`);
+    writeIn(`${R}/dd/a.txt`, 'a\n');
+    writeIn(`${R}/dd/b.txt`, 'b\n');
+    cgit(R, 'add dd');
+    cgit(R, 'commit -q -m "discard base" --only dd');
+    const head0 = cgit(R, 'rev-parse HEAD');
+    writeIn(`${R}/dd/a.txt`, 'changed\n');
+    asGw(`rm ${DATA}/${R}/dd/b.txt && mkdir -p ${DATA}/${R}/dd/resX`);
+    writeIn(`${R}/dd/resX/resource.json`, '{"scope":"A","version":1,"restricted":false,"overridable":true,"files":["code.py"],"attributes":{}}\n');
+    writeIn(`${R}/dd/resX/code.py`, 'x = 2\n');
+    writeIn(`${R}/dd/c.txt`, 'keep\n');
+    const listed = ((await api('GET', '/uncommitted?project=Example_B')).json.changes || []).filter((x) => x.path.startsWith('dd/'))
+      .map((x) => `${x.path}:${x.kind}`).sort().join(',');
+    const before = backups(R);
+    const r = await api('POST', '/discard', { ...B, paths: ['dd/a.txt', 'dd/b.txt', 'dd/resX'] });
+    const b = backups(R).filter((x) => !before.includes(x))[0];
+    const after = { head: cgit(R, 'rev-parse HEAD') === head0, a: fileIn(`${R}/dd/a.txt`).trim(), b: ex('dd/b.txt'), resX: ex('dd/resX'), c: ex('dd/c.txt'),
+      st: cgit(R, 'status --porcelain -- dd') };
+    const kept = b ? { a: cgit(R, `show ${b}:dd/a.txt`), b: cgit(R, `ls-tree ${b} dd/b.txt`), code: cgit(R, `show ${b}:dd/resX/code.py`), parent: cgit(R, `rev-parse ${b}~1`) === head0 } : {};
+    const s = (await api('GET', '/undo-state?project=Example_B')).json;
+    const u = await api('POST', '/undo', { ...B, id: s.id });
+    const undone = { a: fileIn(`${R}/dd/a.txt`).trim(), b: ex('dd/b.txt'), code: fileIn(`${R}/dd/resX/code.py`).trim(), c: ex('dd/c.txt') };
+    const again = await api('POST', '/undo', B);
+    asGw(`rm -rf ${DATA}/${R}/dd/resX ${DATA}/${R}/dd/c.txt`);
+    cgit(R, 'checkout -q -- dd');
+    return pass(listed === 'dd/a.txt:modified,dd/b.txt:deleted,dd/c.txt:added,dd/resX:added' && ok(r) && r.json.backup === b
+      && after.head && after.a === 'a' && after.b && !after.resX && after.c && after.st === '?? dd/c.txt'
+      && kept.a === 'changed' && kept.b === '' && kept.code === 'x = 2' && kept.parent
+      && s.available && s.kind === 'discard' && /Puts back the 4 discarded/.test(s.will || '') && ok(u)
+      && undone.a === 'changed' && !undone.b && undone.code === 'x = 2' && undone.c && again.status === 409 && /Nothing to undo/.test(again.json.error || ''),
+    `listed ${listed}; discard ${r.status} ${r.text.slice(0, 120)}; after ${JSON.stringify(after)}; backup ${b} ${JSON.stringify(kept)}; state ${JSON.stringify(s)}; undo ${u.status} ${JSON.stringify(undone)}; again ${again.status} ${again.json.error}`);
+  });
+  await check('undo takes back a commit, an amend, a revert, a cherry-pick, a branch and a tag made on the page, one level each', async () => {
+    const R = 'projects/Example_B';
+    const B = { project: 'Example_B' };
+    const head = () => cgit(R, 'rev-parse HEAD');
+    const st = (p) => cgit(R, `status --porcelain -uall -- ${p}`);
+    const ex = (x) => dexec(`test -e ${DATA}/${R}/${x} && echo y || echo n`) === 'y';
+    const state = async () => (await api('GET', '/undo-state?project=Example_B')).json;
+    asGw(`mkdir -p ${DATA}/${R}/ud`);
+    const out = {};
+    const h0 = head();
+    writeIn(`${R}/ud/c1.txt`, 'c1\n');
+    await api('POST', '/commit-changes', { ...B, paths: ['ud/c1.txt'], message: 'undo c1' });
+    let s = await state();
+    let u = await api('POST', '/undo', { ...B, id: s.id });
+    const why = { s, u: `${u.status} ${u.text.slice(0, 120)}`, head: head() === h0, st: st('ud') };
+    out.commit = s.kind === 'commit' && s.available && /become uncommitted/.test(s.will) && ok(u) && head() === h0 && st('ud') === '?? ud/c1.txt'
+      && (await api('POST', '/undo', B)).status === 409;
+    await api('POST', '/commit-changes', { ...B, paths: ['ud/c1.txt'], message: 'undo c1' });
+    const h1 = head();
+    writeIn(`${R}/ud/c2.txt`, 'c2\n');
+    await api('POST', '/commit-changes', { ...B, paths: ['ud/c2.txt'], message: 'undo amended', amend: true });
+    const amended = head() !== h1 && cgit(R, `rev-parse ${head()}~1`) === h0;
+    s = await state();
+    u = await api('POST', '/undo', { ...B, id: s.id });
+    out.amend = amended && s.kind === 'amend' && ok(u) && head() === h1 && st('ud') === '?? ud/c2.txt';
+    asGw(`rm -f ${DATA}/${R}/ud/c2.txt`);
+    await api('POST', '/revert-commit', { ...B, sha: h1 });
+    const reverted = head() !== h1 && !ex('ud/c1.txt');
+    s = await state();
+    u = await api('POST', '/undo', { ...B, id: s.id });
+    out.revert = reverted && s.kind === 'revert' && ok(u) && head() === h1 && ex('ud/c1.txt') && st('ud') === '';
+    writeIn(`${R}/ud/p.txt`, 'p\n');
+    cgit(R, 'add ud/p.txt');
+    cgit(R, 'commit -q -m "undo side" --only ud/p.txt');
+    const side = head();
+    cgit(R, `branch ud-side ${side}`);
+    cgit(R, `reset -q --keep ${h1}`);
+    await api('POST', '/cherry-pick', { ...B, sha: side });
+    const picked = head() !== h1 && ex('ud/p.txt');
+    s = await state();
+    u = await api('POST', '/undo', { ...B, id: s.id });
+    out.pick = picked && s.kind === 'cherry-pick' && ok(u) && head() === h1 && !ex('ud/p.txt') && st('ud') === '';
+    await api('POST', '/create-branch-at', { ...B, sha: h0, name: 'ud-b' });
+    const madeB = refAt(R, 'refs/heads/ud-b') === h0;
+    s = await state();
+    u = await api('POST', '/undo', { ...B, id: s.id });
+    out.branch = madeB && s.kind === 'branch' && /Deletes branch ud-b/.test(s.will) && ok(u) && refAt(R, 'refs/heads/ud-b') === '' && head() === h1;
+    await api('POST', '/create-tag-at', { ...B, sha: h0, name: 'ud-t', message: 'undo tag' });
+    const madeT = refAt(R, 'refs/tags/ud-t') === h0;
+    s = await state();
+    u = await api('POST', '/undo', { ...B, id: s.id });
+    out.tag = madeT && s.kind === 'tag' && ok(u) && refAt(R, 'refs/tags/ud-t') === '' && head() === h1;
+    cgit(R, 'branch -D ud-side');
+    return pass(Object.values(out).every(Boolean), `${JSON.stringify(out)} commit: ${JSON.stringify(why)}`);
+  });
+  await check('reset, discard and undo refuse with no session, no CSRF token, and with Reset and undo off in the Git policy', async () => {
+    const R = 'projects/Example_B';
+    const head = cgit(R, 'rev-parse HEAD');
+    emptyCommit(R, 'policy undo');
+    const top = cgit(R, 'rev-parse HEAD');
+    await api('POST', '/create-tag-at', { project: 'Example_B', sha: top, name: 'rp-undo' });
+    asGw(`mkdir -p ${DATA}/${R}/pcx`);
+    writeIn(`${R}/pcx/rp.txt`, 'rp\n');
+    const routes = [['/reset', { project: 'Example_B', sha: head, mode: 'hard' }], ['/discard', { project: 'Example_B', paths: ['pcx/rp.txt'] }],
+      ['/undo', { project: 'Example_B' }]];
+    const got = [];
+    for (const [r, b] of routes) {
+      const anon = spawnSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', 'POST', '-H', 'Content-Type: application/json', '-d', JSON.stringify(b), `${GW}/data/git-config${r}`], { encoding: 'utf8' }).stdout;
+      const nocsrf = await ctx.request.fetch(`${GW}/data/git-config${r}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(b), failOnStatusCode: false });
+      got.push([r, +anon, nocsrf.status()]);
+    }
+    const lock = await api('POST', '/policy', { ...OPEN_POLICY, resetUndo: false });
+    const said = ((await api('GET', '/status')).json.policy || {}).refused || {};
+    const pol = [];
+    for (const [r, b] of routes) { const x = await api('POST', r, b); pol.push([r, x.status, x.json.error]); }
+    await api('POST', '/policy', OPEN_POLICY);
+    const kept = cgit(R, 'rev-parse HEAD') === top && cgit(R, 'status --porcelain -- pcx/rp.txt') === '?? pcx/rp.txt' && refAt(R, 'refs/tags/rp-undo') === top;
+    asGw(`rm -f ${DATA}/${R}/pcx/rp.txt`);
+    cgit(R, 'tag -d rp-undo');
+    return pass(got.every(([, a, n]) => a >= 400 && n >= 400) && ok(lock) && pol.every(([, st, e]) => st === 403 && /^Reset, discard and undo are off/.test(e))
+      && /^Reset, discard and undo are off/.test(said.RESET_UNDO || '') && kept,
+    `no session/no CSRF ${JSON.stringify(got)}; policy ${lock.status} → ${JSON.stringify(pol)}; status says "${said.RESET_UNDO}"; HEAD, file and tag kept=${kept}`);
+  });
   await check('Sync — pull brings a remote commit in', async () => {
     const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-pull', branch: 'main', intervalSeconds: 3600 });
     remoteCommit('dev', 'example-a', `printf "def hello():\\n\\treturn 'v2'\\n" > ${CODE} && git commit -qam "v2"`);
@@ -699,6 +907,42 @@ async function sep1() {
     return pass(/origin\/main/.test(onRemote) && u.head && u.head.sha === head && u.head.pushed === 'origin/main'
       && r.status === 409 && /already on origin\/main/.test(r.json.error) && kept,
     `on remote: ${onRemote}; head ${JSON.stringify(u.head)}; amend ${r.status} ${r.json.error}; HEAD and file kept=${kept}`);
+  });
+  await check('reset refuses to move a branch below its upstream, with the reason; back to the upstream itself it goes', async () => {
+    const R = 'projects/Example_A';
+    const head0 = cgit(R, 'rev-parse HEAD');
+    const onRemote = cgit(R, 'branch -r --contains HEAD');
+    const below = cgit(R, 'rev-parse HEAD~1');
+    const p = (await api('GET', `/reset-preview?project=Example_A&sha=${below}&mode=mixed`)).json;
+    const r = await api('POST', '/reset', { project: 'Example_A', sha: below, mode: 'mixed' });
+    const r2 = await api('POST', '/reset', { project: 'Example_A', sha: below, mode: 'hard' });
+    const kept = cgit(R, 'rev-parse HEAD') === head0;
+    const L = emptyCommit(R, 'local only, above the upstream');
+    const p2 = (await api('GET', `/reset-preview?project=Example_A&sha=${head0}&mode=mixed`)).json;
+    const r3 = await api('POST', '/reset', { project: 'Example_A', sha: head0, mode: 'mixed' });
+    return pass(/origin\/main/.test(onRemote) && /below origin\/main/.test(p.refused || '') && r.status === 409 && r.json.error === p.refused
+      && r2.status === 409 && kept && !p2.refused && p2.leavingCount === 1 && p2.leaving[0].sha === L && ok(r3) && cgit(R, 'rev-parse HEAD') === head0,
+    `on remote: ${onRemote}; preview "${p.refused}"; reset ${r.status} "${r.json.error}"; hard ${r2.status}; kept=${kept}; to upstream: ${JSON.stringify(p2).slice(0, 200)} reset ${r3.status} ${r3.text.slice(0, 100)}`);
+  });
+  await check('undo is refused once HEAD has moved (a new commit) or the commit is on the remote (pushed)', async () => {
+    const RB = 'projects/Example_B';
+    writeIn(`${RB}/ud-moved.txt`, 'm\n');
+    const c = await api('POST', '/commit-changes', { project: 'Example_B', paths: ['ud-moved.txt'], message: 'undo moved' });
+    const later = emptyCommit(RB, 'a later commit');
+    const s = (await api('GET', '/undo-state?project=Example_B')).json;
+    const u = await api('POST', '/undo', { project: 'Example_B' });
+    const keptB = cgit(RB, 'rev-parse HEAD') === later;
+    const RA = 'projects/Example_A';
+    writeIn(`${RA}/ud-pushed.txt`, 'p\n');
+    const c2 = await api('POST', '/commit-changes', { project: 'Example_A', paths: ['ud-pushed.txt'], message: 'undo pushed' });
+    const before = (await api('GET', '/undo-state?project=Example_A')).json;
+    const push = await api('POST', '/project-push', { project: 'Example_A' });
+    const s2 = (await api('GET', '/undo-state?project=Example_A')).json;
+    const u2 = await api('POST', '/undo', { project: 'Example_A' });
+    const keptA = cgit(RA, 'rev-parse HEAD') === c2.json.sha && bareRev('dev', 'example-a', 'refs/heads/main') === c2.json.sha;
+    return pass(ok(c) && !s.available && /HEAD has moved/.test(s.reason || '') && u.status === 409 && u.json.error === s.reason && keptB
+      && ok(c2) && before.available && ok(push) && !s2.available && /already on origin\/main/.test(s2.reason || '') && u2.status === 409 && keptA,
+    `moved: ${JSON.stringify(s)} undo ${u.status}; pushed: before ${JSON.stringify(before)} push ${push.status} after ${JSON.stringify(s2)} undo ${u2.status}; kept B=${keptB} A=${keptA}`);
   });
   await check('a project scan does not make the next import delete the tags snapshot', async () => {
     const TAGS = '{"tags":[{"name":"snapTag","tagType":"AtomicTag","valueSource":"memory","dataType":"Int4","value":3}]}';
@@ -1153,6 +1397,22 @@ async function comb() {
     return pass(listed === 'pco/a.txt' && out.status === 400 && ok(r) && cgit('.', `rev-parse ${h}~1`) === before && files === 'projects/Example_A/pco/a.txt'
       && /A  projects\/Example_B\/pco\/b.txt/.test(left) && /\?\? config\/pco\//.test(left),
     `listed ${listed}; outside path ${out.status}; commit ${r.status} ${r.text.slice(0, 100)} files=${files}; left ${JSON.stringify(left)}`);
+  });
+  await check('reset on a project in Combined: soft, mixed and hard each move the gateway repository and are undone', async () =>
+    resetRoutes('.', 'projects/Example_A/', 'rs-comb', { project: 'Example_A' }, 'comb'));
+  await check('reset in Combined: the preview says it moves the whole gateway; hard is refused while another project has uncommitted changes, soft is not', async () => {
+    const out = `projects/Example_B/${CODE}`;
+    const base = cgit('.', 'rev-parse HEAD');
+    const top = emptyCommit('.', 'comb reset refusal');
+    asGw(`echo '# reset dirty' >> ${DATA}/${out}`);
+    const hard = (await api('GET', `/reset-preview?project=Example_A&sha=${base}&mode=hard`)).json;
+    const soft = (await api('GET', `/reset-preview?project=Example_A&sha=${base}&mode=soft`)).json;
+    const r = await api('POST', '/reset', { project: 'Example_A', sha: base, mode: 'hard' });
+    const kept = cgit('.', 'rev-parse HEAD') === top && /reset dirty/.test(fileIn(out));
+    cgit('.', `checkout -q -- ${out}`);
+    return pass(hard.wholeGateway && /outside this project/.test(hard.refused || '') && (hard.refused || '').includes(out) && soft.wholeGateway && !soft.refused
+      && r.status === 409 && r.json.error === hard.refused && kept,
+    `hard ${JSON.stringify(hard).slice(0, 300)}; soft refused=${soft.refused} whole=${soft.wholeGateway}; reset ${r.status} "${r.json.error}"; kept=${kept}`);
   });
   await check('file-diff of a view.json lists its components with ?project= and on the gateway repository (Combined)', async () => {
     const rel = `projects/Example_A/${VIEW}`;
@@ -1614,6 +1874,22 @@ async function audit() {
     return pass(ok(sync) && ok(p) && a.json.changed && !b.json.changed && push.length === 1 && pull.length === 1 && push[0].actor === 'admin'
       && /commit=[0-9a-f]{40}.*credential of admin; from the Versioning page/.test(push[0].text) && /from the Versioning page/.test(pull[0].text),
     `push ${p.status} pull ${a.text.slice(0, 80)} / ${b.text.slice(0, 60)}; rows ${JSON.stringify(rows).slice(0, 400)}`);
+  });
+  await check('reset, discard and undo from the page write one row each', async () => {
+    const R = 'projects/Example_A';
+    const base = cgit(R, 'rev-parse HEAD');
+    emptyCommit(R, 'audit reset');
+    const t0 = gwNow();
+    const r = await api('POST', '/reset', { project: 'Example_A', sha: base, mode: 'mixed' });
+    const u = await api('POST', '/undo', { project: 'Example_A' });
+    writeIn(`${R}/aud-discard.txt`, 'x\n');
+    const d = await api('POST', '/discard', { project: 'Example_A', paths: ['aud-discard.txt'] });
+    const rows = (await auditRows(t0)).map((i) => ({ action: i.action, actor: i.actor, text: `${i.actionTarget} ${i.actionValue}` }))
+      .filter((i) => /^Example_A /.test(i.text));
+    const one = (a, re) => { const x = rows.filter((i) => i.action === a); return x.length === 1 && x[0].actor === 'admin' && re.test(x[0].text); };
+    return pass(ok(r) && ok(u) && ok(d) && one('git reset', /mixed reset from [0-9a-f]{40}; from the Versioning page/) && one('git undo', /undid the reset/)
+      && one('git discard', /discarded 1 file\(s\) of 1 resource\(s\); backup refs\/gitcfg\/backup\//),
+    `${r.status} ${u.status} ${d.status}; rows ${JSON.stringify(rows).slice(0, 500)}`);
   });
   await check('project added from repository writes one row', async () => {
     const r = await oneRow(gwNow(), 'git project added from repository', async () =>

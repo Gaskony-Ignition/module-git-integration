@@ -13,7 +13,17 @@ public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean bra
                         Boolean layoutSwitch, List<String> deliveryModes,
                         List<String> allowedRemoteHosts, Boolean forcePushAllowed,
                         Boolean allowInsecureRemotes, Boolean githubMergedOnly, List<String> githubHosts,
-                        Boolean pullFastForwardOnly, Integer commitQuietSeconds) {
+                        Boolean pullFastForwardOnly, Integer commitQuietSeconds, Boolean resetUndo) {
+
+    /** A policy saved before 4.10.0: Reset and undo reads as on. */
+    public GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean branchSwitch, Boolean layoutSwitch,
+                     List<String> deliveryModes, List<String> allowedRemoteHosts, Boolean forcePushAllowed,
+                     Boolean allowInsecureRemotes, Boolean githubMergedOnly, List<String> githubHosts,
+                     Boolean pullFastForwardOnly, Integer commitQuietSeconds) {
+        this(pushAllowed, designerCommit, branchSwitch, layoutSwitch, deliveryModes, allowedRemoteHosts,
+                forcePushAllowed, allowInsecureRemotes, githubMergedOnly, githubHosts, pullFastForwardOnly,
+                commitQuietSeconds, null);
+    }
 
     /** A policy saved before 4.9.0: Pull merges, the 2 s quiet period. */
     public GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean branchSwitch, Boolean layoutSwitch,
@@ -58,6 +68,11 @@ public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean bra
 
     public boolean commit() {
         return designerCommit == null || designerCommit;
+    }
+
+    /** Reset, Discard and Undo on the Graph tab. On unless set. */
+    public boolean resetAndUndo() {
+        return resetUndo == null || resetUndo;
     }
 
     public boolean branches() {
@@ -125,6 +140,9 @@ public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean bra
         if (commit() && !before.commit()) {
             out.add("commits");
         }
+        if (resetAndUndo() && !before.resetAndUndo()) {
+            out.add("reset and undo");
+        }
         if (branches() && !before.branches()) {
             out.add("branches");
         }
@@ -169,7 +187,7 @@ public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean bra
     /** Every setting in one line, for an audit row. */
     public String summary() {
         return "push " + onOff(push()) + ", force push " + onOff(forcePush()) + ", Designer commit "
-                + onOff(commit()) + ", branches " + onOff(branches()) + ", layout " + onOff(layout())
+                + onOff(commit()) + ", reset and undo " + onOff(resetAndUndo()) + ", branches " + onOff(branches()) + ", layout " + onOff(layout())
                 + ", deliveries " + String.join("/", deliveries()) + ", hosts "
                 + (hosts().isEmpty() ? "any" : String.join(" ", hosts())) + ", insecure remotes "
                 + onOff(insecureRemotes()) + ", GitHub-merged only " + onOff(githubMerged())

@@ -1,9 +1,10 @@
 import React from "react";
-import { Button, useToastNotifications } from "../../webui";
+import { Button, Modal, useToastNotifications } from "../../webui";
 import {
   RepoArg,
   UncommittedResp,
   useCommitChangesMutation,
+  useDiscardMutation,
   useGetStatusQuery,
 } from "./GitConfig.service";
 import { TextArea } from "./fields";
@@ -12,6 +13,29 @@ import { errorMessage } from "./errors";
 // The message without the gateway's own Gateway-Mode trailer, which the commit adds back.
 const withoutTrailer = (m: string) =>
   m.replace(/\n+Gateway-Mode: .*\s*$/, "").trim();
+
+// A dialog's list, cut short so the dialog fits a laptop screen with no scroll bar inside it.
+export const ShortList = ({
+  label,
+  items,
+  total,
+  max = 6,
+}: {
+  label: string;
+  items: React.ReactNode[];
+  total?: number;
+  max?: number;
+}) => {
+  const more = (total ?? items.length) - Math.min(items.length, max);
+  return (
+    <ul className="gitcfg-short-list" aria-label={label}>
+      {items.slice(0, max).map((it, i) => (
+        <li key={i}>{typeof it === "string" ? <code>{it}</code> : it}</li>
+      ))}
+      {more > 0 ? <li className="gitcfg-hint">and {more} more</li> : null}
+    </ul>
+  );
+};
 
 // Ticks whole resources (or files) of the picked repository to commit, a message, Amend. The
 // gateway commits only the ticked ones, with --only, as the signed-in user.
@@ -26,6 +50,9 @@ const CommitPanel = ({
   const { data: status } = useGetStatusQuery();
   const refused = status?.policy?.refused?.DESIGNER_COMMIT;
   const [commit, { isLoading: committing }] = useCommitChangesMutation();
+  const discardRefused = status?.policy?.refused?.RESET_UNDO;
+  const [discard, { isLoading: discarding }] = useDiscardMutation();
+  const [confirmDiscard, setConfirmDiscard] = React.useState(false);
   const [ticked, setTicked] = React.useState<Set<string>>(new Set());
   const [message, setMessage] = React.useState("");
   const [amend, setAmend] = React.useState(false);
@@ -50,6 +77,17 @@ const CommitPanel = ({
         setTicked(new Set());
         setMessage("");
         setAmend(false);
+      })
+      .catch((e) => setError(errorMessage(e)));
+  };
+  const doDiscard = () => {
+    setConfirmDiscard(false);
+    setError(null);
+    discard({ ...repo, paths: chosen })
+      .unwrap()
+      .then((r) => {
+        toasts.notifySuccess(r.message);
+        setTicked(new Set());
       })
       .catch((e) => setError(errorMessage(e)));
   };
@@ -126,23 +164,59 @@ const CommitPanel = ({
           {error}
         </p>
       ) : null}
-      <Button
-        colorClass="primary"
-        disabled={
-          !!refused ||
-          committing ||
-          !message.trim() ||
-          (!amend && chosen.length === 0)
-        }
-        title={refused || undefined}
-        onClick={doCommit}
-      >
-        {committing
-          ? "Committing…"
-          : amend
-            ? "Amend"
-            : `Commit ${chosen.length || ""}`.trim()}
-      </Button>
+      <div className="gitcfg-commit-actions">
+        <Button
+          colorClass="primary"
+          disabled={
+            !!refused ||
+            committing ||
+            !message.trim() ||
+            (!amend && chosen.length === 0)
+          }
+          title={refused || undefined}
+          onClick={doCommit}
+        >
+          {committing
+            ? "Committing…"
+            : amend
+              ? "Amend"
+              : `Commit ${chosen.length || ""}`.trim()}
+        </Button>
+        <Button
+          colorClass="secondary"
+          disabled={!!discardRefused || discarding || chosen.length === 0}
+          title={
+            discardRefused ||
+            "Throws away the uncommitted changes to the ticked resources. They are kept in a backup, so Undo can put them back."
+          }
+          onClick={() => setConfirmDiscard(true)}
+        >
+          {discarding ? "Discarding…" : "Discard…"}
+        </Button>
+      </div>
+      <Modal
+        open={confirmDiscard}
+        type="confirm"
+        title={`Discard ${chosen.length} change(s)`}
+        modalConfig={{
+          confirmationText: (
+            <div className="gitcfg">
+              <p>
+                Puts these back as they are in the last commit, for everyone
+                using this gateway. Open Designers pick it up on their next
+                refresh. What is thrown away is kept in a backup for 7 days;
+                Undo puts it back.
+              </p>
+              <ShortList label="To discard" items={chosen} />
+            </div>
+          ),
+          primaryText: "Discard",
+          secondaryText: "Cancel",
+          warningGeneral: true,
+        }}
+        onClose={() => setConfirmDiscard(false)}
+        onConfirm={doDiscard}
+      />
     </div>
   );
 };

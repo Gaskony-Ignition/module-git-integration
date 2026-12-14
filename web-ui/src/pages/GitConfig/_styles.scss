@@ -1553,3 +1553,38 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
     color: var(--error);
   }
 }
+
+// A dialog's list cut short (ShortList): no scroll bar inside a dialog.
+.gitcfg-short-list {
+  margin: 0 0 var(--gitcfg-space-2);
+  padding-left: var(--gitcfg-space-4);
+
+  li {
+    overflow-wrap: anywhere;
+  }
+}
+
+// Reset <branch> to here: the mode, then what it would do.
+.gitcfg-reset {
+  [role="radiogroup"] {
+    display: flex;
+    gap: var(--gitcfg-space-3);
+  }
+
+  p {
+    margin: var(--gitcfg-space-1) 0;
+  }
+}
+
+.gitcfg-reset-whole {
+  color: var(--warning-dark);
+}
+
+.gitcfg-undo {
+  display: inline-flex;
+}
+
+.gitcfg-commit-actions {
+  display: flex;
+  gap: var(--gitcfg-space-2);
+}

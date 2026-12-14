@@ -16,6 +16,8 @@ import com.operametrix.ignition.git.records.ModeStore;
 import com.operametrix.ignition.git.managers.BranchHygiene;
 import com.operametrix.ignition.git.managers.RefCreate;
 import com.operametrix.ignition.git.managers.PageCommit;
+import com.operametrix.ignition.git.managers.PageReset;
+import com.operametrix.ignition.git.managers.PageUndo;
 import com.operametrix.ignition.git.managers.ProjectRemote;
 import com.operametrix.ignition.git.managers.Refusal;
 import com.operametrix.ignition.git.managers.PolicyGate;
@@ -590,6 +592,21 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/cherry-pick").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler((req, resp) -> handleApplyCommit(req, resp, true)).mount();
+        routes.newRoute("/reset-preview").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleResetPreview).mount();
+        routes.newRoute("/reset").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleReset).mount();
+        routes.newRoute("/discard").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleDiscard).mount();
+        routes.newRoute("/undo-state").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleUndoState).mount();
+        routes.newRoute("/undo").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handleUndo).mount();
         routes.newRoute("/branch-prune").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrune).mount();
@@ -942,6 +959,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             synchronized (t.lock()) {
                 try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
                     RefCreate.branch(git, name, sha);
+                    remember(git, t, "branch", who, null, null, null, null, name.trim(), sha.trim(), null);
                 }
             }
             GitAudit.record(GitAudit.BRANCH, who, t.project(), name.trim(), sha.trim(), "created local branch");
@@ -970,6 +988,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
                     RefCreate.tag(git, name, sha, message,
                             new org.eclipse.jgit.lib.PersonIdent(who, GitManager.resolveUserEmail(who)));
+                    remember(git, t, "tag", who, null, null, null, null, name.trim(), sha.trim(), null);
                 }
             }
             GitAudit.record(GitAudit.BRANCH, who, t.project(), "", sha.trim(),
@@ -1061,8 +1080,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             String branch;
             synchronized (t.lock()) {
                 try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    org.eclipse.jgit.lib.ObjectId before = git.getRepository().resolve("HEAD");
                     c = PageCommit.commit(git, t.repo(), paths, message, amend, who, GitManager.resolveUserEmail(who));
                     branch = git.getRepository().getBranch();
+                    remember(git, t, amend ? "amend" : "commit", who, before, c, null, null, null, null, null);
                 }
             }
             GitEvent.Builder ev = GitEvent.of(GitEvent.COMMIT).user(who).branch(branch).commit(c.name())
@@ -1103,19 +1124,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                             : PageCommit.revert(git, t.repo(), sha, who, email);
                     changed = com.operametrix.ignition.git.managers.ProjectScope.changedBetween(r, before, c);
                     branch = r.getBranch();
+                    remember(git, t, pick ? "cherry-pick" : "revert", who, before, c, null, null, null, null, null);
                 }
             }
-            // The files changed on disk: load them the way a pull does.
-            if (t.repo().scoped() || t.project() == null) {
-                if (changed.stream().anyMatch(p -> !p.startsWith("projects/"))) {
-                    ConfigAutoCommitter.hold(10_000);
-                    DataDirGitManager.applyConfigToRunningGateway();
-                }
-                DataDirGitManager.applyProjects(changed);
-            } else {
-                GitProjectManager.importProject(t.project());
-                getContext().getProjectManager().requestScan();
-            }
+            loadChanged(t, changed);
             String what = (pick ? "cherry-picked " : "reverted ") + sha.trim().substring(0, 7);
             GitEvent.Builder ev = GitEvent.of(GitEvent.COMMIT).user(who).branch(branch).commit(c.name())
                     .message(what).files(changed);
@@ -1127,6 +1139,204 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             o.addProperty("sha", c.name());
             o.addProperty("message", (pick ? "Cherry-picked " : "Reverted ") + sha.trim().substring(0, 7)
                     + " as " + c.abbreviate(7).name());
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** The repository a page action is recorded against: the project picked, or "config". */
+    private static String targetOf(RefTarget t) {
+        return t.project() == null ? "config" : t.project();
+    }
+
+    /** Records the last page action for Undo; a failure to record never fails the action itself. */
+    private void remember(org.eclipse.jgit.api.Git git, RefTarget t, String kind, String who,
+                          org.eclipse.jgit.lib.ObjectId before, org.eclipse.jgit.lib.ObjectId after, String backup,
+                          List<String> paths, String name, String at, String mode) {
+        try {
+            org.eclipse.jgit.lib.Repository r = git.getRepository();
+            org.eclipse.jgit.lib.ObjectId head = r.resolve("HEAD");
+            PageUndo.record(r, kind, targetOf(t), who, before == null && after == null ? head : before,
+                    after == null ? head : after, backup, paths, name, at, mode);
+        } catch (Exception e) {
+            logger.warn("Could not record the last page action for Undo", e);
+        }
+    }
+
+    /** Files a page action changed on disk, loaded into the running gateway the way a pull loads them. */
+    private void loadChanged(RefTarget t, List<String> changed) {
+        if (changed.isEmpty()) {
+            return;
+        }
+        if (t.repo().scoped() || t.project() == null) {
+            if (changed.stream().anyMatch(p -> !p.startsWith("projects/"))) {
+                ConfigAutoCommitter.hold(10_000);
+                DataDirGitManager.applyConfigToRunningGateway();
+            }
+            DataDirGitManager.applyProjects(changed);
+        } else {
+            GitProjectManager.importProject(t.project());
+            getContext().getProjectManager().requestScan();
+        }
+    }
+
+    /** What "Reset <branch> to here" would do, before it is confirmed. Changes nothing. */
+    private Object handleResetPreview(RequestContext req, HttpServletResponse resp) {
+        try {
+            RepoLocator.Repo repo = readRepo(req);
+            PageReset.Mode mode = PageReset.Mode.of(req.getParameter("mode"));
+            PageReset.Preview p;
+            try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
+                p = PageReset.preview(git, repo, GitManager.combined(), req.getParameter("sha"), mode);
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("branch", p.branch());
+            o.addProperty("target", p.target());
+            o.addProperty("mode", p.mode());
+            JsonArray leaving = new JsonArray();
+            for (PageReset.Leaving l : p.leaving()) {
+                JsonObject c = new JsonObject();
+                c.addProperty("sha", l.sha());
+                c.addProperty("subject", l.subject());
+                leaving.add(c);
+            }
+            o.add("leaving", leaving);
+            o.addProperty("leavingCount", p.leavingCount());
+            JsonArray files = new JsonArray();
+            p.files().forEach(files::add);
+            o.add("files", files);
+            JsonArray dirty = new JsonArray();
+            p.uncommitted().forEach(dirty::add);
+            o.add("uncommitted", dirty);
+            o.addProperty("wholeGateway", p.wholeGateway());
+            o.addProperty("refused", p.refused());
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Moves the checked-out branch to a commit: soft, mixed or hard (a hard one backed up first). */
+    private Object handleReset(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.RESET_UNDO);
+            RefTarget t = refTarget(body);
+            PageReset.Mode mode = PageReset.Mode.of(optString(body, "mode"));
+            String sha = optString(body, "sha");
+            String m = mode.name().toLowerCase(java.util.Locale.ROOT);
+            PageReset.Result res;
+            String branch;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    res = PageReset.reset(git, t.repo(), GitManager.combined(), sha, mode, who);
+                    branch = git.getRepository().getBranch();
+                    remember(git, t, "reset", who, res.before(), res.after(), res.backup(), null, null, sha.trim(), m);
+                }
+            }
+            loadChanged(t, res.changed());
+            GitAudit.record(GitAudit.RESET, who, t.project(), branch, res.after().name(),
+                    m + " reset from " + res.before().name() + (res.backup() == null ? "" : "; backup " + res.backup())
+                            + "; from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("sha", res.after().name());
+            o.addProperty("backup", res.backup());
+            o.addProperty("message", "Reset " + branch + " to " + res.after().abbreviate(7).name() + " (" + m + ")"
+                    + (res.backup() == null ? "" : "; the old state is kept in " + res.backup()));
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Throws away the ticked resources' uncommitted changes, kept first in a backup for Undo. */
+    private Object handleDiscard(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.RESET_UNDO);
+            RefTarget t = refTarget(body);
+            List<String> paths = new ArrayList<>();
+            if (body.has("paths") && body.get("paths").isJsonArray()) {
+                body.getAsJsonArray("paths").forEach(e -> paths.add(e.getAsString()));
+            }
+            PageReset.Result res;
+            String branch;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    res = PageReset.discard(git, t.repo(), paths, who);
+                    branch = git.getRepository().getBranch();
+                    remember(git, t, "discard", who, null, null, res.backup(), res.changed(), null, null, null);
+                }
+            }
+            loadChanged(t, res.changed());
+            GitAudit.record(GitAudit.DISCARD, who, t.project(), branch, res.after().name(),
+                    "discarded " + res.changed().size() + " file(s) of " + paths.size() + " resource(s); backup "
+                            + res.backup() + "; from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("backup", res.backup());
+            o.addProperty("message", "Discarded " + paths.size() + " resource(s); Undo puts them back");
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Whether the last page action on the picked repository can be undone, and what Undo would do. */
+    private Object handleUndoState(RequestContext req, HttpServletResponse resp) {
+        try {
+            RepoLocator.Repo repo = readRepo(req);
+            String project = req.getParameter("project");
+            PageUndo.State s;
+            try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
+                s = PageUndo.state(git, repo, project == null ? "config" : project.trim());
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("available", s.available());
+            o.addProperty("reason", s.reason());
+            o.addProperty("will", s.will());
+            if (s.action() != null) {
+                o.addProperty("id", s.action().id());
+                o.addProperty("kind", s.action().kind());
+                o.addProperty("user", s.action().user());
+            }
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Undoes the last page action on the picked repository (one level). */
+    private Object handleUndo(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            PolicyGate.check(PolicyGate.Action.RESET_UNDO);
+            RefTarget t = refTarget(body);
+            PageUndo.Undone u;
+            String branch;
+            String head;
+            synchronized (t.lock()) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
+                    u = PageUndo.undo(git, t.repo(), targetOf(t), optString(body, "id"));
+                    branch = git.getRepository().getBranch();
+                    org.eclipse.jgit.lib.ObjectId h = git.getRepository().resolve("HEAD");
+                    head = h == null ? "" : h.name();
+                }
+            }
+            loadChanged(t, u.changed());
+            PageUndo.Action a = u.action();
+            GitAudit.record(GitAudit.UNDO, who, t.project(), branch, head, "undid the " + a.kind()
+                    + (a.name() == null ? "" : " of " + a.name()) + " by " + a.user() + " (" + a.before() + " → "
+                    + a.after() + "); from the Versioning page");
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("kind", a.kind());
+            o.addProperty("message", "Undid the " + a.kind());
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);
@@ -2894,6 +3104,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         GitPolicy p = GitPolicyRecord.get();
         o.addProperty("pushAllowed", p.push());
         o.addProperty("designerCommit", p.commit());
+        o.addProperty("resetUndo", p.resetAndUndo());
         o.addProperty("branchSwitch", p.branches());
         o.addProperty("layoutSwitch", p.layout());
         o.addProperty("forcePushAllowed", p.forcePush());
@@ -2959,7 +3170,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                     body.has("githubHosts") ? trimmed(stringList(body, "githubHosts")) : null,
                     flag.apply("pullFastForwardOnly"),
                     body.has("commitQuietSeconds") && !body.get("commitQuietSeconds").isJsonNull()
-                            ? quietSeconds(body.get("commitQuietSeconds").getAsInt()) : null);
+                            ? quietSeconds(body.get("commitQuietSeconds").getAsInt()) : null,
+                    flag.apply("resetUndo"));
             GitPolicyRecord.save(saved);
             DataDirGitManager.commitAllIfDirty("Git policy changed");
             String in = queryParam(req, "saveTo");

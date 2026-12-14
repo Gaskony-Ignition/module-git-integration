@@ -38,6 +38,7 @@ public final class PolicyGate {
         PUSH("Pushing is"),
         FORCE_PUSH("Force pushing is"),
         DESIGNER_COMMIT("Commits are"),
+        RESET_UNDO("Reset, discard and undo are"),
         BRANCH_SWITCH("Branch changes are"),
         LAYOUT_SWITCH("Layout switches are");
 
@@ -62,6 +63,7 @@ public final class PolicyGate {
             case PUSH -> p.push();
             case FORCE_PUSH -> p.push() && p.forcePush();
             case DESIGNER_COMMIT -> p.commit();
+            case RESET_UNDO -> p.resetAndUndo();
             case BRANCH_SWITCH -> p.branches();
             case LAYOUT_SWITCH -> p.layout();
         };

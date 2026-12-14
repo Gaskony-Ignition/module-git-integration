@@ -49,6 +49,9 @@ public final class GitAudit {
     public static final String JOIN = "git join remote history";
     public static final String REVERT = "git revert";
     public static final String CHERRY_PICK = "git cherry-pick";
+    public static final String RESET = "git reset";
+    public static final String DISCARD = "git discard";
+    public static final String UNDO = "git undo";
     public static final String REMOTE = "git remote change";
 
     /** The gateway repository, where an action has no project. */

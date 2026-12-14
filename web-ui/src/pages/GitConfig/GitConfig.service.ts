@@ -47,6 +47,8 @@ export interface PolicyFields {
   pullFastForwardOnly: boolean;
   // Seconds config stays unchanged before it is auto-committed.
   commitQuietSeconds: number;
+  // Reset, Discard and Undo on the Graph tab (4.10.0, on by default).
+  resetUndo: boolean;
 }
 export interface Policy extends PolicyFields {
   // The active deployment mode, null when the gateway runs on core alone.
@@ -137,6 +139,29 @@ export interface UncommittedResp {
   changes: UncommittedChange[];
   // HEAD, for an amend; pushed names the remote branch that already has it.
   head?: { sha: string; message: string; pushed?: string | null };
+}
+export type ResetMode = "soft" | "mixed" | "hard";
+// What "Reset <branch> to here" would do: the commits leaving the branch, the files a hard reset
+// changes and the uncommitted work it overwrites (kept in a backup), and why it is refused.
+export interface ResetPreview {
+  branch: string | null;
+  target: string;
+  mode: ResetMode;
+  leaving: { sha: string; subject: string }[];
+  leavingCount: number;
+  files: string[];
+  uncommitted: string[];
+  wholeGateway: boolean;
+  refused?: string | null;
+}
+// The last page action on a repository and whether Undo can take it back now.
+export interface UndoState {
+  available: boolean;
+  reason?: string | null;
+  will?: string | null;
+  id?: string;
+  kind?: string;
+  user?: string;
 }
 export interface LogSearchResp {
   shas: string[];
@@ -703,6 +728,63 @@ export const gitConfigApi = baseApi.injectEndpoints({
         url: `${BASE}/cherry-pick`,
         method: "POST",
         body: { ...(config ? { repo: "config" } : { project }), sha },
+      }),
+      invalidatesTags: [
+        "uncommitted",
+        "branches",
+        "history",
+        "events",
+        "projects",
+      ],
+    }),
+    resetPreview: builder.query<
+      ResetPreview,
+      RepoArg & { sha: string; mode: ResetMode }
+    >({
+      query: ({ sha, mode, ...repo }) =>
+        `${BASE}/reset-preview?${repoQuery(repo)}&sha=${sha}&mode=${mode}`,
+    }),
+    reset: builder.mutation<
+      { ok: boolean; sha: string; backup?: string | null; message: string },
+      RepoArg & { sha: string; mode: ResetMode }
+    >({
+      query: ({ project, config, ...body }) => ({
+        url: `${BASE}/reset`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), ...body },
+      }),
+      invalidatesTags: [
+        "uncommitted",
+        "branches",
+        "history",
+        "events",
+        "projects",
+      ],
+    }),
+    discard: builder.mutation<
+      { ok: boolean; backup: string; message: string },
+      RepoArg & { paths: string[] }
+    >({
+      query: ({ project, config, paths }) => ({
+        url: `${BASE}/discard`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), paths },
+      }),
+      invalidatesTags: ["uncommitted", "branches", "events", "projects"],
+    }),
+    // Anything that moves a branch or changes the uncommitted files can change what Undo offers.
+    getUndoState: builder.query<UndoState, RepoArg>({
+      query: (repo) => `${BASE}/undo-state?${repoQuery(repo)}`,
+      providesTags: ["branches", "uncommitted"],
+    }),
+    undo: builder.mutation<
+      { ok: boolean; kind: string; message: string },
+      RepoArg & { id?: string }
+    >({
+      query: ({ project, config, id }) => ({
+        url: `${BASE}/undo`,
+        method: "POST",
+        body: { ...(config ? { repo: "config" } : { project }), id },
       }),
       invalidatesTags: [
         "uncommitted",
@@ -1335,6 +1417,11 @@ export const {
   useCommitChangesMutation,
   useRevertCommitMutation,
   useCherryPickMutation,
+  useResetPreviewQuery,
+  useResetMutation,
+  useDiscardMutation,
+  useGetUndoStateQuery,
+  useUndoMutation,
   useSetBranchPruneMutation,
   useMatchRemoteMutation,
   useGetIgnoredChangesQuery,

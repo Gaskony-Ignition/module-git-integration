@@ -214,6 +214,14 @@ module.exports = (h) => {
   const creds = async () => (await api('GET', '/credentials')).json.credentials || [];
   const head = (rel = '.') => cgit(rel, 'rev-parse HEAD');
   const branchOf = (rel = '.') => cgit(rel, 'rev-parse --abbrev-ref HEAD');
+  // The Reset dialog for a commit of the repository at rel, at a mode, once its preview for that mode is drawn.
+  async function resetDialogIn(rel, sha, mode, wait = /commit\(s\) leave/) {
+    await rowMenu(sha, `Reset ${branchOf(rel)} to here…`);
+    await modal().waitFor({ timeout: 10000 });
+    if (mode) await modal().getByRole('radio', { name: mode, exact: true }).check();
+    await until(async () => wait.test(await modal().innerText().catch(() => '')), 20000, 300);
+    return modal().innerText();
+  }
   const onDisk = (rel) => dexec(`test -e ${DATA}/${rel} && echo yes || echo no`) === 'yes';
   const tracked = (rel) => cgit('.', `ls-files -- ${rel}`) !== '';
   const newLog = (n) => logLines().slice(n);
@@ -1560,7 +1568,7 @@ with zipfile.ZipFile(out, 'w') as z:
       out.deleteTag = { inside: await inside(modal()), ...(await scrolls(1366, 640)) };
       await cancelModal();
       const all = Object.values(out);
-      return pass(out.menu.items === 5 && all.every((r) => r.inside && !r.page.length && !r.stray.length), JSON.stringify(out));
+      return pass(out.menu.items === 6 && all.every((r) => r.inside && !r.page.length && !r.stray.length), JSON.stringify(out));
     });
 
     await check('Graph › commit panel (project) › tick one resource, a message, Commit: only it is committed, as the signed-in user', async () => {
@@ -1753,6 +1761,243 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(pulled && anc === 'y' && drawn && after, `file=${pulled} ancestor=${anc} drawn=${drawn} ↑↓ after "${ab}" ${await toastText()}`);
     });
 
+    // ── Reset, Discard and Undo on a project (Separate) ──
+    const undoBtn = () => pg.locator('.gitcfg-undo button');
+    const undoWhy = async () => (await pg.locator('.gitcfg-undo').getAttribute('title').catch(() => '')) || '';
+    const catIn = (rel) => dexec(`cat ${DATA}/${rel} 2>/dev/null || true`).trim();
+    const backupsIn = (rel) => cgit(rel, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter(Boolean);
+    const RS = `web-rs-${RUN}`;
+    const resetDialog = (sha, mode, wait) => resetDialogIn(RA, sha, mode, wait);
+    // The toolbar's Undo once it offers kind (or is disabled, with its reason, when kind is null).
+    async function undoOffered(kind) {
+      return until(async () => {
+        const t = await undoBtn().innerText().catch(() => '');
+        const on = await undoBtn().isEnabled().catch(() => false);
+        return kind ? t === `Undo ${kind}…` && on : !on;
+      }, 30000, 500);
+    }
+    await check('Graph › right-click › Reset main to here… (project) lists the commits leaving; Mixed moves the branch and keeps the files as uncommitted changes', async () => {
+      const base = head(RA);
+      asGw(`mkdir -p ${DATA}/${RA}/${RS} && echo 1 > ${DATA}/${RA}/${RS}/one.txt && echo 2 > ${DATA}/${RA}/${RS}/two.txt`);
+      cgit(RA, `add ${RS}/one.txt`);
+      cgit(RA, `commit -q -m "web reset one ${RUN}" --only ${RS}/one.txt`);
+      cgit(RA, `add ${RS}/two.txt`);
+      cgit(RA, `commit -q -m "web reset two ${RUN}" --only ${RS}/two.txt`);
+      gc.rsBase = base;
+      gc.rsTip = head(RA);
+      await graph(PA, gc.rsTip);
+      const text = await resetDialog(base);
+      await button('Reset', modal()).click();
+      const moved = await until(async () => head(RA) === base, 30000, 500);
+      const st = cgit(RA, `status --porcelain -uall -- ${RS}`);
+      return pass(/2 commit\(s\) leave main/.test(text) && text.includes(`web reset one ${RUN}`) && text.includes(`web reset two ${RUN}`) && moved
+        && st === `?? ${RS}/one.txt\n?? ${RS}/two.txt`,
+      `dialog "${text.replace(/\n/g, ' ').slice(0, 300)}"; moved=${moved} status ${JSON.stringify(st)} ${await toastText()}`);
+    });
+
+    await check('Graph › toolbar Undo reset… says what it will do, then puts the branch back', async () => {
+      await graph(PA, gc.rsBase);
+      const offered = await undoOffered('reset');
+      await undoBtn().click();
+      const will = await modal().innerText();
+      await confirm('Undo');
+      const back = await until(async () => head(RA) === gc.rsTip, 30000, 500);
+      const st = cgit(RA, `status --porcelain -uall -- ${RS}`);
+      return pass(offered && /Moves main back to/.test(will) && will.includes(gc.rsTip.slice(0, 7)) && back && st === '',
+        `offered=${!!offered} will "${will.replace(/\n/g, ' ')}" back=${back} status ${JSON.stringify(st)} ${await toastText()}`);
+    });
+
+    await check('Graph › Reset… Hard previews the files and the uncommitted edit, keeps them in a backup, and moves the branch', async () => {
+      asGw(`echo dirty > ${DATA}/${RA}/${RS}/one.txt`);
+      await graph(PA, gc.rsTip);
+      const text = await resetDialog(gc.rsBase, 'Hard', /uncommitted change\(s\) are overwritten/);
+      const before = backupsIn(RA);
+      await button('Reset', modal()).click();
+      const moved = await until(async () => head(RA) === gc.rsBase, 30000, 500);
+      const b = backupsIn(RA).filter((x) => !before.includes(x));
+      gc.rsBackup = b[0];
+      const kept = b[0] ? cgit(RA, `show ${b[0]}:${RS}/one.txt`) : '';
+      return pass(/2 file\(s\) change on disk/.test(text) && text.includes(`${RS}/one.txt`) && text.includes(`${RS}/two.txt`) && moved
+        && !onDisk(`${RA}/${RS}/one.txt`) && !onDisk(`${RA}/${RS}/two.txt`) && b.length === 1 && kept === 'dirty'
+        && cgit(RA, `rev-parse ${b[0]}~1`) === gc.rsTip,
+      `dialog "${text.replace(/\n/g, ' ').slice(0, 400)}"; moved=${moved} backups ${b.join(' ')} kept "${kept}" ${await toastText()}`);
+    });
+
+    await check('Graph › toolbar Undo reset… after a hard reset puts the commits, the files and the uncommitted edit back', async () => {
+      await graph(PA, gc.rsBase);
+      const offered = await undoOffered('reset');
+      await undoBtn().click();
+      const will = await modal().innerText();
+      await confirm('Undo');
+      const back = await until(async () => head(RA) === gc.rsTip, 30000, 500);
+      const one = catIn(`${RA}/${RS}/one.txt`);
+      const two = catIn(`${RA}/${RS}/two.txt`);
+      cgit(RA, `checkout -q -- ${RS}/one.txt`);
+      return pass(offered && will.includes(gc.rsBackup || '-') && back && one === 'dirty' && two === '2',
+        `offered=${!!offered} will "${will.replace(/\n/g, ' ')}" back=${back} one="${one}" two="${two}" ${await toastText()}`);
+    });
+
+    await check('Graph › Reset… below the upstream is refused in the dialog with the reason; Reset is off and nothing moves', async () => {
+      const at = head(RA);
+      const below = cgit(RA, 'rev-parse origin/main~1');
+      await graph(PA, at);
+      const text = await resetDialog(below, null, /below origin\/main/);
+      const alert = await modal().locator('[role="alert"]').innerText().catch(() => '');
+      const off = await button('Reset', modal()).isDisabled();
+      await cancelModal();
+      return pass(/Refused: this would move main below origin\/main/.test(alert) && off && head(RA) === at,
+        `alert "${alert}" disabled=${off} dialog "${text.replace(/\n/g, ' ').slice(0, 200)}" HEAD kept=${head(RA) === at}`);
+    });
+
+    await check('Graph › commit panel › Discard… puts the ticked resource back and keeps the change in a backup; Undo discard… restores it', async () => {
+      asGw(`echo changed > ${DATA}/${RA}/${RS}/two.txt && echo new > ${DATA}/${RA}/web-dc-${RUN}.txt`);
+      const at = head(RA);
+      await graph(PA, at);
+      await panelRow(`${RS}/two.txt`).waitFor({ timeout: 30000 });
+      await panelRow(`${RS}/two.txt`).locator('input[type="checkbox"]').check();
+      await button('Discard…', panel()).click();
+      const said = await modal().innerText();
+      const before = backupsIn(RA);
+      await confirm('Discard');
+      const put = await until(async () => catIn(`${RA}/${RS}/two.txt`) === '2', 30000, 500);
+      const b = backupsIn(RA).filter((x) => !before.includes(x));
+      const kept = b[0] ? cgit(RA, `show ${b[0]}:${RS}/two.txt`) : '';
+      const other = onDisk(`${RA}/web-dc-${RUN}.txt`);
+      await graph(PA, at);
+      const offered = await undoOffered('discard');
+      await undoBtn().click();
+      await confirm('Undo');
+      const back = await until(async () => catIn(`${RA}/${RS}/two.txt`) === 'changed', 30000, 500);
+      cgit(RA, `checkout -q -- ${RS}/two.txt`);
+      return pass(said.includes(`${RS}/two.txt`) && put && b.length === 1 && kept === 'changed' && other && head(RA) === at && offered && back,
+        `confirm "${said.replace(/\n/g, ' ').slice(0, 200)}" put back=${put} backup ${b.join(' ')} kept "${kept}" untouched other=${other} undo offered=${!!offered} back=${back} ${await toastText()}`);
+    });
+
+    await check('Graph › toolbar Undo commit… after a panel commit puts the change back as uncommitted', async () => {
+      const at = head(RA);
+      await graph(PA, at);
+      await panelRow(`web-dc-${RUN}.txt`).waitFor({ timeout: 30000 });
+      await panelRow(`web-dc-${RUN}.txt`).locator('input[type="checkbox"]').check();
+      await panel().getByLabel('Commit message').fill(`web undo commit ${RUN}`);
+      await button('Commit 1', panel()).click();
+      const { h } = await movedOff(RA, at);
+      const offered = await undoOffered('commit');
+      await undoBtn().click();
+      await confirm('Undo');
+      const back = await until(async () => head(RA) === at, 30000, 500);
+      const st = cgit(RA, `status --porcelain -- web-dc-${RUN}.txt`);
+      return pass(h && offered && back && st === `?? web-dc-${RUN}.txt`, `commit ${h} offered=${!!offered} back=${back} status ${JSON.stringify(st)} ${await toastText()}`);
+    });
+
+    await check('Graph › toolbar Undo is off once a newer commit is made, and says why', async () => {
+      const at = head(RA);
+      await graph(PA, at);
+      await panelRow(`web-dc-${RUN}.txt`).waitFor({ timeout: 30000 });
+      await panelRow(`web-dc-${RUN}.txt`).locator('input[type="checkbox"]').check();
+      await panel().getByLabel('Commit message').fill(`web undo moved ${RUN}`);
+      await button('Commit 1', panel()).click();
+      const { h } = await movedOff(RA, at);
+      const was = await undoOffered('commit');
+      cgit(RA, `commit -q --allow-empty -m "web later ${RUN}"`);
+      await graph(PA, head(RA));
+      const off = await undoOffered(null);
+      const why = await undoWhy();
+      return pass(h && was && off && /HEAD has moved since/.test(why), `commit ${h} offered first=${!!was} off after=${!!off} title "${why}"`);
+    });
+
+    await check('Graph › toolbar Undo is off once the commit is pushed, and says why', async () => {
+      asGw(`echo p > ${DATA}/${RA}/web-up-${RUN}.txt`);
+      const at = head(RA);
+      await graph(PA, at);
+      await panelRow(`web-up-${RUN}.txt`).waitFor({ timeout: 30000 });
+      await panelRow(`web-up-${RUN}.txt`).locator('input[type="checkbox"]').check();
+      await panel().getByLabel('Commit message').fill(`web undo pushed ${RUN}`);
+      await button('Commit 1', panel()).click();
+      const { h } = await movedOff(RA, at);
+      const was = await undoOffered('commit');
+      await button('Push…', toolbar()).click();
+      await confirm('Push');
+      const pushed = await until(async () => bareRev('dev', 'example-a', 'refs/heads/main') === h, 30000);
+      const off = await undoOffered(null);
+      const why = await undoWhy();
+      return pass(h && was && pushed && off && /already on origin\/main/.test(why), `commit ${h} offered first=${!!was} pushed=${!!pushed} off=${!!off} title "${why}" ${await toastText()}`);
+    });
+
+    await check('Graph › with Reset and undo off in the Git policy, Reset…, Discard… and Undo are off and say why', async () => {
+      asGw(`echo off > ${DATA}/${RA}/web-off-${RUN}.txt`);
+      const r = await api('POST', '/policy', { resetUndo: false });
+      const at = head(RA);
+      await graph(PA, at);
+      await panelRow(`web-off-${RUN}.txt`).waitFor({ timeout: 30000 });
+      await panelRow(`web-off-${RUN}.txt`).locator('input[type="checkbox"]').check();
+      const discardOff = await button('Discard…', panel()).isDisabled();
+      const discardWhy = await button('Discard…', panel()).getAttribute('title');
+      const undoOff = await undoOffered(null);
+      const why = await undoWhy();
+      await commitRow(cgit(RA, 'rev-parse HEAD~1')).locator('.gitcfg-graph-subject').click({ button: 'right' });
+      const item = ctxMenu().getByRole('menuitem', { name: 'Reset main to here…', exact: true });
+      const itemOff = await item.isDisabled();
+      const itemWhy = await item.getAttribute('title');
+      await pg.keyboard.press('Escape');
+      await api('POST', '/policy', {});
+      asGw(`rm -f ${DATA}/${RA}/web-off-${RUN}.txt`);
+      const re = /^Reset, discard and undo are off/;
+      return pass(ok(r) && discardOff && re.test(discardWhy || '') && undoOff && re.test(why) && itemOff && re.test(itemWhy || '') && head(RA) === at,
+        `policy ${r.status}; discard off=${discardOff} "${discardWhy}"; undo off=${!!undoOff} "${why}"; menu off=${itemOff} "${itemWhy}"`);
+    });
+
+    await check('Graph › the Reset dialog, the Discard and Undo confirms fit at 1366×640 with no page scroll; Cancel changes nothing', async () => {
+      asGw(`mkdir -p ${DATA}/${RA}/web-rf-${RUN} && ${Array.from({ length: 12 }, (_, i) => `echo ${i + 1} > ${DATA}/${RA}/web-rf-${RUN}/f${i + 1}.txt`).join(' && ')}`);
+      cgit(RA, `add web-rf-${RUN}`);
+      cgit(RA, `commit -q -m "web reset fit ${RUN}" --only web-rf-${RUN}`);
+      for (let i = 0; i < 6; i++) cgit(RA, `commit -q --allow-empty -m "web reset fit ${i} ${RUN}"`);
+      const at = head(RA);
+      const target = cgit(RA, 'rev-parse HEAD~7');
+      asGw(`echo dirty > ${DATA}/${RA}/web-rf-${RUN}/f1.txt && echo dirty > ${DATA}/${RA}/web-rf-${RUN}/f2.txt && echo new > ${DATA}/${RA}/web-rf-new-${RUN}.txt`);
+      await graph(PA, at);
+      const inside = (loc) => loc.evaluate((root) => [root, ...root.querySelectorAll('*')].every((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const scrolls = /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
+          && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+        return !scrolls && (!r.width || !r.height || (r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight));
+      }));
+      const out = {};
+      let kept = false;
+      try {
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await sleep(500);
+        await resetDialog(target, 'Hard', /uncommitted change\(s\) are overwritten/);
+        out.reset = { inside: await inside(modal()), more: /and \d+ more/.test(await modal().innerText()), ...(await scrolls(1366, 640)) };
+        await cancelModal();
+        // The right-click selected the target commit; the commit panel is HEAD's.
+        await graph(PA, at);
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await sleep(500);
+        await panelRow(`web-rf-new-${RUN}.txt`).waitFor({ timeout: 30000 });
+        await panel().getByLabel('Tick all').check();
+        await button('Discard…', panel()).click();
+        out.discard = { inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+        await cancelModal();
+        await api('POST', '/create-tag-at', { project: PA, sha: at, name: `web-rf-${RUN}` });
+        await graph(PA, at);
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await sleep(500);
+        await undoOffered('tag');
+        await undoBtn().click();
+        out.undo = { inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+        await cancelModal();
+        kept = head(RA) === at && catIn(`${RA}/web-rf-${RUN}/f1.txt`) === 'dirty' && onDisk(`${RA}/web-rf-new-${RUN}.txt`) && refAt(RA, `refs/tags/web-rf-${RUN}`) === at;
+      } finally {
+        // What this check made, gone whether it passed or not, so the layout switch later is not refused.
+        if (refAt(RA, `refs/tags/web-rf-${RUN}`)) cgit(RA, `tag -d web-rf-${RUN}`);
+        cgit(RA, `checkout -q -- web-rf-${RUN}`);
+        asGw(`rm -f ${DATA}/${RA}/web-rf-new-${RUN}.txt`);
+      }
+      return pass(out.reset.more && ['reset', 'discard', 'undo'].every((k) => out[k].inside && !out[k].page.length && !out[k].stray.length) && kept,
+        `${JSON.stringify(out)} kept (HEAD, files, tag)=${kept}`);
+    });
+
     await check('Projects › Rename to main (offered when the automatic rename failed)', async () => {
       const rel = `projects/${PA}`;
       onlyBranch(rel, 'main');
@@ -1862,7 +2107,7 @@ with zipfile.ZipFile(out, 'w') as z:
     await check('Policy › Save Changes stores every setting', async () => {
       await open('Policy');
       const box = (f) => pg.locator(`#git-policy-${f}-input`);
-      for (const f of ['pushAllowed', 'forcePushAllowed', 'designerCommit', 'branchSwitch', 'layoutSwitch', 'delivery_replace']) await box(f).uncheck();
+      for (const f of ['pushAllowed', 'forcePushAllowed', 'designerCommit', 'resetUndo', 'branchSwitch', 'layoutSwitch', 'delivery_replace']) await box(f).uncheck();
       for (const f of ['pullFastForwardOnly', 'allowInsecureRemotes']) await box(f).check();
       await box('commitQuietSeconds').fill('7');
       await box('githubHosts').fill('github.com, ghe.example.com');
@@ -1871,7 +2116,7 @@ with zipfile.ZipFile(out, 'w') as z:
       const d = await until(async () => { const j = (await api('GET', '/definition?type=policy&collection=core')).json; return j.commitQuietSeconds === 7 ? j : null; }, 20000);
       const s = await status();
       await api('POST', '/policy', {});
-      const want = d && d.pushAllowed === false && d.forcePushAllowed === false && d.designerCommit === false && d.branchSwitch === false
+      const want = d && d.pushAllowed === false && d.forcePushAllowed === false && d.designerCommit === false && d.resetUndo === false && d.branchSwitch === false
         && d.layoutSwitch === false && d.pullFastForwardOnly === true && d.allowInsecureRemotes === true
         && JSON.stringify(d.deliveryModes) === JSON.stringify(['off', 'pull', 'runner'])
         && JSON.stringify(d.githubHosts) === JSON.stringify(['github.com', 'ghe.example.com'])
@@ -2409,6 +2654,35 @@ with zipfile.ZipFile(out, 'w') as z:
         && metaOf('.', c.h) === `admin|web combined panel ${RUN}` && left === `?? projects/${PB}/web-cpc-${RUN}.txt` && c.drawn
         && r.h && parentOf('.', r.h) === c.h && filesOf('.', r.h) === files && /^admin\|Revert/.test(metaOf('.', r.h)) && !onDisk(`projects/${PA}/web-cpc-${RUN}.txt`) && r.drawn,
       `listed ${JSON.stringify(listed)}; commit ${c.h} files=${files} meta=${c.h && metaOf('.', c.h)} left=${JSON.stringify(left)}; revert ${r.h} ${r.h && metaOf('.', r.h)} ${await toastText()}`);
+    });
+
+    await check('Graph (Combined) › Reset… on a project says it moves the whole gateway; Hard with another project\'s uncommitted change is refused in the dialog', async () => {
+      await waitSettled();
+      const base = head();
+      const f = `projects/${PB}/web-rsc-${RUN}.txt`;
+      asGw(`echo 1 > ${DATA}/${f}`);
+      cgit('.', `add ${f}`);
+      cgit('.', `commit -q -m "web comb reset ${RUN}" --only ${f}`);
+      const top = head();
+      asGw(`echo dirty > ${DATA}/${f}`);
+      let hard = '', alert = '', off = false, soft = '', softOn = false, kept = false;
+      try {
+        await graph(PA, top);
+        hard = await resetDialogIn('.', base, 'Hard', /outside this project/);
+        alert = await modal().locator('[role="alert"]').innerText().catch(() => '');
+        off = await button('Reset', modal()).isDisabled();
+        await modal().getByRole('radio', { name: 'Soft', exact: true }).check();
+        await until(async () => /commit\(s\) leave/.test(await modal().innerText()) && !(await modal().locator('[role="alert"]').count()), 20000, 300);
+        soft = await modal().innerText();
+        softOn = await button('Reset', modal()).isEnabled();
+        await cancelModal();
+        kept = head() === top && dexec(`cat ${DATA}/${f}`).trim() === 'dirty';
+      } finally {
+        // The dirty file would refuse the layout switches that follow.
+        cgit('.', `checkout -q -- ${f}`);
+      }
+      return pass(/moves the whole\s+gateway/.test(hard) && /outside this project/.test(alert) && off && /moves the whole\s+gateway/.test(soft) && softOn && kept,
+        `hard "${hard.replace(/\n/g, ' ').slice(0, 300)}" alert "${alert}" off=${off}; soft enabled=${softOn}; kept=${kept}`);
     });
 
     await check('Graph (Combined) › a project\'s toolbar says it acts on the gateway repository; Remote sync pushes it as writer', async () => {
