@@ -1864,6 +1864,8 @@ with zipfile.ZipFile(out, 'w') as z:
       await openConflict(VG);
       const pane = (n) => cview().locator(`section.gitcfg-conflict-pane[aria-label="${n}"]`).innerText().catch(() => '');
       const sides = { base: await pane('Base'), ours: await pane('Ours (this gateway)'), theirs: await pane('Theirs (incoming)') };
+      // Each pane is headed once: the title, not a second copy above the diff's own header.
+      const once = ['Base', 'Ours (this gateway)', 'Theirs (incoming)'].every((t, i) => [sides.base, sides.ours, sides.theirs][i].split(t).length === 2);
       const fit = await scrolls(1366, 640);
       const viewTook = await (async () => { await button('Take theirs', cview()).click();
         return !!(await until(async () => (await conflictRow(VG).count()) === 0, 20000, 500)); })();
@@ -1885,11 +1887,11 @@ with zipfile.ZipFile(out, 'w') as z:
       // Back in step with the remote for the checks after these.
       await api('POST', '/project-push', { project: PA });
       return pass(said && said.includes(CODE) && said.includes(VIEW) && said.includes(MF) && listed && open && rows === [MF, UG, VG].sort().join(',')
-        && sides.ours.includes(`ours ${T}`) && sides.theirs.includes(`theirs ${T}`) && !sides.base.includes(`ours ${T}`) && !sides.base.includes(`theirs ${T}`)
+        && once && sides.ours.includes(`ours ${T}`) && sides.theirs.includes(`theirs ${T}`) && !sides.base.includes(`ours ${T}`) && !sides.base.includes(`theirs ${T}`)
         && !fit.page.length && !fit.stray.length && markers && !editFit.page.length && !editFit.stray.length
         && viewTook && codeTook && mfTook && m && drawn && done.parents && done.meta === 'admin|Merge origin/main' && done.view === `theirs ${T}` && done.code
         && done.mf === `merged ${T}` && done.merge === '' && done.st === '' && panelGone,
-      `said "${(said || '').replace(/\n/g, ' ')}" listed=${listed} open=${open} rows ${rows}; sides ${JSON.stringify(sides).slice(0, 300)}; fit ${JSON.stringify(fit)} edit ${JSON.stringify(editFit)} markers=${markers}; took ${viewTook} ${codeTook} ${mfTook}; merge ${m} ${JSON.stringify(done)} panel gone=${panelGone} ${await toastText()}`);
+      `said "${(said || '').replace(/\n/g, ' ')}" listed=${listed} open=${open} rows ${rows}; once=${once} sides ${JSON.stringify(sides).slice(0, 300)}; fit ${JSON.stringify(fit)} edit ${JSON.stringify(editFit)} markers=${markers}; took ${viewTook} ${codeTook} ${mfTook}; merge ${m} ${JSON.stringify(done)} panel gone=${panelGone} ${await toastText()}`);
     });
 
     await check('Graph › Conflicts (project) › Finish merge is off with Commits off and Abort merge… with Reset and undo off, each saying why; Abort merge… › Cancel leaves it open; Abort merge puts HEAD and the files back and keeps the merge in a backup', async () => {

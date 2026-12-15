@@ -130,9 +130,12 @@ const Side = ({
   none?: string;
 }) => (
   <section className="gitcfg-conflict-pane" aria-label={title}>
-    <h5>{title}</h5>
     {text === null ? (
-      <p className="gitcfg-hint">{none}</p>
+      // DiffViewer heads its pane with the title; with no file there is no viewer to do it.
+      <>
+        <h5>{title}</h5>
+        <p className="gitcfg-hint">{none}</p>
+      </>
     ) : (
       <DiffViewer
         path={title}
