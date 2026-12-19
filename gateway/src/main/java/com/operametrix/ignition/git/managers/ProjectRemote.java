@@ -58,9 +58,20 @@ public final class ProjectRemote {
 
     /**
      * Whose stored credential a project's remote actions use, or a {@link Refusal} saying why there is
-     * none. {@code remote}: the project's remote name.
+     * none; null for the practice project's own origin, which needs none. {@code remote}: the
+     * project's remote name.
      */
     public static String credentialUser(String project, String remote) {
+        if (PracticeProject.is(project)) {
+            try {
+                if (PracticeProject.ownsRemote(GitManager.getDataFolderPath(), project,
+                        GitManager.remoteUrls(GitManager.repoFor(project).root(), remote))) {
+                    return null;
+                }
+            } catch (Exception e) {
+                throw new RuntimeException(e.getMessage(), e);
+            }
+        }
         GitProjectsConfigRecord pr = GitProjectsConfigRecord.findByProjectName(project);
         List<GitRemoteCredentialsRecord> attached = new ArrayList<>();
         if (pr != null) {

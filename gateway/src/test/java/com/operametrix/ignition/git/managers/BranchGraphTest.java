@@ -2,6 +2,7 @@ package com.operametrix.ignition.git.managers;
 
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.MergeCommand;
+import org.eclipse.jgit.lib.PersonIdent;
 import org.eclipse.jgit.lib.StoredConfig;
 import org.eclipse.jgit.transport.RefSpec;
 import org.junit.jupiter.api.AfterEach;
@@ -11,6 +12,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
@@ -185,5 +188,42 @@ class BranchGraphTest {
 
     private static boolean touches(BranchGraph.Result r, String subject) {
         return r.commits().stream().filter(c -> c.subject().equals(subject)).findFirst().orElseThrow().touches();
+    }
+
+    /** A commit by committer time, days before now. */
+    private void commitAt(String file, Instant now, int daysAgo) throws Exception {
+        Path f = dir().resolve(file);
+        Files.createDirectories(f.getParent());
+        Files.writeString(f, file + System.nanoTime());
+        work.add().addFilepattern(".").call();
+        PersonIdent who = new PersonIdent("t", "t@example.com",
+                now.minusSeconds(daysAgo * 86400L + 60), ZoneOffset.UTC);
+        work.commit().setMessage(file).setAuthor(who).setCommitter(who).call();
+    }
+
+    @Test
+    void activityCountsCommitsPerDayOnEveryBranchAndOnlyThePrefixWhenGiven() throws Exception {
+        Instant now = Instant.now();
+        commitAt("config/x.txt", now, 0);
+        commitAt("projects/Alpha/y.txt", now, 0);
+        commitAt("projects/Alpha/z.txt", now, 3);
+        work.checkout().setCreateBranch(true).setName("side").call();
+        commitAt("config/s.txt", now, 3);
+        work.checkout().setName("main").call();
+        commitAt("config/old.txt", now, 100); // older than the window
+
+        int[] all = BranchGraph.activity(work.getRepository(), null, now, 84);
+        int[] alpha = BranchGraph.activity(work.getRepository(), "projects/Alpha/", now, 84);
+
+        assertThat(all).hasSize(84);
+        assertThat(all[83]).as("today, both branches' commits of the day").isEqualTo(2 + 1); // + the set-up's base commit
+        assertThat(all[80]).as("three days ago, main and side").isEqualTo(2);
+        assertThat(alpha[83]).isEqualTo(1);
+        assertThat(alpha[80]).isEqualTo(1);
+        int total = 0;
+        for (int n : all) {
+            total += n;
+        }
+        assertThat(total).as("the 100-day-old commit is outside").isEqualTo(5);
     }
 }

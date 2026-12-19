@@ -367,6 +367,32 @@ public class DataDirGitManager {
         }
     }
 
+    /**
+     * Combined: keeps the practice project out of the gateway repository before it is built, for a
+     * block written before it existed ({@link LayoutSwitch#withPracticeRule}). Commits {@code .gitignore}
+     * only; nothing to do in Separate, where {@code /*} keeps every project out.
+     */
+    public static void ignorePractice() throws Exception {
+        synchronized (DATA_DIR_LOCK) {
+            if (!isInitialized() || !GitManager.combined()) {
+                return;
+            }
+            Path gitignore = dataDir().resolve(".gitignore");
+            String next = IgnoreRules.editManaged(
+                    Files.exists(gitignore) ? Files.readString(gitignore) : "", LayoutSwitch::withPracticeRule);
+            if (next == null) {
+                return;
+            }
+            writeIgnoreFile(next);
+            try (Git git = GitManager.getGit(dataDir())) {
+                git.add().addFilepattern(".gitignore").call();
+                git.commit().setOnly(".gitignore")
+                        .setMessage(PolicyGate.trailer("Keep the practice project out of the gateway repository"))
+                        .setAuthor(gatewayAuthor(), "").call();
+            }
+        }
+    }
+
     private static final String IGNORE_BLOCKS_MARKER = ".git-module-ignore-blocks";
 
     /**

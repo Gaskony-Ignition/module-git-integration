@@ -24,8 +24,8 @@
 // --error, --warning, --font-weight-*), which the gateway shell defines at runtime. It defines no
 // type scale, spacing, radius or monospace stack, so those are declared once here and nowhere else.
 .gitcfg {
-  --gitcfg-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo,
-    monospace;
+  --gitcfg-font-mono:
+    "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
   --gitcfg-text-sm: 11px;
   --gitcfg-text-md: 13px;
   --gitcfg-text-lg: 15px;
@@ -1095,6 +1095,165 @@ ul.gitcfg-hint {
   }
 }
 
+// Graph | File flow, at the top of the branch sidebar; the one showing is bold.
+.gitcfg-view-switch {
+  display: flex;
+  gap: var(--gitcfg-space-3);
+  padding-top: var(--gitcfg-space-2);
+
+  .is-on {
+    font-weight: var(--font-weight-bold);
+    text-decoration: none;
+  }
+}
+
+// File flow: a row per resource, a version chip per place.
+.gitcfg-flow {
+  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+
+  > .gitcfg-hint {
+    margin: 0 0 var(--gitcfg-space-2);
+  }
+}
+
+// The Practice tab: the steps in order, the next one marked, each with its git command.
+.gitcfg-practice {
+  max-width: 60rem;
+
+  .gitcfg-actions {
+    margin: var(--gitcfg-space-3) 0;
+  }
+}
+
+.gitcfg-practice-intro {
+  margin: 0 0 var(--gitcfg-space-2);
+}
+
+.gitcfg-practice-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+
+  li {
+    display: flex;
+    gap: var(--gitcfg-space-2);
+    padding: var(--gitcfg-space-1) var(--gitcfg-space-3);
+    border-left: 3px solid transparent;
+  }
+
+  li.is-next {
+    border-left-color: var(--primary);
+    background: var(--neutral-10);
+  }
+
+  li.is-done strong {
+    color: var(--neutral-70);
+  }
+}
+
+.gitcfg-practice-mark {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: var(--gitcfg-border);
+  border-radius: 50%;
+  text-align: center;
+  line-height: 1.25rem;
+  color: var(--primary);
+  font-weight: var(--font-weight-bold);
+}
+
+.gitcfg-practice-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gitcfg-space-2);
+
+  code {
+    margin-left: auto;
+    font-family: var(--gitcfg-font-mono);
+    font-size: var(--gitcfg-text-md);
+    color: var(--neutral-90);
+  }
+}
+
+.gitcfg-flow-table {
+  border-collapse: collapse;
+  width: 100%;
+
+  th,
+  td {
+    padding: var(--gitcfg-space-1);
+    border-bottom: var(--gitcfg-border);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  // A resource's name row: no rule under it, so the name reads with the versions below it.
+  tbody > tr:first-child > th {
+    border-bottom: 0;
+    padding-bottom: 0;
+    font-weight: normal;
+    overflow-wrap: anywhere;
+  }
+
+  // One command a line, never broken: the Next column is as wide as the longest.
+  .gitcfg-flow-cmd {
+    display: block;
+    white-space: nowrap;
+  }
+}
+
+.gitcfg-ver {
+  display: inline-block;
+  min-width: 2rem;
+  padding: 0 var(--gitcfg-space-1);
+  border-radius: var(--gitcfg-radius);
+  text-align: center;
+  font-family: var(--gitcfg-font-mono);
+  font-size: var(--gitcfg-text-sm);
+
+  &.is-v1 {
+    background: var(--neutral-20);
+    color: var(--neutral-90);
+  }
+
+  &.is-v2 {
+    background: var(--primary);
+    color: var(--neutral-10);
+  }
+
+  &.is-v3,
+  &.is-vn {
+    background: var(--warning);
+    color: var(--neutral-100);
+  }
+
+  &.is-none {
+    color: var(--neutral-50);
+  }
+}
+
+// The 12-week commit chart, at the top of the branch sidebar.
+.gitcfg-activity {
+  svg {
+    display: block;
+    width: 100%;
+  }
+
+  > .gitcfg-hint {
+    display: block;
+    margin-top: var(--gitcfg-space-1);
+  }
+
+  rect {
+    fill: var(--neutral-40);
+  }
+
+  rect.has-commits {
+    fill: var(--primary);
+  }
+}
+
 .gitcfg-graph-search {
   display: flex;
   align-items: flex-end;
@@ -1111,8 +1270,16 @@ ul.gitcfg-hint {
   }
 }
 
+// A column: the last action's command, then the sidebar, graph and detail side by side.
 .gitcfg-graph-body {
   display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.gitcfg-graph-cols {
+  display: flex;
+  flex: 1 1 0;
   gap: var(--gitcfg-space-3);
   min-height: 0;
 
@@ -1226,6 +1393,76 @@ ul.gitcfg-hint {
   word-break: break-all;
 }
 
+// The equivalent git command beside an action: in its confirm dialog, and the last one run.
+.gitcfg-gitcmd {
+  margin: var(--gitcfg-space-2) 0 0;
+  border: var(--gitcfg-border);
+  border-radius: var(--gitcfg-radius);
+  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+  background: var(--neutral-10);
+  max-width: 60rem;
+}
+
+// One row: what it is, the command, and Copy; a long command wraps in its own cell.
+.gitcfg-gitcmd-row {
+  display: flex;
+  align-items: center;
+  gap: var(--gitcfg-space-3);
+}
+
+.gitcfg-gitcmd-head {
+  flex: none;
+  font-weight: var(--font-weight-bold);
+  color: var(--neutral-70);
+}
+
+.gitcfg-gitcmd-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--gitcfg-font-mono);
+  font-size: var(--gitcfg-text-md);
+  white-space: pre-wrap;
+  // Break at spaces; inside a word only when the word alone is wider than the line.
+  overflow-wrap: anywhere;
+  color: var(--neutral-100);
+}
+
+.gitcfg-gitcmd .gitcfg-hint {
+  margin-bottom: 0;
+}
+
+// In a dialog or panel the command takes its own full-width line under the label and Copy, so a
+// short command is not squeezed between them onto two lines.
+.gitcfg-gitcmd:not(.is-compact) {
+  .gitcfg-gitcmd-row {
+    flex-wrap: wrap;
+    row-gap: var(--gitcfg-space-1);
+  }
+
+  .gitcfg-gitcmd-head {
+    flex: 1;
+  }
+
+  .gitcfg-gitcmd-text {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+
+.gitcfg-gitcmd.is-compact {
+  flex: none;
+  max-width: none;
+  padding: var(--gitcfg-space-1) var(--gitcfg-space-3);
+  margin: 0 0 var(--gitcfg-space-2);
+
+  .gitcfg-gitcmd-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 .gitcfg-graph {
   position: relative;
 
@@ -1267,10 +1504,11 @@ ul.gitcfg-hint {
   }
 }
 
+// Never squeezed out by a row of ref labels: the row scrolls sideways in the pane instead.
 .gitcfg-graph-subject {
   display: inline-block;
   max-width: 22rem;
-  min-width: 0;
+  min-width: 6rem;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;
@@ -1481,6 +1719,71 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
       color: var(--neutral-50);
       cursor: default;
     }
+  }
+}
+
+// Ctrl K: a find-as-you-type list of the tab's actions, near the top of the window.
+.gitcfg-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  background: rgb(0 0 0 / 35%);
+}
+
+.gitcfg-palette {
+  @include gitcfg-surface;
+  width: min(36rem, 90vw);
+  padding: var(--gitcfg-space-2);
+  background: var(--neutral-10);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
+
+  input {
+    @include gitcfg-surface;
+    width: 100%;
+    box-sizing: border-box;
+    padding: var(--gitcfg-space-2);
+    background: var(--neutral-10);
+    color: var(--neutral-90);
+    font: inherit;
+  }
+
+  ul {
+    max-height: 50vh;
+    overflow-y: auto;
+    margin: var(--gitcfg-space-2) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--gitcfg-space-3);
+    padding: var(--gitcfg-space-1) var(--gitcfg-space-2);
+    border-radius: var(--gitcfg-radius);
+    color: var(--neutral-90);
+    cursor: pointer;
+
+    &.is-active {
+      background: var(--neutral-20);
+    }
+
+    &[aria-disabled="true"] {
+      color: var(--neutral-50);
+      cursor: default;
+    }
+
+    .gitcfg-hint {
+      text-align: right;
+    }
+  }
+
+  > .gitcfg-hint {
+    margin: var(--gitcfg-space-2) 0 0;
   }
 }
 

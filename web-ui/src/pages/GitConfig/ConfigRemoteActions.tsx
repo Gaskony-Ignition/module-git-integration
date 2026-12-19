@@ -12,6 +12,14 @@ import {
   usePushMutation,
 } from "./GitConfig.service";
 import { errorMessage, errorToast } from "./errors";
+import { GitCommand, useRecordCommand } from "./gitCommand";
+import {
+  fetchCmd,
+  joinCmd,
+  matchRemoteCmd,
+  pullCmd,
+  pushCmd,
+} from "./commands";
 
 // Fetch, Pull (or Join remote history), Match remote and Remote sync for the gateway repository,
 // with their refusals and confirm dialogs. The page header and the Graph tab's toolbar both place
@@ -24,6 +32,7 @@ export const useConfigRemoteActions = (
   const { data: remote } = useGetRemoteQuery();
   const { data: status } = useGetStatusQuery();
   const toasts = useToastNotifications();
+  const record = useRecordCommand();
   const [push, { isLoading: pushing }] = usePushMutation();
   const [fetchConfig, { isLoading: fetching }] = useFetchConfigMutation();
   const [pull, { isLoading: pulling }] = usePullConfigMutation();
@@ -48,6 +57,19 @@ export const useConfigRemoteActions = (
   const unsynced = configured && ahead > 0;
   const behind = remote?.behind ?? 0;
   const pending = remote?.pending ?? 0;
+  // The branch pull and push use on the remote, and whether pull may only fast-forward.
+  const remoteBranch = remote?.pushTo ?? remote?.branch ?? "";
+  const ffOnly =
+    !!status?.policy?.pullFastForwardOnly || !!remote?.autoCommitHeld;
+  const pushLine = (tags: string[] | null) =>
+    pushCmd(
+      "origin",
+      remote?.pushFrom ?? remoteBranch,
+      remoteBranch,
+      true,
+      tags,
+      pending,
+    );
 
   const pushSummary = `Pushes ${remote?.pushFrom ?? "this branch"} to origin/${remote?.pushTo ?? "the remote branch"}: ${ahead} commit${ahead === 1 ? "" : "s"}${pending > 0 ? `, after committing ${pending} pending change${pending === 1 ? "" : "s"}` : ""}, and the tags on those commits that the remote does not have. A tag the remote has at another commit stops the push.${behind > 0 ? ` The remote has ${behind} commit${behind === 1 ? "" : "s"} this gateway does not, so the push will be refused: Pull first.` : ""} It never force-pushes${remote?.autoCommitHeld ? ", and the host protects this branch, so it may refuse the push" : ""}.`;
 
@@ -60,6 +82,7 @@ export const useConfigRemoteActions = (
         fetchConfig()
           .unwrap()
           .then((r) => {
+            record(fetchCmd("origin", !!remote?.pruneMergedOnFetch));
             // Expected after a pull request merge: say so, not "Fetch failed".
             if (r.goneBranch) {
               toasts.notifySuccess(
@@ -98,11 +121,12 @@ export const useConfigRemoteActions = (
       onClick={() =>
         pull()
           .unwrap()
-          .then((r) =>
+          .then((r) => {
+            record(pullCmd("origin", remoteBranch, ffOnly));
             toasts.notifySuccess(
               r.changed ? `Pulled: ${r.message}` : "Already up to date",
-            ),
-          )
+            );
+          })
           .catch((e) => {
             const files: string[] = e?.data?.conflicts ?? [];
             if (onPullConflict && files.length) {
@@ -160,20 +184,36 @@ export const useConfigRemoteActions = (
         type="confirm"
         title="Remote sync"
         modalConfig={{
-          confirmationText: pushSummary,
+          confirmationText: (
+            <>
+              {pushSummary}
+              <GitCommand cmd={pushLine(null)} />
+            </>
+          ),
           primaryText: ahead + pending > 0 ? "Push" : "Push anyway",
           secondaryText: "Cancel",
         }}
         onClose={() => setConfirmPush(false)}
         onConfirm={() => {
           setConfirmPush(false);
+          const before = pending;
           push()
             .unwrap()
-            .then((r) =>
+            .then((r) => {
+              record(
+                pushCmd(
+                  "origin",
+                  remote?.pushFrom ?? remoteBranch,
+                  remoteBranch,
+                  true,
+                  r.tags ?? [],
+                  before,
+                ),
+              );
               toasts.notifySuccess(
                 `Pushed ${r.from} to ${r.to}${r.tags?.length ? ` with tags ${r.tags.join(", ")}` : ""}`,
-              ),
-            )
+              );
+            })
             .catch(errorToast(toasts, "Remote sync failed"));
         }}
       />
@@ -220,6 +260,7 @@ export const useConfigRemoteActions = (
                 The remote is not touched. The config is re-applied to the
                 running gateway.
               </p>
+              <GitCommand cmd={matchRemoteCmd(remoteBranch)} />
             </div>
           ),
           primaryText: "Match remote",
@@ -231,13 +272,14 @@ export const useConfigRemoteActions = (
           setMatchPreview(null);
           matchRemote({ confirm: true, head: matchPreview?.head })
             .unwrap()
-            .then((r) =>
+            .then((r) => {
+              record(matchRemoteCmd(remoteBranch));
               toasts.notifySuccess(
                 r.changed
                   ? `Matched the remote: ${r.discardedCommits ?? 0} commit(s) discarded`
                   : "Already the same as the remote",
-              ),
-            )
+              );
+            })
             .catch(errorToast(toasts, "Match remote failed"));
         }}
       />
@@ -272,6 +314,7 @@ export const useConfigRemoteActions = (
                   </div>
                 </>
               ) : null}
+              <GitCommand cmd={joinCmd(remoteBranch)} />
             </div>
           ),
           primaryText: joining ? "Joining…" : "Join",
@@ -283,9 +326,10 @@ export const useConfigRemoteActions = (
           setConfirmJoin(false);
           join()
             .unwrap()
-            .then((r) =>
-              toasts.notifySuccess(`Joined: ${r.commit.slice(0, 7)} on top`),
-            )
+            .then((r) => {
+              record(joinCmd(remoteBranch));
+              toasts.notifySuccess(`Joined: ${r.commit.slice(0, 7)} on top`);
+            })
             .catch(errorToast(toasts, "Could not join the remote history"));
         }}
       />

@@ -113,9 +113,10 @@ public final class RepoLocator {
         }
     }
 
+    /** The practice project is always its own repository ({@link PracticeProject}). */
     public static Repo forProject(Path dataDir, String projectName, Layout layout) {
         SafePaths.projectName(projectName);
-        return layout == Layout.COMBINED
+        return layout == Layout.COMBINED && !PracticeProject.is(projectName)
                 ? new Repo(dataDir, "projects/" + projectName + "/")
                 : new Repo(dataDir.resolve("projects").resolve(projectName), "");
     }

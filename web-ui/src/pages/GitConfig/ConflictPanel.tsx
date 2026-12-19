@@ -11,12 +11,22 @@ import {
 } from "./GitConfig.service";
 import DiffViewer from "./DiffViewer";
 import { errorMessage } from "./errors";
+import { GitCommand, useRecordCommand } from "./gitCommand";
+import {
+  abortMergeCmd,
+  combinedFor,
+  conflictPaths,
+  finishMergeCmd,
+  repoPrefix,
+  resolveCmd,
+} from "./commands";
 
 const usePolicy = () => {
   const { data: status } = useGetStatusQuery();
   return {
     commitRefused: status?.policy?.refused?.DESIGNER_COMMIT,
     resetRefused: status?.policy?.refused?.RESET_UNDO,
+    layout: status?.layout,
   };
 };
 
@@ -33,6 +43,7 @@ export const ConflictsPanel = ({
   onRefused: (message: string | null) => void;
 }) => {
   const toasts = useToastNotifications();
+  const record = useRecordCommand();
   const { commitRefused, resetRefused } = usePolicy();
   const [end, { isLoading }] = useMergeEndMutation();
   const [confirmAbort, setConfirmAbort] = React.useState(false);
@@ -41,7 +52,10 @@ export const ConflictsPanel = ({
     onRefused(null);
     end({ ...repo, action })
       .unwrap()
-      .then((r) => toasts.notifySuccess(r.message))
+      .then((r) => {
+        record(action === "finish" ? finishMergeCmd() : abortMergeCmd());
+        toasts.notifySuccess(r.message);
+      })
       .catch((e) => onRefused(errorMessage(e)));
   };
   return (
@@ -95,13 +109,20 @@ export const ConflictsPanel = ({
           Abort merge…
         </Button>
       </div>
+      {left ? null : <GitCommand cmd={finishMergeCmd()} />}
       <Modal
         open={confirmAbort}
         type="confirm"
         title="Abort merge"
         modalConfig={{
-          confirmationText:
-            "Puts every file the merge changed back as it was before the pull, and drops the conflicts resolved so far. They are kept in a backup for 7 days. Other uncommitted work is left alone.",
+          confirmationText: (
+            <>
+              Puts every file the merge changed back as it was before the pull,
+              and drops the conflicts resolved so far. They are kept in a backup
+              for 7 days. Other uncommitted work is left alone.
+              <GitCommand cmd={abortMergeCmd()} />
+            </>
+          ),
           primaryText: "Abort merge",
           secondaryText: "Cancel",
           warningGeneral: true,
@@ -162,7 +183,9 @@ export const ConflictView = ({
   onRefused: (message: string | null) => void;
 }) => {
   const toasts = useToastNotifications();
-  const { commitRefused } = usePolicy();
+  const record = useRecordCommand();
+  const { commitRefused, layout } = usePolicy();
+  const prefix = repoPrefix(combinedFor(layout, repo.project), repo.project);
   const [file, setFile] = React.useState(group.files[0]);
   const current = group.files.includes(file) ? file : group.files[0];
   const { data: f, isFetching } = useGetConflictFileQuery({
@@ -173,10 +196,12 @@ export const ConflictView = ({
   const [editing, setEditing] = React.useState<string | null>(null);
   const take = (t: ConflictTake, paths: string[], content?: string) => {
     onRefused(null);
+    const cmd = resolveCmd(conflictPaths(prefix, paths), t);
     resolve({ ...repo, paths, take: t, content })
       .unwrap()
       .then((r) => {
         setEditing(null);
+        record(cmd);
         toasts.notifySuccess(r.message);
       })
       .catch((e) => onRefused(errorMessage(e)));

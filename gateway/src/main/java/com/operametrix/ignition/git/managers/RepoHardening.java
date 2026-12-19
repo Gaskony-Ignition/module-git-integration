@@ -66,6 +66,17 @@ public final class RepoHardening {
     }
 
     /**
+     * Runs JGit's automatic gc inside the command that triggers it (a fetch), not on a thread of
+     * its own: for a scratch repository that is deleted or moved straight after, where a detached
+     * gc would still be writing {@code gc.log.lock} into it.
+     */
+    public static void foregroundGc(Repository repo) throws IOException {
+        StoredConfig config = repo.getConfig();
+        config.setBoolean("gc", null, "autoDetach", false);
+        config.save();
+    }
+
+    /**
      * Removes a password written into any remote URL of {@code repo}.
      *
      * @return the remotes changed

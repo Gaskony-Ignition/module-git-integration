@@ -29,6 +29,7 @@ are the two runner routes — see Delivery below.
 | Modes (4.5.0) | `POST /override-audit` (`type`, `action` create/move/remove, `from`, `to`): the audit row after the platform's own Create Override / Move Definition / Remove Override, written only when the record's definitions show it happened. `GET /projects` carries `syncId` (the sync record's resource name) |
 | Audit (4.4.0) | `GET /audit` (on/off, profile, `gatewayHasProfile`, the profiles), `POST /audit` (`enabled`, `profile`; blank follows the gateway's) |
 | Branch names (4.2.0) | `POST /branch-rename-master` (`project` or `repo:"config"`); `GET /remote` and `/projects` carry `renameMaster` when it applies |
+| Teaching layer (4.11.0) | `GET /file-flow` (`?project=` or `?repo=config`): per resource that differs anywhere, the version uncommitted, in HEAD and on the upstream, with `ahead`/`behind`. `GET /practice`: whether Git_Practice is there (`foreign` when a project of that name is not the practice one) and the coach's `steps` (`id`, `title`, `how`, `command`, `done`), read off its repository and origin. `POST /practice/create` (`startOver`), `/practice/teammate` (Grace pushes a note to origin's main). Git_Practice is always its own repository (`RepoLocator.forProject`, `GitManager.combinedFor`); its origin is `<data>/git-practice/origin.git`, a plain path that alone skips the credential and host checks (`PracticeProject.ownsRemote`); Combined keeps it out with `/projects/Git_Practice` in the layout block |
 
 `POST /remote`, `/credentials`, `/project-init`, `/delivery`, `/runner` and `/policy` take
 `?saveTo=core|<any mode>` in the query string (the handlers read the body themselves): every
@@ -153,3 +154,17 @@ one's place, everything else keeps its order outside, and a file with none gets
 an empty block at its end. Projects' own repositories get no `.gitignore` from
 the module.
 
+## Libraries and packaging
+
+- JGit for all git operations, MINA sshd for SSH, Lombok in the Designer.
+- React 18 + RTK Query + `@inductiveautomation/ignition-web-ui` — the
+  `web-ui/` gateway page, bundled via `com.github.node-gradle.node` + webpack.
+  React, react-redux and the IA packages are webpack externals (the gateway's copies);
+  `@reduxjs/toolkit` is bundled, because the bundled RTK Query 2 needs RTK 2's core and the
+  gateway ships RTK 1.9.
+- TypeScript stays on 6.x (typescript-eslint, ts-loader and fork-ts-checker need TypeScript 6's
+  compiler API). ESLint's React version is set, not detected: detection breaks on ESLint 10.
+
+`:web-ui`'s bundle rides in the gateway jar via `modlImplementation(project(":web-ui"))`. The
+io.ia.sdk.modl plugin (0.5.0) bundles only `modlImplementation` dependencies: a plain
+`implementation` one silently drops out of the `.modl`.

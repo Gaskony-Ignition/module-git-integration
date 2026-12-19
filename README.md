@@ -21,6 +21,10 @@ databases and log files), and answering from the gateway which projects are in
 git at all. A release or a branch can also come down onto the gateway on a
 schedule, or the moment it is published, without anyone opening a Designer.
 
+For sites where git is new, it also teaches: every action shows
+the git command behind it, a File flow view shows where each change sits, and a practice
+project lets someone try commit, push and pull without risk.
+
 ## What it looks like
 
 Uncommitted work is marked in the Project Browser. Green is new, amber is
@@ -31,18 +35,38 @@ under it was deleted, since a deleted resource has no tree node of its own.
 
 The gateway's Versioning page decides what config-as-code covers. The **Git
 ignore** tree shows the whole data directory: a ticked row is versioned, an
-unticked one is greyed and says why on the right (its own `.gitignore` line, an
-inherited rule, or its parent folder). By default only `config/` is versioned.
-The tree has a search, a top-level jump, and a filter that hides excluded rows.
+unticked one is greyed and says why (its own `.gitignore` line, an inherited rule,
+or its parent folder). By default only `config/` is versioned.
 
 ![The Git ignore tree on the gateway Versioning page](docs/images/excluded-files.png)
 
 The **Graph** tab draws a repository's commits, with the branches, tags and stashes in a sidebar.
 The commit panel on the right lists uncommitted resources to tick and commit, amend or discard.
 Right-click a commit to branch, tag, revert, cherry-pick or reset. Fetch, Pull, Push, Stash, Pop
-and Undo sit in the toolbar.
+and Undo sit in the toolbar. Every action shows the git command that does the same, typed at the
+repository's root, with Copy: a dialog shows it before you confirm, and the line above the graph
+shows the last one run. The top of the sidebar charts the last 12 weeks of commits, a bar a day.
 
-![The Graph tab: commit graph, sidebar, commit panel](docs/images/versioning-graph.png)
+![The Graph tab: activity chart, last command, commit graph, commit panel](docs/images/versioning-graph.png)
+
+**File flow**, the Graph tab's second view, has a row for each resource that differs anywhere,
+with its version uncommitted, in the branch and on the remote, and the next step with its command:
+Commit, Push, Pull, or Pull then Push. The commit panel's ticks are the staging step.
+
+![File flow: where each changed resource sits, and the next step](docs/images/versioning-file-flow.png)
+
+**Ctrl K** (or **Actions…**) opens a palette of the tab's actions, found by typing. One that
+cannot run now says why. Choosing one opens the same dialog as its button.
+
+![The actions palette, with a disabled entry and its reason](docs/images/versioning-palette.png)
+
+The **Practice** tab builds Git_Practice, a small Perspective project with a made-up history and
+its own origin on the gateway, so Push and Pull need no credential. Five steps (change, commit,
+push, get a teammate's change, try their branch) tick themselves off as git shows them done, each
+with its command. Make the changes in the Designer; **Start over** rebuilds the project and its
+origin.
+
+![The Practice tab: the steps, two done](docs/images/versioning-practice.png)
 
 A pull or merge that conflicts opens a **Conflicts** panel. Each file shows its Base, Ours and
 Theirs side by side, with Take ours, Take theirs and Edit merged.
@@ -51,11 +75,9 @@ Theirs side by side, with Take ours, Take theirs and Edit merged.
 
 The **Projects** tab lists every project on the gateway, unversioned ones
 included, and how changes reach each one. **Edit** opens a drawer with
-**Repository** and **Delivery** tabs. A project's Push and Pull on the Graph tab use the project's credential (the one
-its delivery uses), not yours, and Push sends the branch's new tags with it. **Add
-from repository** brings in a project this gateway does not have yet: it reads
-the repository's branches and the project's title, clones the branch into a new
-project and loads it (Separate layout).
+**Repository** and **Delivery** tabs. A project's Push and Pull use the project's credential,
+not yours. **Add from repository** clones a branch into a new project on this gateway and
+loads it (Separate layout).
 
 ![Add project from repository](docs/images/versioning-add-project.png)
 
@@ -63,14 +85,10 @@ project and loads it (Separate layout).
 
 ![A project's drawer, Delivery tab](docs/images/versioning-project-drawer.png)
 
-**Credentials** shows, for each of your own repository credentials, when its token expires,
-what it is allowed to touch, and which projects it can read or push. The host is
-asked on save, daily and on **Check**, since a token carries none of it. A
-classic token reaches every repository its account can, and is flagged for it.
-GitHub will not report a fine-grained token's grants, so that row says so rather
-than guessing. A project whose credential has expired, is refused, or cannot
-read its remote says so on the Projects tab, as does one expiring within 14
-days.
+**Credentials** shows, for each of your repository credentials, when its token expires,
+what it may touch and which projects it can read or push, asked of the host on save, daily
+and on **Check**. A project whose credential has expired, expires within 14 days or cannot
+read its remote says so on the Projects tab.
 
 ![The Remote tab: Use a different username, Create token on GitHub](docs/images/versioning-remote.png)
 
@@ -92,9 +110,7 @@ and credentials, commit from a dockable panel with per-resource selection, amend
 the last commit, browse history and diffs, switch and clean up branches, and
 push or pull. Force push is a force with lease: it refuses when the remote branch
 moved since the last fetch. A pull, checkout, revert or merge abort is refused while the
-Designer has unsaved edits, even one open in an editor tab, listing them; a merge left open (the Designer closed
-mid-conflict) can be finished or aborted later, from the Designer or the page's
-**Merge in progress** header.
+Designer has unsaved edits, listing them.
 
 **On the gateway** — versions the data directory as code, commits automatically
 when a config resource changes, shows history and per-commit diffs, restores a
@@ -116,24 +132,14 @@ What each does: [docs/AUTOMATION.md](docs/AUTOMATION.md).
 
 **Deployment modes** — on an 8.3 gateway running in a mode (Dev, Prod), the
 **Policy** tab sets what the module may do there: push, Designer commits,
-branch and layout switches, which deliveries, which remote hosts. The Policy, Remote and
-Runner tabs are the gateway's own settings page, so a mode gets its own definition from the ⋮
-menu's Create Override, Move Definition and Remove Override, as anywhere else on the gateway;
-project deliveries and credentials have the same menu. Only the policy is
-versioned, so a Prod override written on Dev travels with the branch. For a
-stricter site, **Only deliver commits merged on GitHub** makes every delivery
-refuse a branch tip that GitHub did not sign (a pull request merged on GitHub).
-Each essential action writes one row to the gateway's audit profile.
-[docs/MODES.md](docs/MODES.md) has the setup.
+branch and layout switches, which deliveries, which remote hosts, and whether a delivery
+must be a commit merged on GitHub. Each mode can override it. Each essential action writes
+one row to the gateway's audit profile. [docs/MODES.md](docs/MODES.md) has the setup.
 
 ![The Policy tab: the gateway's settings page](docs/images/versioning-policy.png)
 
 This build adds the gateway-side Versioning page, change badges, branches and
-delivery on top of upstream 2.1.0 ([CHANGELOG.md](CHANGELOG.md)). The
-Versioning page meets WCAG 2.1 AA, short of three platform controls with no
-naming prop of their own: the gateway's header logo, the History table's
-page-size selector and row-expand button, and the raw `.gitignore` editor's
-resize handle.
+delivery on top of upstream 2.1.0 ([CHANGELOG.md](CHANGELOG.md)).
 
 ## How to use it
 
@@ -154,20 +160,13 @@ Install or Upgrade Module**, then restart the gateway.
   project must exist on the gateway first; for its first release, create it
   empty under **Platform → Projects**.
 
-For a runner (push) delivery, set up the token, runner and workflow as in
-[docs/AUTOMATION.md](docs/AUTOMATION.md). A runner can build, gate and report
-back to GitHub, and a release needs no git credentials on the gateway. Sync
-(pull) needs no machine beside the gateway, but the gateway needs a credential
-and a route to the git host, and nobody learns whether it was applied — check
-Logs.
+A runner delivery needs no git credential on the gateway; Sync needs one and a route to the
+git host, and reports only to Logs. Setup for both: [docs/AUTOMATION.md](docs/AUTOMATION.md).
+Remotes are HTTPS or SSH with TLS checked; private CAs and a production checklist are in
+[docs/MODES.md](docs/MODES.md) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
-Remotes are HTTPS or SSH, with TLS certificates checked; for a private CA,
-local test remotes and a production checklist see [docs/MODES.md](docs/MODES.md)
-and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
-
-To build from source, copy `gradle.template.properties` to `gradle.properties`,
-fill in the keystore details, then run `./gradlew build` for the signed
-`build/GitIntegration-<version>.modl`. The version lives in `version.properties` only.
+To build, copy `gradle.template.properties` to `gradle.properties`, fill in the keystore, and
+run `./gradlew build` for the signed `build/GitIntegration-<version>.modl`.
 
 ## Licence
 

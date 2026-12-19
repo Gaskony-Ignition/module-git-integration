@@ -23,12 +23,14 @@ import GraphView from "./GraphView";
 import Policy from "./Policy";
 import Remote from "./Remote";
 import Runner from "./Runner";
+import Practice from "./practice";
 import { OpenTabContext } from "./tabs";
 import "./_styles.scss";
 
 type Tab =
   | "history"
   | "graph"
+  | "practice"
   | "excluded"
   | "projects"
   | "credentials"
@@ -42,6 +44,7 @@ type Tab =
 const TABS: [Tab, string][] = [
   ["history", "Gateway history"],
   ["graph", "Graph"],
+  ["practice", "Practice"],
   ["excluded", "Git ignore"],
   ["projects", "Projects"],
   ["credentials", "Credentials"],
@@ -53,6 +56,8 @@ const TABS: [Tab, string][] = [
 
 const GitConfig = () => {
   const [tab, setTab] = React.useState<Tab>("history");
+  // The Graph tab's repository when another tab opened it on one (the practice project).
+  const [graphRepo, setGraphRepo] = React.useState<string | undefined>();
   const { data, isLoading } = useGetStatusQuery();
   const [init, { isLoading: initing }] = useInitMutation();
   const { data: remote } = useGetRemoteQuery();
@@ -73,8 +78,11 @@ const GitConfig = () => {
     // Only the two config-repo tabs depend on the data-dir repository existing. Projects and
     // Credentials do not, and gating them on it put the credentials someone needs BEFORE setting
     // anything up behind the setup they cannot do without them.
+    // A project's own repository needs none: the Graph tab opened on one shows it either way.
     const needsRepo =
-      tab === "history" || tab === "graph" || tab === "excluded";
+      tab === "history" ||
+      (tab === "graph" && !graphRepo) ||
+      tab === "excluded";
 
     const notInitialised = () => {
       return (
@@ -152,7 +160,10 @@ const GitConfig = () => {
               role="tab"
               aria-selected={tab === key}
               className={tab === key ? "is-active" : ""}
-              onClick={() => setTab(key)}
+              onClick={() => {
+                setGraphRepo(undefined);
+                setTab(key);
+              }}
             >
               {label}
             </button>
@@ -163,7 +174,9 @@ const GitConfig = () => {
         ) : tab === "history" ? (
           <HistoryList />
         ) : tab === "graph" ? (
-          <GraphView />
+          <GraphView key={graphRepo ?? ""} initialRepo={graphRepo} />
+        ) : tab === "practice" ? (
+          <Practice />
         ) : tab === "excluded" ? (
           <ExcludedFiles />
         ) : tab === "projects" ? (
@@ -184,7 +197,12 @@ const GitConfig = () => {
   };
 
   return (
-    <OpenTabContext.Provider value={(t) => setTab(t as Tab)}>
+    <OpenTabContext.Provider
+      value={(t, repo) => {
+        setGraphRepo(repo);
+        setTab(t as Tab);
+      }}
+    >
       <div className="gitcfg">
         <RemoteSync initialized={initialized} />
         <div className="gitcfg-content">{renderBody()}</div>

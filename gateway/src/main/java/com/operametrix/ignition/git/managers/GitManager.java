@@ -97,6 +97,14 @@ public class GitManager {
         return layout() == RepoLocator.Layout.COMBINED;
     }
 
+    /**
+     * Whether {@code project} is in the gateway repository: Combined, except the practice project,
+     * which is always its own. {@code null} (the config) follows the layout.
+     */
+    public static boolean combinedFor(String project) {
+        return combined() && !PracticeProject.is(project);
+    }
+
     /** The repository a project's git operations run against, and its path prefix there. */
     public static RepoLocator.Repo repoFor(String projectName) {
         return RepoLocator.forProject(getDataFolderPath(), projectName, layout());
@@ -141,8 +149,13 @@ public class GitManager {
     public static void setAuthentication(TransportCommand<?, ?> command, String projectName,
                                           String userName, String remoteName) throws Exception {
         command.setTimeout(NET_TIMEOUT_SECONDS);
-        Path root = repoFor(projectName).root();
-        if (combined()) {
+        RepoLocator.Repo repo = repoFor(projectName);
+        Path root = repo.root();
+        // The practice origin is a folder on the gateway's own disk: nothing to authenticate.
+        if (PracticeProject.ownsRemote(getDataFolderPath(), projectName, remoteUrls(root, remoteName))) {
+            return;
+        }
+        if (repo.scoped()) {
             // One remote for the whole gateway, with the credential set on the Versioning page.
             GitConfigRemoteRecord gw = GitConfigRemoteRecord.get();
             if (gw == null) {

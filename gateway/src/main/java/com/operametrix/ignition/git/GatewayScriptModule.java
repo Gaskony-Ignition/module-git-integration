@@ -148,9 +148,24 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         }
     }
 
+    /**
+     * The policy's host check, except for the practice project's own origin: a folder on this
+     * gateway, which the check refuses, so its origin could not be saved again or put back.
+     */
+    private static void checkRemoteUrl(String projectName, String url) {
+        if (!PracticeProject.ownsRemote(GitManager.getDataFolderPath(), projectName, List.of(url))) {
+            PolicyGate.checkHost(url);
+        }
+    }
+
     /** Read-only in Combined: the one remote belongs to the gateway, set on the Versioning page. */
     private static void refuseInCombined(String what) {
-        if (GitManager.combined()) {
+        refuseInCombined(what, null);
+    }
+
+    /** {@link #refuseInCombined(String)} for a project's own remote; the practice project keeps its own. */
+    private static void refuseInCombined(String what, String projectName) {
+        if (GitManager.combinedFor(projectName)) {
             throw new RuntimeException(what + " is not available here: this gateway keeps every project"
                     + " in one repository (Combined layout), with one remote set on the gateway's"
                     + " Versioning page (Configure versioning).");
@@ -433,7 +448,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                 }
             }
             String upstream = null;
-            if (GitManager.combined() && !pushAllBranches) {
+            if (GitManager.combinedFor(projectName) && !pushAllBranches) {
                 // Same rule as the Versioning page's Push: the checked-out branch to its upstream,
                 // the first time to the configured branch (home branch) or its own name.
                 com.operametrix.ignition.git.records.GitConfigRemoteRecord gw =
@@ -452,7 +467,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                 if (layout != null) {
                     throw new RuntimeException(layout);
                 }
-            } else if (GitManager.combined()) {
+            } else if (GitManager.combinedFor(projectName)) {
                 // Push all sends every local branch of the gateway repository: each one gets the
                 // same check against the remote branch of its name.
                 FetchCommand probe = git.fetch().setRemote(remoteName).setRemoveDeletedRefs(true);
@@ -664,6 +679,10 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     public boolean isRegisteredUserImpl(String projectName, String userName) {
         projectName = project(projectName);
         userName = caller(userName);
+        if (PracticeProject.is(projectName)) {
+            // Its origin is a folder on the gateway: nobody needs a credential for it.
+            return PracticeProject.exists(GitManager.getDataFolderPath());
+        }
         if (GitManager.combined()) {
             // No per-user records: the gateway repository authenticates with its own credential.
             return DataDirGitManager.isInitialized();
@@ -713,7 +732,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         // repo exists. If it is missing there is no persisted URL to re-clone from — the
         // project must be re-registered through the setup wizard.
         Path path = getProjectFolderPath(projectName).resolve(".git");
-        if (!GitManager.combined() && !Files.exists(path)) {
+        if (!GitManager.combinedFor(projectName) && !Files.exists(path)) {
             logger.warn("Git working directory missing for registered project '" + projectName
                     + "'. Re-run repository setup to reconstruct it.");
         }
@@ -850,6 +869,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     private static Git tempRepo(Path dir, String url) throws Exception {
         Git git = Git.init().setDirectory(dir.toFile()).call();
         RepoHardening.harden(git.getRepository());
+        RepoHardening.foregroundGc(git.getRepository());
         git.remoteAdd().setName("origin").setUri(new URIish(url)).call();
         return git;
     }
@@ -977,6 +997,10 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                 if (notMerged != null) {
                     throw new IllegalArgumentException(notMerged + " Nothing was added.");
                 }
+                // The project's own repository gc's in the background like any other.
+                org.eclipse.jgit.lib.StoredConfig config = git.getRepository().getConfig();
+                config.unset("gc", null, "autoDetach");
+                config.save();
             }
             Files.move(work, target);
         } finally {
@@ -1129,7 +1153,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
      */
     private static Map<String, String> protectedBranches(String projectName) {
         Map<String, String> out = new HashMap<>();
-        if (GitManager.combined()) {
+        if (GitManager.combinedFor(projectName)) {
             ConfigSync.Settings gw = ConfigSync.get();
             if (!ConfigSync.MODE_OFF.equals(gw.mode()) && !gw.branch().isBlank()) {
                 out.put(gw.branch(), "delivery");
@@ -1145,7 +1169,9 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
 
     @Override
     protected String getRepositoryLayoutImpl() {
-        return GitManager.combined() ? "combined" : "separate";
+        // A Designer on the practice project sees it as what it is in either layout: its own repository.
+        RpcContext rpc = designerRpc();
+        return GitManager.combinedFor(rpc == null ? null : rpc.projectName()) ? "combined" : "separate";
     }
 
     @Override
@@ -1156,6 +1182,9 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     @Override
     protected boolean isProjectRegisteredImpl(String projectName) {
         projectName = project(projectName);
+        if (PracticeProject.is(projectName)) {
+            return PracticeProject.exists(GitManager.getDataFolderPath());
+        }
         if (GitManager.combined()) {
             return DataDirGitManager.isInitialized()
                     && Files.isRegularFile(getProjectFolderPath(projectName).resolve("project.json"));
@@ -1434,8 +1463,8 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                                      String ignitionUser) throws Exception {
         projectName = project(projectName);
         ignitionUser = caller(ignitionUser);
-        PolicyGate.checkHost(remoteUrl);
-        refuseInCombined("Adding a remote");
+        checkRemoteUrl(projectName, remoteUrl);
+        refuseInCombined("Adding a remote", projectName);
         Path projectPath = getProjectFolderPath(projectName);
         GitManager.addRemote(projectPath, remoteName, remoteUrl);
         GitAudit.record(GitAudit.REMOTE, ignitionUser, projectName, null, null,
@@ -1457,7 +1486,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                                         String ignitionUser) throws Exception {
         projectName = project(projectName);
         ignitionUser = caller(ignitionUser);
-        refuseInCombined("Removing a remote");
+        refuseInCombined("Removing a remote", projectName);
         Path projectPath = getProjectFolderPath(projectName);
         String removedUrl = remoteUrlQuietly(projectName, remoteName);
         GitManager.removeRemote(projectPath, remoteName);
@@ -1480,8 +1509,8 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                                         String ignitionUser) throws Exception {
         projectName = project(projectName);
         ignitionUser = caller(ignitionUser);
-        PolicyGate.checkHost(newUrl);
-        refuseInCombined("Changing a remote");
+        checkRemoteUrl(projectName, newUrl);
+        refuseInCombined("Changing a remote", projectName);
         Path projectPath = getProjectFolderPath(projectName);
         String oldHost = PolicyGate.hostOf(GitManager.getRemoteUrl(projectPath, remoteName));
         GitManager.setRemoteUrl(projectPath, remoteName, newUrl);
@@ -1857,7 +1886,13 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                                                   long httpsCredentialId) {
         projectName = project(projectName);
         ignitionUser = caller(ignitionUser);
-        if (GitManager.combined()) {
+        // Only the practice origin goes without; another remote the learner adds takes a credential.
+        if (PracticeProject.is(projectName) && PracticeProject.ownsRemote(GitManager.getDataFolderPath(), projectName,
+                List.of(remoteUrlQuietly(projectName, remoteName)))) {
+            throw new IllegalStateException(projectName + "'s origin is a folder on this gateway; it needs no"
+                    + " credential.");
+        }
+        if (GitManager.combinedFor(projectName)) {
             throw new IllegalStateException("Project '" + projectName + "' has no credential of its own in"
                     + " the Combined layout: every project uses the gateway repository's remote and"
                     + " credential, set in Configure versioning.");
@@ -1893,7 +1928,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         builder.colNames(List.of("sshKeyId", "httpsCredentialId"));
         builder.colTypes(List.of(Long.class, Long.class));
         try {
-            if (GitManager.combined()) {
+            if (GitManager.combinedFor(projectName)) {
                 com.operametrix.ignition.git.records.GitConfigRemoteRecord gw =
                         com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
                 builder.addRow(gw == null ? 0L : gw.getSshKeyId(), gw == null ? 0L : gw.getHttpsCredentialId());

@@ -55,6 +55,31 @@ import { selectValue } from "./selectValue";
 import { errorMessage, errorToast } from "./errors";
 import ConfigDrawer from "./ConfigDrawer";
 import ScrollBox from "./ScrollBox";
+import {
+  GitCmd,
+  GitCommand,
+  GitCommandLog,
+  useRecordCommand,
+} from "./gitCommand";
+import { CommandPalette, PaletteItem, usePaletteKey } from "./palette";
+import { FileFlowView } from "./fileFlow";
+import {
+  branchAtCmd,
+  deleteBranchCmd,
+  combinedFor,
+  deleteTagCmd,
+  fetchCmd,
+  pickCmd,
+  pullCmd,
+  pushCmd,
+  resetCmd,
+  revertCmd,
+  stashActionCmd,
+  stashCmd,
+  switchCmd,
+  tagAtCmd,
+  updateFromCmd,
+} from "./commands";
 
 const ROW = 26;
 const LANE = 16;
@@ -167,7 +192,47 @@ const useFillHeight = (ref: React.RefObject<HTMLElement>) => {
       }
       const b = box.getBoundingClientRect();
       const top = r.top - b.top + box.scrollTop;
-      const below = box.scrollHeight - (top + r.height);
+      // The gateway's shell stretches its outlet to the main section's height, so the box's
+      // scrollHeight counts empty space as if it were below this element, and the first height
+      // measured would stay. Below is what the page lays out under it, the padding round it down
+      // to the box, and what the shell puts after it in a column (the trial banner).
+      let page: HTMLElement | null = null;
+      for (
+        let e: HTMLElement | null = el;
+        e && e !== box;
+        e = e.parentElement
+      ) {
+        if (e.classList.contains("gitcfg")) page = e;
+      }
+      let below = box.scrollHeight - (top + r.height);
+      if (page) {
+        below =
+          page.getBoundingClientRect().bottom -
+          r.bottom +
+          parseFloat(getComputedStyle(page).marginBottom);
+        for (
+          let e: HTMLElement | null = page;
+          e && e !== box;
+          e = e.parentElement
+        ) {
+          const parent = e.parentElement;
+          if (!parent) break;
+          const pcs = getComputedStyle(parent);
+          below +=
+            parseFloat(pcs.paddingBottom) + parseFloat(pcs.borderBottomWidth);
+          if (/flex/.test(pcs.display) && pcs.flexDirection.startsWith("row")) {
+            continue;
+          }
+          for (let s = e.nextElementSibling; s; s = s.nextElementSibling) {
+            const cs = getComputedStyle(s);
+            if (cs.position === "absolute" || cs.position === "fixed") continue;
+            below +=
+              s.getBoundingClientRect().height +
+              parseFloat(cs.marginTop) +
+              parseFloat(cs.marginBottom);
+          }
+        }
+      }
       setH(Math.max(160, Math.floor(box.clientHeight - top - below)));
     };
     measure();
@@ -340,6 +405,47 @@ const CommitDetail = ({
   );
 };
 
+const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+
+// One bar a day for the last 12 weeks, so a quiet or busy stretch shows at a glance. Each bar's title
+// gives its day and count; empty days are a faint tick so the timeline stays readable.
+const Activity = ({ days }: { days: number[] }) => {
+  const total = days.reduce((a, b) => a + b, 0);
+  const max = Math.max(1, ...days);
+  const w = 3;
+  const h = 24;
+  return (
+    <div className="gitcfg-activity">
+      <h4>Activity</h4>
+      <svg
+        role="img"
+        aria-label={`Commits in the last 12 weeks: ${total}`}
+        viewBox={`0 0 ${days.length * w} ${h}`}
+        preserveAspectRatio="none"
+        height={h}
+      >
+        {days.map((n, i) => {
+          const ago = days.length - 1 - i;
+          const bar = n ? Math.max(3, Math.round((n / max) * h)) : 1;
+          return (
+            <rect
+              key={i}
+              className={n ? "has-commits" : undefined}
+              x={i * w}
+              y={h - bar}
+              width={w - 1}
+              height={bar}
+            >
+              <title>{`${ago === 0 ? "Today" : ago === 1 ? "1 day ago" : `${ago} days ago`} · ${commits(n)}`}</title>
+            </rect>
+          );
+        })}
+      </svg>
+      <span className="gitcfg-hint">{`12 weeks · ${commits(total)}`}</span>
+    </div>
+  );
+};
+
 // The current branch's ↑ commits not on its upstream and ↓ commits on it not here, as of the last
 // Fetch: the graph's own counts, so they move when the graph reloads after each action.
 const AheadBehind = ({ g }: { g: BranchGraphResp }) => {
@@ -401,8 +507,13 @@ const ProjectRemoteToolbar = ({
   const [doPull, { isLoading: pulling }] = useProjectPullMutation();
   const [doPush, { isLoading: pushing }] = useProjectPushMutation();
   const [confirmPush, setConfirmPush] = React.useState(false);
+  const record = useRecordCommand();
   const p = projects?.projects.find((x) => x.name === project);
   const current = g.branches.find((b) => b.name === g.branch);
+  const remoteName = p?.remoteName || "origin";
+  // The upstream as remote/branch; a branch with none pushes to the same name.
+  const upstreamBranch =
+    current?.upstream?.replace(/^[^/]+\//, "") || g.branch || "";
   // Why none of the three can run, said once beside them.
   const blocked = !p?.remoteUrl
     ? "No remote is set for this project. Set one in Projects › Edit."
@@ -422,9 +533,10 @@ const ProjectRemoteToolbar = ({
         onClick={() =>
           doFetch({ project })
             .unwrap()
-            .then((r) =>
-              toasts.notifySuccess(`Fetched: ↑${r.ahead} ↓${r.behind}`),
-            )
+            .then((r) => {
+              record(fetchCmd(remoteName));
+              toasts.notifySuccess(`Fetched: ↑${r.ahead} ↓${r.behind}`);
+            })
             .catch(errorToast(toasts, "Fetch failed"))
         }
       >
@@ -441,11 +553,18 @@ const ProjectRemoteToolbar = ({
         onClick={() =>
           doPull({ project })
             .unwrap()
-            .then((r) =>
+            .then((r) => {
+              record(
+                pullCmd(
+                  remoteName,
+                  upstreamBranch,
+                  !!status?.policy?.pullFastForwardOnly,
+                ),
+              );
               toasts.notifySuccess(
                 r.changed ? r.message : "Already up to date",
-              ),
-            )
+              );
+            })
             .catch((e) => {
               const files: string[] = e?.data?.conflicts ?? [];
               if (files.length) onPullConflict(errorMessage(e), files);
@@ -467,6 +586,10 @@ const ProjectRemoteToolbar = ({
         <span className="gitcfg-hint" role="note">
           {blocked}
         </span>
+      ) : p?.practice ? (
+        <span className="gitcfg-hint">
+          origin is a folder on this gateway, so no credential is needed.
+        </span>
       ) : p?.remoteUser ? (
         <span className="gitcfg-hint">
           As {p.remoteUser}&apos;s stored credential, the one this project
@@ -478,20 +601,43 @@ const ProjectRemoteToolbar = ({
         type="confirm"
         title={`Push ${g.branch ?? ""}`}
         modalConfig={{
-          confirmationText: `Pushes ${g.branch} to ${current?.upstream || `${p?.remoteName || "origin"}/${g.branch}`}, with the tags on its commits that the remote does not have, as ${p?.remoteUser ?? "the project"}'s stored credential. A tag the remote has at another commit stops the push. It never force-pushes.`,
+          confirmationText: (
+            <>
+              {`Pushes ${g.branch} to ${current?.upstream || `${remoteName}/${g.branch}`}, with the tags on its commits that the remote does not have, as ${p?.remoteUser ?? "the project"}'s stored credential. A tag the remote has at another commit stops the push. It never force-pushes.`}
+              <GitCommand
+                cmd={pushCmd(
+                  remoteName,
+                  g.branch ?? "",
+                  upstreamBranch,
+                  !!current?.upstream,
+                  null,
+                )}
+              />
+            </>
+          ),
           primaryText: "Push",
           secondaryText: "Cancel",
         }}
         onClose={() => setConfirmPush(false)}
         onConfirm={() => {
           setConfirmPush(false);
+          const tracking = !!current?.upstream;
           doPush({ project })
             .unwrap()
-            .then((r) =>
+            .then((r) => {
+              record(
+                pushCmd(
+                  remoteName,
+                  g.branch ?? "",
+                  upstreamBranch,
+                  tracking,
+                  r.tags,
+                ),
+              );
               toasts.notifySuccess(
                 `Pushed ${r.from} to ${r.to}${r.tags.length ? ` with tags ${r.tags.join(", ")}` : ""}`,
-              ),
-            )
+              );
+            })
             .catch(errorToast(toasts, "Push failed"));
         }}
       />
@@ -562,6 +708,7 @@ const ResetDialog = ({
             <p className="gitcfg-hint">
               {MODES.find((m) => m.value === mode)?.help}
             </p>
+            {sha ? <GitCommand cmd={resetCmd(sha, mode)} compact /> : null}
             {!fresh ? (
               <p className="gitcfg-hint">Working out what it would do…</p>
             ) : (
@@ -583,7 +730,7 @@ const ResetDialog = ({
                     </span>
                   ))}
                   total={p.leavingCount}
-                  max={4}
+                  max={2}
                 />
                 {mode === "hard" ? (
                   <>
@@ -591,7 +738,7 @@ const ResetDialog = ({
                     <ShortList
                       label="Files that change"
                       items={p.files}
-                      max={4}
+                      max={2}
                     />
                     {p.uncommitted.length ? (
                       <>
@@ -602,7 +749,7 @@ const ResetDialog = ({
                         <ShortList
                           label="Uncommitted changes overwritten"
                           items={p.uncommitted}
-                          max={3}
+                          max={2}
                         />
                       </>
                     ) : null}
@@ -642,6 +789,7 @@ const UndoButton = ({
   const refused = status?.policy?.refused?.RESET_UNDO;
   const { data: u } = useGetUndoStateQuery(repo, { pollingInterval: 15000 });
   const [undo, { isLoading }] = useUndoMutation();
+  const record = useRecordCommand();
   const [open, setOpen] = React.useState(false);
   const why = refused || (u && !u.available ? u.reason : null) || "";
   const what = u?.kind ? ` ${u.kind}` : "";
@@ -659,7 +807,16 @@ const UndoButton = ({
         type="confirm"
         title={`Undo the${what}`}
         modalConfig={{
-          confirmationText: `${u?.will ?? ""}${u?.user ? ` It was done by ${u.user}.` : ""}`,
+          confirmationText: (
+            <>
+              {`${u?.will ?? ""}${u?.user ? ` It was done by ${u.user}.` : ""}`}
+              <p className="gitcfg-hint gitcfg-undo-nogit">
+                Git has no undo command: it keeps no record of the last action.
+                The gateway kept one, and the backup it saved, so it can put
+                things back.
+              </p>
+            </>
+          ),
           primaryText: "Undo",
           secondaryText: "Cancel",
           warningGeneral: true,
@@ -669,7 +826,10 @@ const UndoButton = ({
           setOpen(false);
           undo({ ...repo, id: u?.id })
             .unwrap()
-            .then((r) => toasts.notifySuccess(r.message))
+            .then((r) => {
+              record({ lines: [] });
+              toasts.notifySuccess(r.message);
+            })
             .catch((e) => onRefused(errorMessage(e)));
         }}
       />
@@ -684,16 +844,25 @@ const StashButtons = ({
   repo,
   stashes,
   changeCount,
+  files,
   onRefused,
 }: {
   repo: { project?: string; config?: boolean };
   stashes: Stash[];
   changeCount: number;
+  // The uncommitted files, project-relative, as the commit panel has them.
+  files: string[];
   onRefused: (message: string | null) => void;
 }) => {
   const toasts = useToastNotifications();
+  const record = useRecordCommand();
   const { data: status } = useGetStatusQuery();
   const refused = status?.policy?.refused?.DESIGNER_COMMIT;
+  const scope = {
+    combined: combinedFor(status?.layout, repo.project),
+    project: repo.project,
+    config: repo.config,
+  };
   const [stash, { isLoading: stashing }] = useStashMutation();
   const [act, { isLoading: popping }] = useStashActionMutation();
   const [open, setOpen] = React.useState(false);
@@ -732,7 +901,10 @@ const StashButtons = ({
           onRefused(null);
           act({ ...repo, sha: top.sha, action: "pop" })
             .unwrap()
-            .then((r) => toasts.notifySuccess(r.message))
+            .then((r) => {
+              record(stashActionCmd("pop", top.ref));
+              toasts.notifySuccess(r.message);
+            })
             .catch((e) => onRefused(errorMessage(e)));
         }}
       >
@@ -758,6 +930,7 @@ const StashButtons = ({
                 stash list and puts those files back as committed. Pop puts them
                 back.
               </p>
+              <GitCommand cmd={stashCmd(scope, message, files)} />
             </div>
           ),
           primaryText: "Stash",
@@ -767,9 +940,13 @@ const StashButtons = ({
         onConfirm={() => {
           setOpen(false);
           onRefused(null);
+          const cmd = stashCmd(scope, message, files);
           stash({ ...repo, message: message.trim() })
             .unwrap()
-            .then((r) => toasts.notifySuccess(r.message))
+            .then((r) => {
+              record(cmd);
+              toasts.notifySuccess(r.message);
+            })
             .catch((e) => onRefused(errorMessage(e)));
         }}
       />
@@ -794,7 +971,7 @@ const RepoGraph = ({ project, config }: Props) => {
   const openTab = useOpenTab();
   const { data: status } = useGetStatusQuery();
   // Update-from, pull request state and prune act on the gateway repository only.
-  const gatewayScope = !!config || status?.layout === "combined";
+  const gatewayScope = !!config || combinedFor(status?.layout, project);
   const { data: prs } = useGetBranchPrsQuery(undefined, {
     skip: !gatewayScope,
     pollingInterval: 120000,
@@ -896,6 +1073,14 @@ const RepoGraph = ({ project, config }: Props) => {
   }, []);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const bodyHeight = useFillHeight(bodyRef);
+  // The last action taken here, as the git command that does the same.
+  const [last, setLast] = React.useState<GitCmd | null>(null);
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const openPalette = React.useCallback(() => setPaletteOpen(true), []);
+  // The middle pane: the commit graph, or where each changed resource's versions are.
+  const [view, setView] = React.useState<"graph" | "flow">("graph");
+  usePaletteKey(openPalette);
 
   if (isFetching && !g) return <Loading isLoading={true} />;
   if (!g) {
@@ -924,26 +1109,35 @@ const RepoGraph = ({ project, config }: Props) => {
   const lit = (c: { sha: string; touches: boolean }) =>
     c.touches && (!matches || matches.has(c.sha));
 
+  // A remote branch with no local twin: the switch makes a tracking branch.
+  const remoteOnly = (name: string) =>
+    g.refs.some((r) => r.type === "remote" && r.name === name) &&
+    !localNames.has(name);
   const doSwitch = () => {
     const branch = target;
     setTarget(null);
     if (!branch) return;
     setRefusal(null);
+    const cmd = switchCmd(branch, remoteOnly(branch));
     checkout({ project, config, branch })
       .unwrap()
       .then((r) => {
-        if (r.ok) toasts.notifySuccess(r.message);
-        else setRefusal({ message: r.message, files: r.files || [] });
+        if (r.ok) {
+          setLast(cmd);
+          toasts.notifySuccess(r.message);
+        } else setRefusal({ message: r.message, files: r.files || [] });
       })
       .catch(errorToast(toasts, "Could not switch branch"));
   };
 
+  // A remote branch with a local twin is the same switch; its chip stays a label.
+  const switchable = (r: GraphRef) =>
+    r.type !== "tag" &&
+    !r.head &&
+    !(r.type === "remote" && localNames.has(r.name.replace(/^[^/]+\//, "")));
+
   const chip = (r: GraphRef) => {
-    // A remote branch with a local twin is the same switch; keep the chip a label.
-    const canSwitch =
-      r.type !== "tag" &&
-      !r.head &&
-      !(r.type === "remote" && localNames.has(r.name.replace(/^[^/]+\//, "")));
+    const canSwitch = switchable(r);
     const label = `${r.head ? "HEAD › " : ""}${r.name}`;
     return (
       <span key={`${r.type}-${r.name}`} className="gitcfg-ref-chip">
@@ -1058,12 +1252,14 @@ const RepoGraph = ({ project, config }: Props) => {
 
   const doUpdate = () => {
     setRefusal(null);
+    const cmd = updateFromCmd(sourceChoice);
     updateFrom({ branch: sourceChoice })
       .unwrap()
       .then((r) => {
         if (r.kind === "conflict") {
           setRefusal({ message: r.message, files: r.files });
         } else {
+          setLast(cmd);
           toasts.notifySuccess(r.message);
         }
       })
@@ -1075,6 +1271,7 @@ const RepoGraph = ({ project, config }: Props) => {
       .unwrap()
       .then((r) => {
         if (r.ok) {
+          setLast(deleteBranchCmd(branch, force));
           toasts.notifySuccess(r.message);
           setDeleteRefusal(null);
         } else if (r.kind === "protected") {
@@ -1131,8 +1328,13 @@ const RepoGraph = ({ project, config }: Props) => {
   const doMake = () => {
     if (!making) return;
     const name = refName.trim();
+    const cmd =
+      making.kind === "branch"
+        ? branchAtCmd(name, making.sha)
+        : tagAtCmd(name, making.sha, tagMessage);
     const done = (r: { message: string }) => {
       setMaking(null);
+      setLast(cmd);
       toasts.notifySuccess(r.message);
       // The same confirm, dirty-tree refusal and switch as a double-click on the new branch.
       if (making.kind === "branch" && checkoutAfter) setTarget(name);
@@ -1162,7 +1364,10 @@ const RepoGraph = ({ project, config }: Props) => {
     setRefusal(null);
     reset({ project, config, sha, mode })
       .unwrap()
-      .then((r) => toasts.notifySuccess(r.message))
+      .then((r) => {
+        setLast(resetCmd(sha, mode));
+        toasts.notifySuccess(r.message);
+      })
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };
   const changeCount = uncommitted?.changes.length ?? 0;
@@ -1170,26 +1375,54 @@ const RepoGraph = ({ project, config }: Props) => {
   const conflictGroup = merging
     ? conflicts?.conflicts.find((c) => c.path === openConflict)
     : undefined;
+  // Pull and resolve, as git: the same pull with the merge left open.
+  const resolvePullCmd = () => {
+    const ffOnly =
+      !!status?.policy?.pullFastForwardOnly ||
+      (gatewayRepo && !!remote?.autoCommitHeld);
+    if (gatewayRepo) {
+      return pullCmd("origin", remote?.pushTo || g.branch || "", ffOnly, true);
+    }
+    const up = g.branches.find((b) => b.name === g.branch)?.upstream;
+    const remoteName =
+      projects?.projects.find((x) => x.name === project)?.remoteName ||
+      "origin";
+    return pullCmd(
+      remoteName,
+      up?.replace(/^[^/]+\//, "") || g.branch || "",
+      ffOnly,
+      true,
+    );
+  };
   const doResolvePull = () => {
     setConfirmResolve(false);
     setRefusal(null);
+    const cmd = resolvePullCmd();
     (gatewayRepo
       ? pullConfig({ resolve: true })
       : pullProject({ project: project ?? "", resolve: true })
     )
       .unwrap()
-      .then((r) =>
+      .then((r) => {
+        setLast(cmd);
         toasts.notifySuccess(
           r.merging ? r.message : r.changed ? r.message : "Already up to date",
-        ),
-      )
+        );
+      })
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };
-  const doStash = (sha: string, action: "apply" | "pop" | "drop") => {
+  const doStash = (
+    sha: string,
+    action: "apply" | "pop" | "drop",
+    ref: string,
+  ) => {
     setRefusal(null);
     stashAct({ project, config, sha, action })
       .unwrap()
-      .then((r) => toasts.notifySuccess(r.message))
+      .then((r) => {
+        setLast(stashActionCmd(action, ref));
+        toasts.notifySuccess(r.message);
+      })
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };
   const stashItems = (st: Stash): MenuItem[] => {
@@ -1202,14 +1435,14 @@ const RepoGraph = ({ project, config }: Props) => {
         text: "Apply",
         disabled: !!off,
         title: off || "Puts these changes back; the stash stays on the list.",
-        onSelect: () => doStash(st.sha, "apply"),
+        onSelect: () => doStash(st.sha, "apply", st.ref),
       },
       {
         text: "Pop",
         disabled: !!off,
         title:
           off || "Puts these changes back and takes the stash off the list.",
-        onSelect: () => doStash(st.sha, "pop"),
+        onSelect: () => doStash(st.sha, "pop", st.ref),
       },
       {
         text: "Drop…",
@@ -1226,7 +1459,10 @@ const RepoGraph = ({ project, config }: Props) => {
     setRefusal(null);
     (a.kind === "pick" ? pick : revert)({ project, config, sha: a.sha })
       .unwrap()
-      .then((r) => toasts.notifySuccess(r.message))
+      .then((r) => {
+        setLast(a.kind === "pick" ? pickCmd(a.sha) : revertCmd(a.sha));
+        toasts.notifySuccess(r.message);
+      })
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };
   const menuItems = (sha: string): MenuItem[] => {
@@ -1276,688 +1512,845 @@ const RepoGraph = ({ project, config }: Props) => {
     ];
   };
 
+  const at = g.branch ?? "HEAD";
+  const paletteExtra: PaletteItem[] = [
+    {
+      label: view === "graph" ? "Show File flow" : "Show the graph",
+      group: "Graph",
+      run: () => setView(view === "graph" ? "flow" : "graph"),
+    },
+    {
+      label: "Search commits",
+      group: "Graph",
+      run: () =>
+        rootRef.current
+          ?.querySelector<HTMLInputElement>(".gitcfg-graph-search input")
+          ?.focus(),
+    },
+    ...(g.headSha
+      ? (["branch", "tag"] as const).map((kind) => ({
+          label: `Create ${kind} at ${at}…`,
+          group: kind === "branch" ? "Branches" : "Tags",
+          why: switchRefused || null,
+          run: () => startMaking(kind, g.headSha as string),
+        }))
+      : []),
+    ...g.refs.filter(switchable).map((r) => ({
+      label: `Switch to ${r.name}`,
+      group: "Branches",
+      why: switchRefused || null,
+      run: () => setTarget(r.name),
+    })),
+  ];
   return (
-    <div className="gitcfg-branches">
-      {!hasRemote ? (
-        <div className="gitcfg-no-remote">
-          <p>
-            No remote is set, so there are no remote branches here, and nothing
-            to pull or push.
-          </p>
-          <Button colorClass="secondary" onClick={configureRemote}>
-            {gatewayRepo
-              ? "Set the gateway remote"
-              : "Set this project's remote"}
-          </Button>
-        </div>
-      ) : null}
-      {gatewayRepo ? (
-        <ConfigDrawer open={configOpen} onClose={() => setConfigOpen(false)} />
-      ) : null}
-      <p className="gitcfg-branches-head">
-        {headline(g, project)}
-        {g.filtered ? (
-          <span className="gitcfg-hint">
-            {" "}
-            Commits that leave {project} alone are dimmed; they are the
-            gateway&apos;s history.
-          </span>
+    <GitCommandLog.Provider value={setLast}>
+      <div className="gitcfg-branches" ref={rootRef}>
+        {!hasRemote ? (
+          <div className="gitcfg-no-remote">
+            <p>
+              No remote is set, so there are no remote branches here, and
+              nothing to pull or push.
+            </p>
+            <Button colorClass="secondary" onClick={configureRemote}>
+              {gatewayRepo
+                ? "Set the gateway remote"
+                : "Set this project's remote"}
+            </Button>
+          </div>
         ) : null}
-      </p>
-      {switchRefused ? <p className="gitcfg-hint">{switchRefused}</p> : null}
-      {gatewayRepo ? (
-        hasRemote ? (
-          <GatewayRemoteToolbar
+        {gatewayRepo ? (
+          <ConfigDrawer
+            open={configOpen}
+            onClose={() => setConfigOpen(false)}
+          />
+        ) : null}
+        <p className="gitcfg-branches-head">
+          {headline(g, project)}
+          {g.filtered ? (
+            <span className="gitcfg-hint">
+              {" "}
+              Commits that leave {project} alone are dimmed; they are the
+              gateway&apos;s history.
+            </span>
+          ) : null}
+        </p>
+        {switchRefused ? <p className="gitcfg-hint">{switchRefused}</p> : null}
+        {gatewayRepo ? (
+          hasRemote ? (
+            <GatewayRemoteToolbar
+              g={g}
+              project={project}
+              onPullConflict={onPullConflict}
+            />
+          ) : null
+        ) : project ? (
+          <ProjectRemoteToolbar
             g={g}
             project={project}
             onPullConflict={onPullConflict}
           />
-        ) : null
-      ) : project ? (
-        <ProjectRemoteToolbar
-          g={g}
-          project={project}
-          onPullConflict={onPullConflict}
-        />
-      ) : null}
+        ) : null}
 
-      {gatewayScope && hasRemote && g.branch ? (
-        <div className="gitcfg-branch-tools">
-          <div className="gitcfg-branch-tool-row">
-            {remoteBranches.length ? (
-              <>
-                <SelectInput
-                  label={`Merge into ${g.branch} from`}
-                  value={sourceChoice}
-                  values={remoteBranches.map((n) => ({
-                    label: `origin/${n}`,
-                    value: n,
-                  }))}
-                  onChange={(e: unknown) => setUpdateSource(selectValue(e))}
-                />
-                <Button
-                  colorClass="secondary"
-                  disabled={updating || !sourceChoice || !!pullRefused}
-                  title={pullRefused || undefined}
-                  onClick={doUpdate}
+        {gatewayScope && hasRemote && g.branch ? (
+          <div className="gitcfg-branch-tools">
+            <div className="gitcfg-branch-tool-row">
+              {remoteBranches.length ? (
+                <>
+                  <SelectInput
+                    label={`Merge into ${g.branch} from`}
+                    value={sourceChoice}
+                    values={remoteBranches.map((n) => ({
+                      label: `origin/${n}`,
+                      value: n,
+                    }))}
+                    onChange={(e: unknown) => setUpdateSource(selectValue(e))}
+                  />
+                  <Button
+                    colorClass="secondary"
+                    disabled={updating || !sourceChoice || !!pullRefused}
+                    title={pullRefused || undefined}
+                    onClick={doUpdate}
+                  >
+                    {updating ? "Merging…" : "Merge this branch in"}
+                  </Button>
+                </>
+              ) : (
+                <span className="gitcfg-hint">
+                  No other remote branch to update from. Fetch to look again.
+                </span>
+              )}
+              {g.compare?.url &&
+              !(g.branch && prs?.byBranch?.[g.branch]?.state === "open") ? (
+                <span title="Opens the host's new pull request page with the title and description filled in from this branch's commits. Nothing is created until you confirm there.">
+                  <Button
+                    colorClass="secondary"
+                    onClick={() =>
+                      window.open(
+                        g.compare?.url ?? "",
+                        "_blank",
+                        "noopener,noreferrer",
+                      )
+                    }
+                  >
+                    Open pull request
+                  </Button>
+                </span>
+              ) : null}
+              <ProtectedBranches />
+              {prs?.error ? (
+                <button
+                  type="button"
+                  className="gitcfg-linkbtn"
+                  title={prs.error}
+                  onClick={() => openTab("credentials")}
                 >
-                  {updating ? "Merging…" : "Merge this branch in"}
-                </Button>
-              </>
-            ) : (
-              <span className="gitcfg-hint">
-                No other remote branch to update from. Fetch to look again.
-              </span>
-            )}
-            {g.compare?.url &&
-            !(g.branch && prs?.byBranch?.[g.branch]?.state === "open") ? (
-              <span title="Opens the host's new pull request page with the title and description filled in from this branch's commits. Nothing is created until you confirm there.">
-                <Button
-                  colorClass="secondary"
-                  onClick={() =>
-                    window.open(
-                      g.compare?.url ?? "",
-                      "_blank",
-                      "noopener,noreferrer",
-                    )
-                  }
-                >
-                  Open pull request
-                </Button>
-              </span>
-            ) : null}
-            <ProtectedBranches />
-            {prs?.error ? (
-              <button
-                type="button"
-                className="gitcfg-linkbtn"
-                title={prs.error}
-                onClick={() => openTab("credentials")}
-              >
-                Set up pull request status
-              </button>
-            ) : null}
-            <HelpButton
-              label="branch actions"
-              open={helpOpen}
-              onToggle={() => setHelpOpen(!helpOpen)}
-            />
-          </div>
-          {helpOpen ? (
-            <div className="gitcfg-hint">
-              <p>
-                <strong>Merge into {g.branch} from</strong> is not a branch
-                switcher: it merges the last fetched copy of that branch into{" "}
-                {g.branch}. To work on a branch that exists only on the remote,
-                use its Check out button in the list. The merge is: a
-                fast-forward when {g.branch} has nothing of its own, otherwise a
-                merge commit. Refused while anything is uncommitted; a conflict
-                changes nothing and lists the files. Fetch first to see the
-                latest. Pull, by contrast, only merges the remote copy of{" "}
-                {g.branch} itself.
-              </p>
-              <p>
-                <strong>merged</strong> means the branch is already in the
-                remote&apos;s default branch
-                {g.defaultBase ? ` (${g.defaultBase})` : ""}. Squash and rebase
-                merges leave no trace in the history, so they only show once
-                pull request state is set up.
-              </p>
-              <p>
-                <strong>Delete merged branches on Fetch</strong> (next to Fetch,
-                on unless you turn it off) removes a local branch only when the
-                remote no longer has it and its commits are already in the
-                remote&apos;s default branch. A branch with unmerged commits is
-                never deleted.
-              </p>
+                  Set up pull request status
+                </button>
+              ) : null}
+              <HelpButton
+                label="branch actions"
+                open={helpOpen}
+                onToggle={() => setHelpOpen(!helpOpen)}
+              />
             </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {refusal ? (
-        <div className="gitcfg-refusal" role="alert">
-          <p>{refusal.message}</p>
-          {refusal.files.length ? (
-            <ul>
-              {refusal.files.map((f) => (
-                <li key={f}>
-                  <code>{f}</code>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {refusal.resolve ? (
-            <Button
-              colorClass="secondary"
-              disabled={!!commitRefused}
-              title={commitRefused || undefined}
-              onClick={() => setConfirmResolve(true)}
-            >
-              Pull and resolve conflicts…
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="gitcfg-graph-search">
-        <TextInput
-          label="Search commits"
-          placeholder="Text to find"
-          value={typed}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-            setTyped(e.target.value)
-          }
-        />
-        <SelectInput
-          label="Search in"
-          value={field}
-          values={SEARCH_FIELDS}
-          onChange={(e: unknown) =>
-            setField((selectValue(e) as SearchField) || "message")
-          }
-        />
-        <UndoButton
-          repo={{ project, config }}
-          onRefused={(message) => setRefusal({ message, files: [] })}
-        />
-        <StashButtons
-          repo={{ project, config }}
-          stashes={stashes}
-          changeCount={changeCount}
-          onRefused={(message) =>
-            setRefusal(message ? { message, files: [] } : null)
-          }
-        />
-        {changeCount > 0 && selected ? (
-          <Button colorClass="secondary" onClick={() => setSelected(null)}>
-            {`${changeCount} uncommitted — Commit…`}
-          </Button>
+            {helpOpen ? (
+              <div className="gitcfg-hint">
+                <p>
+                  <strong>Merge into {g.branch} from</strong> is not a branch
+                  switcher: it merges the last fetched copy of that branch into{" "}
+                  {g.branch}. To work on a branch that exists only on the
+                  remote, use its Check out button in the list. The merge is: a
+                  fast-forward when {g.branch} has nothing of its own, otherwise
+                  a merge commit. Refused while anything is uncommitted; a
+                  conflict changes nothing and lists the files. Fetch first to
+                  see the latest. Pull, by contrast, only merges the remote copy
+                  of {g.branch} itself.
+                </p>
+                <p>
+                  <strong>merged</strong> means the branch is already in the
+                  remote&apos;s default branch
+                  {g.defaultBase ? ` (${g.defaultBase})` : ""}. Squash and
+                  rebase merges leave no trace in the history, so they only show
+                  once pull request state is set up.
+                </p>
+                <p>
+                  <strong>Delete merged branches on Fetch</strong> (next to
+                  Fetch, on unless you turn it off) removes a local branch only
+                  when the remote no longer has it and its commits are already
+                  in the remote&apos;s default branch. A branch with unmerged
+                  commits is never deleted.
+                </p>
+              </div>
+            ) : null}
+          </div>
         ) : null}
-        {query ? (
-          <span className="gitcfg-hint" role="status">
-            {searching
-              ? "Searching…"
-              : `${shown} of ${g.commits.length} shown commits match`}
-          </span>
-        ) : null}
-      </div>
 
-      <div
-        ref={bodyRef}
-        className="gitcfg-graph-body"
-        style={bodyHeight ? { height: bodyHeight } : undefined}
-      >
-        <ScrollBox className="gitcfg-side" wrapClassName="gitcfg-side-wrap">
-          <h4>Local branches</h4>
-          <ul className="gitcfg-side-list" aria-label="Local branches">
-            {localRefs.map((b) => {
-              const current = b.name === g.branch;
-              return (
-                <li
-                  key={b.name}
-                  data-ref={`local:${b.name}`}
-                  className={current ? "is-current" : ""}
-                  tabIndex={current ? -1 : 0}
-                  title={`${b.upstream || "no upstream"} · ${b.subject}${
-                    current ? "" : " — double-click to check out"
-                  }`}
-                  onDoubleClick={current ? undefined : activate(b.name)}
-                  onKeyDown={current ? undefined : activate(b.name)}
-                >
-                  <span className="gitcfg-side-name">
-                    {current ? "● " : ""}
-                    {b.name}
-                  </span>
-                  {!current && !b.protectedReason ? (
-                    <button
-                      type="button"
-                      className="gitcfg-linkbtn"
-                      disabled={deleting || !!switchRefused}
-                      title={
-                        switchRefused ||
-                        "Deletes the local branch only; the remote is not touched."
-                      }
-                      onClick={() => setDeleteTarget(b.name)}
-                    >
-                      Delete
-                    </button>
-                  ) : null}
-                  <span className="gitcfg-badges">{badges(b)}</span>
-                </li>
-              );
-            })}
-          </ul>
-          <h4>Remote branches</h4>
-          <ul className="gitcfg-side-list" aria-label="Remote branches">
-            {remoteRefs.map((r) => {
-              const short = r.name.replace(/^[^/]+\//, "");
-              const twin = localNames.has(short);
-              const current = twin && short === g.branch;
-              // Its local twin is the same switch; a remote-only one gets a tracking branch.
-              const branch = twin ? short : r.name;
-              return (
-                <li
-                  key={r.name}
-                  data-ref={`remote:${r.name}`}
-                  tabIndex={current ? -1 : 0}
-                  title={
-                    current
-                      ? "Checked out"
-                      : twin
-                        ? `Double-click to check out ${short}`
-                        : "Double-click to create a local branch that tracks it and check it out. Nothing is merged."
-                  }
-                  onDoubleClick={current ? undefined : activate(branch)}
-                  onKeyDown={current ? undefined : activate(branch)}
-                >
-                  <span className="gitcfg-side-name">{r.name}</span>
-                  {twin ? null : (
-                    <span className="gitcfg-badges">
-                      <Chip alt>remote only</Chip>
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <h4>Tags</h4>
-          <ul className="gitcfg-side-list" aria-label="Tags">
-            {tags.map((t) => (
-              <li key={t.name} data-ref={`tag:${t.name}`}>
-                <span className="gitcfg-side-name">{t.name}</span>
-                <button
-                  type="button"
-                  className="gitcfg-linkbtn"
-                  disabled={deletingTag || !!switchRefused}
-                  title={
-                    switchRefused ||
-                    "Deletes the tag here; a copy already pushed stays on the remote."
-                  }
-                  onClick={() => setTagDelete(t.name)}
-                >
-                  Delete
-                </button>
-              </li>
-            ))}
-          </ul>
-          <h4>Stashes</h4>
-          <ul className="gitcfg-side-list" aria-label="Stashes">
-            {stashes.map((st) => (
-              <li
-                key={st.ref}
-                data-ref={`stash:${st.ref}`}
-                className={st.inScope ? "" : "is-dim"}
-                title={`${st.ref} · ${st.files} file(s) · ${age(st.time)}`}
+        {refusal ? (
+          <div className="gitcfg-refusal" role="alert">
+            <p>{refusal.message}</p>
+            {refusal.files.length ? (
+              <ul>
+                {refusal.files.map((f) => (
+                  <li key={f}>
+                    <code>{f}</code>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {refusal.resolve ? (
+              <Button
+                colorClass="secondary"
+                disabled={!!commitRefused}
+                title={commitRefused || undefined}
+                onClick={() => setConfirmResolve(true)}
               >
-                <span className="gitcfg-side-name">{st.message}</span>
-                <button
-                  type="button"
-                  className="gitcfg-linkbtn"
-                  aria-haspopup="menu"
-                  onClick={(e) => {
-                    const r = e.currentTarget.getBoundingClientRect();
-                    setStashMenu({
-                      stash: st,
-                      x: r.left,
-                      y: r.bottom,
-                      back: e.currentTarget,
-                    });
-                  }}
-                >
-                  Actions
-                </button>
-              </li>
-            ))}
-          </ul>
-        </ScrollBox>
+                Pull and resolve conflicts…
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
-        {conflictGroup ? (
-          <ConflictView
-            key={conflictGroup.path}
+        <div className="gitcfg-graph-search">
+          <TextInput
+            label="Search commits"
+            placeholder="Text to find"
+            value={typed}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+              setTyped(e.target.value)
+            }
+          />
+          <SelectInput
+            label="Search in"
+            value={field}
+            values={SEARCH_FIELDS}
+            onChange={(e: unknown) =>
+              setField((selectValue(e) as SearchField) || "message")
+            }
+          />
+          <span className="gitcfg-palette-open">
+            <button
+              type="button"
+              className="gitcfg-linkbtn"
+              title="Every action on this tab, found by typing. Ctrl K opens it too."
+              onClick={openPalette}
+            >
+              Actions (Ctrl K)
+            </button>
+          </span>
+          <UndoButton
             repo={{ project, config }}
-            group={conflictGroup}
-            onClose={() => setOpenConflict(null)}
+            onRefused={(message) => setRefusal({ message, files: [] })}
+          />
+          <StashButtons
+            repo={{ project, config }}
+            stashes={stashes}
+            changeCount={changeCount}
+            files={(uncommitted?.changes ?? []).reduce<string[]>(
+              (all, c) => all.concat(c.files),
+              [],
+            )}
             onRefused={(message) =>
               setRefusal(message ? { message, files: [] } : null)
             }
           />
-        ) : (
-          <ScrollBox
-            className="gitcfg-graph-pane"
-            wrapClassName="gitcfg-graph-wrap"
-          >
-            <div className="gitcfg-graph" style={{ height }}>
-              <svg width={width} height={height} aria-hidden="true">
-                {g.edges.map((e, i) => (
-                  <path
-                    key={i}
-                    d={edgePath(e)}
-                    fill="none"
-                    strokeWidth={2}
-                    style={{
-                      stroke: colour(e.lane),
-                      opacity: lit(g.commits[e.from]) ? 1 : 0.3,
-                    }}
-                  />
-                ))}
-                {g.commits.map((c, i) => (
-                  <circle
-                    key={c.sha}
-                    cx={x(c.lane)}
-                    cy={y(i)}
-                    r={c.sha === g.headSha ? R + 1.5 : R}
-                    strokeWidth={c.sha === g.headSha ? 2 : 0}
-                    style={{
-                      fill: colour(c.lane),
-                      stroke: "var(--neutral-100)",
-                      opacity: lit(c) ? 1 : 0.3,
-                    }}
-                  />
-                ))}
-              </svg>
-              <ol className="gitcfg-graph-rows" style={{ marginLeft: width }}>
-                {g.commits.map((c) => (
-                  <li
-                    key={c.sha}
-                    data-sha={c.sha}
-                    className={[
-                      c.touches ? "" : "is-dim",
-                      matches
-                        ? matches.has(c.sha)
-                          ? "is-match"
-                          : "is-nomatch"
-                        : "",
-                      c.sha === selected ? "is-selected" : "",
-                    ].join(" ")}
-                    style={{ height: ROW }}
-                    tabIndex={0}
-                    aria-selected={c.sha === selected}
-                    onClick={() => setSelected(c.sha)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") setSelected(c.sha);
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      // The menu key reports no pointer position: open it under the row.
-                      const pointer = e.clientX || e.clientY;
-                      openMenu(
-                        c.sha,
-                        e.currentTarget,
-                        pointer ? e.clientX : undefined,
-                        pointer ? e.clientY : undefined,
-                      );
-                    }}
+          {changeCount > 0 && selected ? (
+            <Button colorClass="secondary" onClick={() => setSelected(null)}>
+              {`${changeCount} uncommitted — Commit…`}
+            </Button>
+          ) : null}
+          {query ? (
+            <span className="gitcfg-hint" role="status">
+              {searching
+                ? "Searching…"
+                : `${shown} of ${g.commits.length} shown commits match`}
+            </span>
+          ) : null}
+        </div>
+
+        <div
+          ref={bodyRef}
+          className="gitcfg-graph-body"
+          style={bodyHeight ? { height: bodyHeight } : undefined}
+        >
+          <GitCommand cmd={last} label="Last action as a git command" compact />
+          <div className="gitcfg-graph-cols">
+            <ScrollBox className="gitcfg-side" wrapClassName="gitcfg-side-wrap">
+              <div
+                className="gitcfg-view-switch"
+                role="group"
+                aria-label="View"
+              >
+                {(["graph", "flow"] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    className={`gitcfg-linkbtn${view === v ? " is-on" : ""}`}
+                    aria-pressed={view === v}
+                    onClick={() => setView(v)}
                   >
-                    {(byCommit.get(c.sha) || []).map(chip)}
-                    <span className="gitcfg-graph-subject">{c.subject}</span>
-                    <span className="gitcfg-meta">
-                      {c.shortSha} · {c.author} · {age(c.time)}
-                    </span>
+                    {v === "graph" ? "Graph" : "File flow"}
+                  </button>
+                ))}
+              </div>
+              {g.activity?.length ? <Activity days={g.activity} /> : null}
+              <h4>Local branches</h4>
+              <ul className="gitcfg-side-list" aria-label="Local branches">
+                {localRefs.map((b) => {
+                  const current = b.name === g.branch;
+                  return (
+                    <li
+                      key={b.name}
+                      data-ref={`local:${b.name}`}
+                      className={current ? "is-current" : ""}
+                      tabIndex={current ? -1 : 0}
+                      title={`${b.upstream || "no upstream"} · ${b.subject}${
+                        current ? "" : " — double-click to check out"
+                      }`}
+                      onDoubleClick={current ? undefined : activate(b.name)}
+                      onKeyDown={current ? undefined : activate(b.name)}
+                    >
+                      <span className="gitcfg-side-name">
+                        {current ? "● " : ""}
+                        {b.name}
+                      </span>
+                      {!current && !b.protectedReason ? (
+                        <button
+                          type="button"
+                          className="gitcfg-linkbtn"
+                          disabled={deleting || !!switchRefused}
+                          title={
+                            switchRefused ||
+                            "Deletes the local branch only; the remote is not touched."
+                          }
+                          onClick={() => setDeleteTarget(b.name)}
+                        >
+                          Delete
+                        </button>
+                      ) : null}
+                      <span className="gitcfg-badges">{badges(b)}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <h4>Remote branches</h4>
+              <ul className="gitcfg-side-list" aria-label="Remote branches">
+                {remoteRefs.map((r) => {
+                  const short = r.name.replace(/^[^/]+\//, "");
+                  const twin = localNames.has(short);
+                  const current = twin && short === g.branch;
+                  // Its local twin is the same switch; a remote-only one gets a tracking branch.
+                  const branch = twin ? short : r.name;
+                  return (
+                    <li
+                      key={r.name}
+                      data-ref={`remote:${r.name}`}
+                      tabIndex={current ? -1 : 0}
+                      title={
+                        current
+                          ? "Checked out"
+                          : twin
+                            ? `Double-click to check out ${short}`
+                            : "Double-click to create a local branch that tracks it and check it out. Nothing is merged."
+                      }
+                      onDoubleClick={current ? undefined : activate(branch)}
+                      onKeyDown={current ? undefined : activate(branch)}
+                    >
+                      <span className="gitcfg-side-name">{r.name}</span>
+                      {twin ? null : (
+                        <span className="gitcfg-badges">
+                          <Chip alt>remote only</Chip>
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              <h4>Tags</h4>
+              <ul className="gitcfg-side-list" aria-label="Tags">
+                {tags.map((t) => (
+                  <li key={t.name} data-ref={`tag:${t.name}`}>
+                    <span className="gitcfg-side-name">{t.name}</span>
+                    <button
+                      type="button"
+                      className="gitcfg-linkbtn"
+                      disabled={deletingTag || !!switchRefused}
+                      title={
+                        switchRefused ||
+                        "Deletes the tag here; a copy already pushed stays on the remote."
+                      }
+                      onClick={() => setTagDelete(t.name)}
+                    >
+                      Delete
+                    </button>
                   </li>
                 ))}
-              </ol>
-            </div>
-            {g.truncated ? (
-              <p className="gitcfg-hint">
-                Showing the latest {g.commits.length} commits.
-              </p>
-            ) : null}
-          </ScrollBox>
-        )}
+              </ul>
+              <h4>Stashes</h4>
+              <ul className="gitcfg-side-list" aria-label="Stashes">
+                {stashes.map((st) => (
+                  <li
+                    key={st.ref}
+                    data-ref={`stash:${st.ref}`}
+                    className={st.inScope ? "" : "is-dim"}
+                    title={`${st.ref} · ${st.files} file(s) · ${age(st.time)}`}
+                  >
+                    <span className="gitcfg-side-name">{st.message}</span>
+                    <button
+                      type="button"
+                      className="gitcfg-linkbtn"
+                      aria-haspopup="menu"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setStashMenu({
+                          stash: st,
+                          x: r.left,
+                          y: r.bottom,
+                          back: e.currentTarget,
+                        });
+                      }}
+                    >
+                      Actions
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </ScrollBox>
 
-        {conflictGroup ? null : selected ? (
-          <ScrollBox
-            className="gitcfg-commit-detail"
-            wrapClassName="gitcfg-detail-wrap"
-          >
-            <CommitDetail
-              hash={selected}
-              project={project}
-              onClose={() => setSelected(null)}
-              onActions={(el) => openMenu(selected, el)}
-            />
-          </ScrollBox>
-        ) : merging && conflicts ? (
-          <ScrollBox
-            className="gitcfg-commit-detail"
-            wrapClassName="gitcfg-detail-wrap"
-          >
-            <ConflictsPanel
-              repo={{ project, config }}
-              data={conflicts}
-              onOpen={setOpenConflict}
-              onRefused={(message) =>
-                setRefusal(message ? { message, files: [] } : null)
-              }
-            />
-          </ScrollBox>
-        ) : uncommitted && changeCount ? (
-          <ScrollBox
-            className="gitcfg-commit-detail"
-            wrapClassName="gitcfg-detail-wrap"
-          >
-            <CommitPanel repo={{ project, config }} data={uncommitted} />
-          </ScrollBox>
-        ) : null}
-      </div>
-
-      <Modal
-        open={target !== null}
-        type="confirm"
-        title={`Switch to ${target ?? ""}`}
-        modalConfig={{
-          confirmationText: combined
-            ? "Switches the whole gateway: config and every project. Open Designers pick it up on their next refresh."
-            : config
-              ? "Switches the gateway config."
-              : `Switches ${project} for everyone editing it on this gateway. Open Designers pick it up on their next refresh.`,
-          primaryText: "Switch",
-          secondaryText: "Cancel",
-          warningGeneral: true,
-        }}
-        onClose={() => setTarget(null)}
-        onConfirm={doSwitch}
-      />
-      <Modal
-        open={deleteTarget !== null}
-        type="confirm"
-        title={`Delete ${deleteTarget ?? ""}`}
-        modalConfig={{
-          confirmationText:
-            "Deletes this local branch. The remote is not touched. Refused when it holds commits that are not merged or not on any remote; you are then asked again.",
-          primaryText: "Delete",
-          secondaryText: "Cancel",
-          warningGeneral: true,
-        }}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={() => {
-          const b = deleteTarget;
-          setDeleteTarget(null);
-          if (b) doDelete(b, false);
-        }}
-      />
-      <Modal
-        open={deleteRefusal !== null}
-        type="confirm"
-        title={`Delete ${deleteRefusal?.branch ?? ""} anyway?`}
-        modalConfig={{
-          confirmationText: `${deleteRefusal?.message ?? ""} Deleting it loses those commits.`,
-          primaryText: "Delete anyway",
-          secondaryText: "Keep it",
-          warningGeneral: true,
-        }}
-        onClose={() => setDeleteRefusal(null)}
-        onConfirm={() => {
-          const b = deleteRefusal?.branch;
-          setDeleteRefusal(null);
-          if (b) doDelete(b, true);
-        }}
-      />
-      {menu ? (
-        <CommitMenu
-          at={{ x: menu.x, y: menu.y }}
-          items={menuItems(menu.sha)}
-          onClose={closeMenu}
-        />
-      ) : null}
-      <Modal
-        open={making !== null}
-        type="confirm"
-        title={
-          making?.kind === "tag"
-            ? `Create tag at ${making.sha.slice(0, 7)}`
-            : `Create branch at ${making?.sha.slice(0, 7) ?? ""}`
-        }
-        modalConfig={{
-          confirmationText: (
-            <div className="gitcfg gitcfg-form">
-              <TextInput
-                label={making?.kind === "tag" ? "Tag name" : "Branch name"}
-                value={refName}
-                autoFocus
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setRefName(e.target.value)
+            {conflictGroup ? (
+              <ConflictView
+                key={conflictGroup.path}
+                repo={{ project, config }}
+                group={conflictGroup}
+                onClose={() => setOpenConflict(null)}
+                onRefused={(message) =>
+                  setRefusal(message ? { message, files: [] } : null)
                 }
               />
-              {making?.kind === "tag" ? (
-                <>
-                  <TextInput
-                    label="Message (optional)"
-                    value={tagMessage}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setTagMessage(e.target.value)
-                    }
-                  />
+            ) : view === "flow" ? (
+              <ScrollBox
+                className="gitcfg-graph-pane"
+                wrapClassName="gitcfg-graph-wrap"
+              >
+                <FileFlowView project={project} config={config} />
+              </ScrollBox>
+            ) : (
+              <ScrollBox
+                className="gitcfg-graph-pane"
+                wrapClassName="gitcfg-graph-wrap"
+              >
+                <div className="gitcfg-graph" style={{ height }}>
+                  <svg width={width} height={height} aria-hidden="true">
+                    {g.edges.map((e, i) => (
+                      <path
+                        key={i}
+                        d={edgePath(e)}
+                        fill="none"
+                        strokeWidth={2}
+                        style={{
+                          stroke: colour(e.lane),
+                          opacity: lit(g.commits[e.from]) ? 1 : 0.3,
+                        }}
+                      />
+                    ))}
+                    {g.commits.map((c, i) => (
+                      <circle
+                        key={c.sha}
+                        cx={x(c.lane)}
+                        cy={y(i)}
+                        r={c.sha === g.headSha ? R + 1.5 : R}
+                        strokeWidth={c.sha === g.headSha ? 2 : 0}
+                        style={{
+                          fill: colour(c.lane),
+                          stroke: "var(--neutral-100)",
+                          opacity: lit(c) ? 1 : 0.3,
+                        }}
+                      />
+                    ))}
+                  </svg>
+                  <ol
+                    className="gitcfg-graph-rows"
+                    style={{ marginLeft: width }}
+                  >
+                    {g.commits.map((c) => (
+                      <li
+                        key={c.sha}
+                        data-sha={c.sha}
+                        className={[
+                          c.touches ? "" : "is-dim",
+                          matches
+                            ? matches.has(c.sha)
+                              ? "is-match"
+                              : "is-nomatch"
+                            : "",
+                          c.sha === selected ? "is-selected" : "",
+                        ].join(" ")}
+                        style={{ height: ROW }}
+                        tabIndex={0}
+                        aria-selected={c.sha === selected}
+                        onClick={() => setSelected(c.sha)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") setSelected(c.sha);
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          // The menu key reports no pointer position: open it under the row.
+                          const pointer = e.clientX || e.clientY;
+                          openMenu(
+                            c.sha,
+                            e.currentTarget,
+                            pointer ? e.clientX : undefined,
+                            pointer ? e.clientY : undefined,
+                          );
+                        }}
+                      >
+                        {(byCommit.get(c.sha) || []).map(chip)}
+                        <span className="gitcfg-graph-subject">
+                          {c.subject}
+                        </span>
+                        <span className="gitcfg-meta">
+                          {c.shortSha} · {c.author} · {age(c.time)}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+                {g.truncated ? (
                   <p className="gitcfg-hint">
-                    With a message the tag is annotated (it records who and
-                    when); without one it is a plain name for the commit. The
-                    tag stays on this gateway until pushed.
+                    Showing the latest {g.commits.length} commits.
                   </p>
-                </>
-              ) : (
-                <Checkbox
-                  defaultValue={false}
-                  onChange={(_e: unknown, checked: boolean) =>
-                    setCheckoutAfter(checked)
-                  }
-                  label="Check out after creating"
+                ) : null}
+              </ScrollBox>
+            )}
+
+            {conflictGroup ? null : selected ? (
+              <ScrollBox
+                className="gitcfg-commit-detail"
+                wrapClassName="gitcfg-detail-wrap"
+              >
+                <CommitDetail
+                  hash={selected}
+                  project={project}
+                  onClose={() => setSelected(null)}
+                  onActions={(el) => openMenu(selected, el)}
                 />
-              )}
-              {makeError ? (
-                <p className="gitcfg-dialog-error" role="alert">
-                  {makeError}
-                </p>
-              ) : null}
-            </div>
-          ),
-          primaryText: making?.kind === "tag" ? "Create tag" : "Create branch",
-          secondaryText: "Cancel",
-          primaryDisabled: !refName.trim() || creatingBranch || creatingTag,
-        }}
-        onClose={() => setMaking(null)}
-        onConfirm={doMake}
-      />
-      <Modal
-        open={applying !== null}
-        type="confirm"
-        title={
-          applying?.kind === "pick"
-            ? `Cherry-pick ${applying.sha.slice(0, 7)} onto ${g.branch ?? ""}`
-            : `Revert ${applying?.sha.slice(0, 7) ?? ""}`
-        }
-        modalConfig={{
-          confirmationText:
-            applying?.kind === "pick"
-              ? `Applies this commit's change onto ${g.branch} as a new commit by you. Refused while anything is uncommitted; a conflict is undone and nothing changes.`
-              : `Makes a new commit on ${g.branch ?? "the current branch"} that undoes this one, by you. Refused while anything is uncommitted; a conflict is undone and nothing changes.`,
-          primaryText: applying?.kind === "pick" ? "Cherry-pick" : "Revert",
-          secondaryText: "Cancel",
-        }}
-        onClose={() => setApplying(null)}
-        onConfirm={doApply}
-      />
-      <Modal
-        open={confirmResolve}
-        type="confirm"
-        title="Pull and resolve conflicts"
-        modalConfig={{
-          confirmationText: `Pulls again and leaves the merge open with its conflicts, so you can keep one side of each resource or edit it on this page. Nothing reaches the gateway until you Finish merge; Abort merge puts every file back. While it is open nothing else can be committed in ${gatewayRepo ? "the gateway repository (the config auto-commit waits)" : project}.`,
-          primaryText: "Pull and resolve",
-          secondaryText: "Cancel",
-          warningGeneral: true,
-        }}
-        onClose={() => setConfirmResolve(false)}
-        onConfirm={doResolvePull}
-      />
-      <ResetDialog
-        key={resetting ?? ""}
-        repo={{ project, config }}
-        branch={g.branch ?? ""}
-        sha={resetting}
-        onClose={() => setResetting(null)}
-        onConfirm={doReset}
-      />
-      {stashMenu ? (
-        <CommitMenu
-          at={{ x: stashMenu.x, y: stashMenu.y }}
-          items={stashItems(stashMenu.stash)}
-          label="Stash actions"
-          onClose={() => {
-            stashMenu.back.focus();
-            setStashMenu(null);
+              </ScrollBox>
+            ) : merging && conflicts ? (
+              <ScrollBox
+                className="gitcfg-commit-detail"
+                wrapClassName="gitcfg-detail-wrap"
+              >
+                <ConflictsPanel
+                  repo={{ project, config }}
+                  data={conflicts}
+                  onOpen={setOpenConflict}
+                  onRefused={(message) =>
+                    setRefusal(message ? { message, files: [] } : null)
+                  }
+                />
+              </ScrollBox>
+            ) : uncommitted && changeCount ? (
+              <ScrollBox
+                className="gitcfg-commit-detail"
+                wrapClassName="gitcfg-detail-wrap"
+              >
+                <CommitPanel repo={{ project, config }} data={uncommitted} />
+              </ScrollBox>
+            ) : null}
+          </div>
+        </div>
+
+        <Modal
+          open={target !== null}
+          type="confirm"
+          title={`Switch to ${target ?? ""}`}
+          modalConfig={{
+            confirmationText: (
+              <>
+                {combined
+                  ? "Switches the whole gateway: config and every project. Open Designers pick it up on their next refresh."
+                  : config
+                    ? "Switches the gateway config."
+                    : `Switches ${project} for everyone editing it on this gateway. Open Designers pick it up on their next refresh.`}
+                {target ? (
+                  <GitCommand cmd={switchCmd(target, remoteOnly(target))} />
+                ) : null}
+              </>
+            ),
+            primaryText: "Switch",
+            secondaryText: "Cancel",
+            warningGeneral: true,
+          }}
+          onClose={() => setTarget(null)}
+          onConfirm={doSwitch}
+        />
+        <Modal
+          open={deleteTarget !== null}
+          type="confirm"
+          title={`Delete ${deleteTarget ?? ""}`}
+          modalConfig={{
+            confirmationText: (
+              <>
+                Deletes this local branch. The remote is not touched. Refused
+                when it holds commits that are not merged or not on any remote;
+                you are then asked again.
+                {deleteTarget ? (
+                  <GitCommand cmd={deleteBranchCmd(deleteTarget, false)} />
+                ) : null}
+              </>
+            ),
+            primaryText: "Delete",
+            secondaryText: "Cancel",
+            warningGeneral: true,
+          }}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={() => {
+            const b = deleteTarget;
+            setDeleteTarget(null);
+            if (b) doDelete(b, false);
           }}
         />
+        <Modal
+          open={deleteRefusal !== null}
+          type="confirm"
+          title={`Delete ${deleteRefusal?.branch ?? ""} anyway?`}
+          modalConfig={{
+            confirmationText: (
+              <>
+                {`${deleteRefusal?.message ?? ""} Deleting it loses those commits.`}
+                {deleteRefusal ? (
+                  <GitCommand
+                    cmd={deleteBranchCmd(deleteRefusal.branch, true)}
+                  />
+                ) : null}
+              </>
+            ),
+            primaryText: "Delete anyway",
+            secondaryText: "Keep it",
+            warningGeneral: true,
+          }}
+          onClose={() => setDeleteRefusal(null)}
+          onConfirm={() => {
+            const b = deleteRefusal?.branch;
+            setDeleteRefusal(null);
+            if (b) doDelete(b, true);
+          }}
+        />
+        {menu ? (
+          <CommitMenu
+            at={{ x: menu.x, y: menu.y }}
+            items={menuItems(menu.sha)}
+            onClose={closeMenu}
+          />
+        ) : null}
+        <Modal
+          open={making !== null}
+          type="confirm"
+          title={
+            making?.kind === "tag"
+              ? `Create tag at ${making.sha.slice(0, 7)}`
+              : `Create branch at ${making?.sha.slice(0, 7) ?? ""}`
+          }
+          modalConfig={{
+            confirmationText: (
+              <div className="gitcfg gitcfg-form">
+                <TextInput
+                  label={making?.kind === "tag" ? "Tag name" : "Branch name"}
+                  value={refName}
+                  autoFocus
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    setRefName(e.target.value)
+                  }
+                />
+                {making?.kind === "tag" ? (
+                  <>
+                    <TextInput
+                      label="Message (optional)"
+                      value={tagMessage}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setTagMessage(e.target.value)
+                      }
+                    />
+                    <p className="gitcfg-hint">
+                      With a message the tag is annotated (it records who and
+                      when); without one it is a plain name for the commit. The
+                      tag stays on this gateway until pushed.
+                    </p>
+                  </>
+                ) : (
+                  <Checkbox
+                    defaultValue={false}
+                    onChange={(_e: unknown, checked: boolean) =>
+                      setCheckoutAfter(checked)
+                    }
+                    label="Check out after creating"
+                  />
+                )}
+                {making ? (
+                  <GitCommand
+                    cmd={
+                      making.kind === "tag"
+                        ? tagAtCmd(refName.trim(), making.sha, tagMessage)
+                        : branchAtCmd(refName.trim(), making.sha)
+                    }
+                  />
+                ) : null}
+                {makeError ? (
+                  <p className="gitcfg-dialog-error" role="alert">
+                    {makeError}
+                  </p>
+                ) : null}
+              </div>
+            ),
+            primaryText:
+              making?.kind === "tag" ? "Create tag" : "Create branch",
+            secondaryText: "Cancel",
+            primaryDisabled: !refName.trim() || creatingBranch || creatingTag,
+          }}
+          onClose={() => setMaking(null)}
+          onConfirm={doMake}
+        />
+        <Modal
+          open={applying !== null}
+          type="confirm"
+          title={
+            applying?.kind === "pick"
+              ? `Cherry-pick ${applying.sha.slice(0, 7)} onto ${g.branch ?? ""}`
+              : `Revert ${applying?.sha.slice(0, 7) ?? ""}`
+          }
+          modalConfig={{
+            confirmationText: (
+              <>
+                {applying?.kind === "pick"
+                  ? `Applies this commit's change onto ${g.branch} as a new commit by you. Refused while anything is uncommitted; a conflict is undone and nothing changes.`
+                  : `Makes a new commit on ${g.branch ?? "the current branch"} that undoes this one, by you. Refused while anything is uncommitted; a conflict is undone and nothing changes.`}
+                {applying ? (
+                  <GitCommand
+                    cmd={
+                      applying.kind === "pick"
+                        ? pickCmd(applying.sha)
+                        : revertCmd(applying.sha)
+                    }
+                  />
+                ) : null}
+              </>
+            ),
+            primaryText: applying?.kind === "pick" ? "Cherry-pick" : "Revert",
+            secondaryText: "Cancel",
+          }}
+          onClose={() => setApplying(null)}
+          onConfirm={doApply}
+        />
+        <Modal
+          open={confirmResolve}
+          type="confirm"
+          title="Pull and resolve conflicts"
+          modalConfig={{
+            confirmationText: (
+              <>
+                {`Pulls again and leaves the merge open with its conflicts, so you can keep one side of each resource or edit it on this page. Nothing reaches the gateway until you Finish merge; Abort merge puts every file back. While it is open nothing else can be committed in ${gatewayRepo ? "the gateway repository (the config auto-commit waits)" : project}.`}
+                {confirmResolve ? <GitCommand cmd={resolvePullCmd()} /> : null}
+              </>
+            ),
+            primaryText: "Pull and resolve",
+            secondaryText: "Cancel",
+            warningGeneral: true,
+          }}
+          onClose={() => setConfirmResolve(false)}
+          onConfirm={doResolvePull}
+        />
+        <ResetDialog
+          key={resetting ?? ""}
+          repo={{ project, config }}
+          branch={g.branch ?? ""}
+          sha={resetting}
+          onClose={() => setResetting(null)}
+          onConfirm={doReset}
+        />
+        {stashMenu ? (
+          <CommitMenu
+            at={{ x: stashMenu.x, y: stashMenu.y }}
+            items={stashItems(stashMenu.stash)}
+            label="Stash actions"
+            onClose={() => {
+              stashMenu.back.focus();
+              setStashMenu(null);
+            }}
+          />
+        ) : null}
+        <Modal
+          open={dropping !== null}
+          type="confirm"
+          title={`Drop stash "${dropping?.message ?? ""}"`}
+          modalConfig={{
+            confirmationText: (
+              <>
+                {`Throws away this stash and its ${dropping?.files ?? 0} file change(s). It cannot be undone from this page.`}
+                {dropping ? (
+                  <GitCommand cmd={stashActionCmd("drop", dropping.ref)} />
+                ) : null}
+              </>
+            ),
+            primaryText: "Drop",
+            secondaryText: "Cancel",
+            warningGeneral: true,
+          }}
+          onClose={() => setDropping(null)}
+          onConfirm={() => {
+            const st = dropping;
+            setDropping(null);
+            if (st) doStash(st.sha, "drop", st.ref);
+          }}
+        />
+        <Modal
+          open={tagDelete !== null}
+          type="confirm"
+          title={`Delete tag ${tagDelete ?? ""}`}
+          modalConfig={{
+            confirmationText: (
+              <>
+                Deletes the tag on this gateway. A copy already pushed stays on
+                the remote.
+                {tagDelete ? (
+                  <GitCommand cmd={deleteTagCmd(tagDelete)} />
+                ) : null}
+              </>
+            ),
+            primaryText: "Delete",
+            secondaryText: "Cancel",
+            warningGeneral: true,
+          }}
+          onClose={() => setTagDelete(null)}
+          onConfirm={() => {
+            const name = tagDelete;
+            setTagDelete(null);
+            if (name)
+              deleteTag({ project, config, name })
+                .unwrap()
+                .then((r) => {
+                  setLast(deleteTagCmd(name));
+                  toasts.notifySuccess(r.message);
+                })
+                .catch(errorToast(toasts, "Could not delete the tag"));
+          }}
+        />
+      </div>
+      {paletteOpen ? (
+        <CommandPalette
+          root={rootRef.current}
+          extra={paletteExtra}
+          onClose={() => setPaletteOpen(false)}
+        />
       ) : null}
-      <Modal
-        open={dropping !== null}
-        type="confirm"
-        title={`Drop stash "${dropping?.message ?? ""}"`}
-        modalConfig={{
-          confirmationText: `Throws away this stash and its ${dropping?.files ?? 0} file change(s). It cannot be undone from this page.`,
-          primaryText: "Drop",
-          secondaryText: "Cancel",
-          warningGeneral: true,
-        }}
-        onClose={() => setDropping(null)}
-        onConfirm={() => {
-          const st = dropping;
-          setDropping(null);
-          if (st) doStash(st.sha, "drop");
-        }}
-      />
-      <Modal
-        open={tagDelete !== null}
-        type="confirm"
-        title={`Delete tag ${tagDelete ?? ""}`}
-        modalConfig={{
-          confirmationText:
-            "Deletes the tag on this gateway. A copy already pushed stays on the remote.",
-          primaryText: "Delete",
-          secondaryText: "Cancel",
-          warningGeneral: true,
-        }}
-        onClose={() => setTagDelete(null)}
-        onConfirm={() => {
-          const name = tagDelete;
-          setTagDelete(null);
-          if (name)
-            deleteTag({ project, config, name })
-              .unwrap()
-              .then((r) => toasts.notifySuccess(r.message))
-              .catch(errorToast(toasts, "Could not delete the tag"));
-        }}
-      />
-    </div>
+    </GitCommandLog.Provider>
   );
 };
 
 const CONFIG = "*config";
 
 // The Graph tab: the gateway repository or any versioned project, picked at the top.
-const GraphView = () => {
+const GraphView = ({ initialRepo }: { initialRepo?: string }) => {
   const { data: projects } = useGetProjectsQuery();
-  const [repo, setRepo] = React.useState(CONFIG);
+  const [repo, setRepo] = React.useState(initialRepo || CONFIG);
   const versioned = (projects?.projects ?? []).filter((p) => p.versioned);
   const project = repo === CONFIG ? undefined : repo;
   return (

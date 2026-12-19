@@ -15,6 +15,8 @@ import com.operametrix.ignition.git.records.GitRunnerRecord;
 import com.operametrix.ignition.git.records.ModeStore;
 import com.operametrix.ignition.git.managers.BranchHygiene;
 import com.operametrix.ignition.git.managers.RefCreate;
+import com.operametrix.ignition.git.managers.FileFlow;
+import com.operametrix.ignition.git.managers.PracticeProject;
 import com.operametrix.ignition.git.managers.PageCommit;
 import com.operametrix.ignition.git.managers.PageMerge;
 import com.operametrix.ignition.git.managers.PageReset;
@@ -585,6 +587,18 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         routes.newRoute("/uncommitted").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.READ).nocache()
                 .handler(this::handleUncommitted).mount();
+        routes.newRoute("/file-flow").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handleFileFlow).mount();
+        routes.newRoute("/practice").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.READ).nocache()
+                .handler(this::handlePractice).mount();
+        routes.newRoute("/practice/create").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handlePracticeCreate).mount();
+        routes.newRoute("/practice/teammate").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
+                .requirePermission(PermissionType.WRITE)
+                .handler(this::handlePracticeTeammate).mount();
         routes.newRoute("/commit-changes").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleCommitChanges).mount();
@@ -955,7 +969,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             if (!config && (project == null || project.isBlank())) {
                 throw new RuntimeException("A project or repo=config is required.");
             }
-            boolean gateway = config || GitManager.combined();
+            boolean gateway = config || GitManager.combinedFor(project);
             Path root = gateway ? GitManager.getDataFolderPath() : GitManager.repoFor(project.trim()).root();
             Map<String, String> guarded = new HashMap<>();
             if (gateway) {
@@ -1120,6 +1134,121 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
+    /**
+     * The Graph tab's File flow: for each resource that differs anywhere, which version is
+     * uncommitted, which is in HEAD and which is on the remote copy a push goes to.
+     */
+    private Object handleFileFlow(RequestContext req, HttpServletResponse resp) {
+        try {
+            RepoLocator.Repo repo = readRepo(req);
+            String project = req.getParameter("project");
+            String remote = "origin";
+            String configured = null;
+            if (project != null && !repo.scoped()) {
+                GitSyncRecord sync = GitSyncRecord.findByProject(project.trim());
+                if (sync != null && sync.getRemoteName() != null && !sync.getRemoteName().isBlank()) {
+                    remote = sync.getRemoteName();
+                }
+            } else {
+                GitConfigRemoteRecord rec = GitConfigRemoteRecord.get();
+                configured = rec == null ? null : rec.getBranch();
+            }
+            FileFlow.Flow f;
+            try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
+                f = FileFlow.of(git, repo, remote, configured);
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("branch", f.branch());
+            o.addProperty("upstream", f.upstream());
+            o.addProperty("ahead", f.ahead());
+            o.addProperty("behind", f.behind());
+            o.addProperty("truncated", f.truncated());
+            JsonArray rows = new JsonArray();
+            for (FileFlow.Row r : f.rows()) {
+                JsonObject ro = new JsonObject();
+                ro.addProperty("path", r.path());
+                ro.addProperty("base", r.base());
+                ro.addProperty("uncommitted", r.uncommitted());
+                ro.addProperty("local", r.local());
+                ro.addProperty("remote", r.remote());
+                rows.add(ro);
+            }
+            o.add("rows", rows);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** The practice project: whether it is there, and the coach's steps with which are done. */
+    private Object handlePractice(RequestContext req, HttpServletResponse resp) {
+        try {
+            PracticeProject.State st = PracticeProject.state(GitManager.getDataFolderPath());
+            JsonObject o = new JsonObject();
+            o.addProperty("project", PracticeProject.NAME);
+            o.addProperty("exists", st.exists());
+            o.addProperty("foreign", st.foreign());
+            o.addProperty("branch", st.branch());
+            o.addProperty("teammatePushes", st.teammatePushes());
+            JsonArray steps = new JsonArray();
+            for (PracticeProject.Step x : st.steps()) {
+                JsonObject so = new JsonObject();
+                so.addProperty("id", x.id());
+                so.addProperty("title", x.title());
+                so.addProperty("how", x.how());
+                so.addProperty("command", x.command());
+                so.addProperty("done", x.done());
+                steps.add(so);
+            }
+            o.add("steps", steps);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Builds the practice project, or with {@code startOver} rebuilds it, then has the gateway load it. */
+    private Object handlePracticeCreate(RequestContext req, HttpServletResponse resp) {
+        String who = webUser(req).orElse(req.getActor());
+        try {
+            JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
+            boolean startOver = optBool(body, "startOver");
+            synchronized (GitManager.lockFor(GitManager.repoFor(PracticeProject.NAME))) {
+                DataDirGitManager.ignorePractice();
+                PracticeProject.create(GitManager.getDataFolderPath(), java.time.Instant.now(), startOver);
+                // A repository made here needs the marker a Designer init writes, or the Designer's
+                // remote dialogs fail on it ("Git Project not configured").
+                if (GitProjectsConfigRecord.findByProjectName(PracticeProject.NAME) == null) {
+                    GitProjectsConfigRecord rec = new GitProjectsConfigRecord();
+                    rec.setProjectName(PracticeProject.NAME);
+                    rec.save();
+                }
+            }
+            getContext().getProjectManager().requestScan();
+            logger.info(who + (startOver ? " started the practice project over" : " created the practice project"));
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("message", startOver ? "The practice project is back to its start."
+                    : "The practice project is ready.");
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
+    /** Grace pushes a change to the practice origin, for the learner to fetch and pull. */
+    private Object handlePracticeTeammate(RequestContext req, HttpServletResponse resp) {
+        try {
+            String message = PracticeProject.teammatePush(GitManager.getDataFolderPath(), java.time.Instant.now());
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("message", message);
+            return o.toString();
+        } catch (Exception e) {
+            return error(resp, e);
+        }
+    }
+
     /** Commits the resources ticked in the Graph tab's commit panel, as the signed-in user. */
     private Object handleCommitChanges(RequestContext req, HttpServletResponse resp) {
         String who = webUser(req).orElse(req.getActor());
@@ -1272,7 +1401,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             PageReset.Mode mode = PageReset.Mode.of(req.getParameter("mode"));
             PageReset.Preview p;
             try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
-                p = PageReset.preview(git, repo, GitManager.combined(), req.getParameter("sha"), mode);
+                p = PageReset.preview(git, repo, GitManager.combinedFor(req.getParameter("project")),
+                        req.getParameter("sha"), mode);
             }
             JsonObject o = new JsonObject();
             o.addProperty("branch", p.branch());
@@ -1315,7 +1445,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             String branch;
             synchronized (t.lock()) {
                 try (org.eclipse.jgit.api.Git git = GitManager.getGit(t.root())) {
-                    res = PageReset.reset(git, t.repo(), GitManager.combined(), sha, mode, who);
+                    res = PageReset.reset(git, t.repo(), GitManager.combinedFor(t.project()), sha, mode, who);
                     branch = git.getRepository().getBranch();
                     remember(git, t, "reset", who, res.before(), res.after(), res.backup(), null, null, sha.trim(), m);
                 }
@@ -2083,7 +2213,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             boolean config = "config".equals(req.getParameter("repo"));
             int limit = Math.max(1, Math.min(GitManager.MAX_LOG,
                     parseInt(req.getParameter("limit"), BranchGraph.DEFAULT_LIMIT)));
-            boolean combined = GitManager.combined();
+            boolean combined = GitManager.combinedFor(config ? null : project);
             Path root;
             String prefix = null;
             Map<String, String> guarded;
@@ -2115,8 +2245,11 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             BranchGraph.Result r;
             String defaultBase;
             CompareLink.Link compare = null;
+            int[] activity;
             try (org.eclipse.jgit.api.Git git = GitManager.getGit(root)) {
                 r = BranchGraph.build(git, limit, prefix, guarded);
+                activity = BranchGraph.activity(git.getRepository(), prefix, java.time.Instant.now(),
+                        ACTIVITY_DAYS);
                 defaultBase = BranchHygiene.defaultBase(git.getRepository());
                 compare = compareLink(git.getRepository(), r.branch(), defaultBase);
             }
@@ -2191,11 +2324,19 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 branches.add(bo);
             }
             o.add("branches", branches);
+            JsonArray days = new JsonArray();
+            for (int n : activity) {
+                days.add(n);
+            }
+            o.add("activity", days);
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);
         }
     }
+
+    // The Graph tab's commit activity chart: twelve weeks, a count a day.
+    private static final int ACTIVITY_DAYS = 84;
 
     /**
      * The repository a Graph tab read names: {@code ?project=} through {@code repoFor} (the name
@@ -2354,7 +2495,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
             String project = optString(body, "project");
-            boolean gateway = "config".equals(optString(body, "repo")) || GitManager.combined();
+            boolean gateway = "config".equals(optString(body, "repo")) || GitManager.combinedFor(project);
             Path root;
             String to;
             if (gateway) {
@@ -2409,7 +2550,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 throw new RuntimeException("A project or repo=config is required.");
             }
             branch = branch.trim();
-            boolean gateway = config || GitManager.combined();
+            boolean gateway = config || GitManager.combinedFor(project);
             Path root = gateway ? GitManager.getDataFolderPath() : GitManager.repoFor(project.trim()).root();
             if (!java.nio.file.Files.isDirectory(root.resolve(".git"))) {
                 throw new RuntimeException("That repository is not initialised.");
@@ -3914,6 +4055,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 o.addProperty("name", p.name());
                 o.addProperty("title", p.title());
                 o.addProperty("versioned", p.versioned());
+                if (PracticeProject.is(p.name())) {
+                    o.addProperty("practice", true);
+                }
                 o.addProperty("branch", p.branch());
                 if (p.versioned() && p.branch() != null) {
                     int[] ab = tracking.computeIfAbsent(GitManager.repoFor(p.name()).root(),
@@ -3946,7 +4090,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                     o.addProperty("credentialId", mine.getSshKeyId());
                     o.addProperty("credentialType", "ssh");
                 }
-                if (!GitManager.combined() && p.versioned() && p.remoteUrl() != null && !p.remoteUrl().isBlank()) {
+                if (!GitManager.combinedFor(p.name()) && p.versioned() && p.remoteUrl() != null
+                        && !p.remoteUrl().isBlank()) {
                     // Whose credential the Graph tab's Fetch, Pull and Push use, or why there is none.
                     try {
                         o.addProperty("remoteUser", ProjectRemote.credentialUser(p.name(),

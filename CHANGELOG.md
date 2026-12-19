@@ -3,6 +3,46 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.11.0] - 2026-12-19
+
+### Added
+- Every action on the Graph tab shows the git command that does the same, typed at the
+  repository's root, with Copy and a note on what the gateway does that git would not (refusals,
+  backups, author). A confirm dialog shows it before the action; the line above the graph shows
+  the last one run. Commands follow the layout: a Combined project's paths are under
+  projects/<name>/.
+- File flow, a second view of the Graph tab: a row per resource that differs anywhere, with the
+  version uncommitted, in the branch and on the remote, and the next step with its git command:
+  Commit, Push, Pull, or Pull then Push. The commit panel's ticks are the staging step.
+  `GET /file-flow` serves it.
+- The last 12 weeks of commits as a bar a day at the top of the Graph sidebar (in Combined, only
+  commits touching the project).
+- Ctrl K (or Actions…) opens a palette of the tab's actions, found by typing; one that cannot run
+  says why. Choosing one opens the same dialog as its button.
+- Practice tab: builds Git_Practice, a small Perspective project with a made-up history and its own
+  origin, a folder on the gateway, so Push and Pull need no credential. Five steps (change, commit,
+  push, get a teammate's change, try their branch) tick themselves off as git shows them done;
+  Start over rebuilds both. It is its own repository in either layout, and the Designer opens it set
+  up, with Commit, Pull, Push and Remotes acting on its own history and origin.
+
+### Changed
+- Stash… names the files it takes (git stash push -u -- <files>), so a file Ignition only
+  reformatted stays where it is.
+- File flow and the dialogs fit 1366×640: one unbroken git command per line, wrapped between words.
+
+### Fixed
+- The Graph tab's panes fill the window and grow with it; they kept the first height measured,
+  often 160 px, because the gateway shell's empty stretch counted as content below the page.
+- Add from repository (and reading a repository for it) could fail with NoSuchFileException on
+  gc.log.lock: JGit's automatic gc after the fetch ran on its own thread while the temporary folder
+  was deleted or moved. That folder's gc now runs inside the fetch.
+- A commit's subject keeps at least 6rem beside its ref labels; with several labels it shrank to
+  nothing and could not be clicked.
+
+### Security
+- The page's build packages at their latest versions, which clears the ws and
+  http-proxy-middleware alerts (both from webpack-dev-server). Sass moves to 2.x.
+
 ## [4.10.0] - 2026-12-13
 
 ### Added

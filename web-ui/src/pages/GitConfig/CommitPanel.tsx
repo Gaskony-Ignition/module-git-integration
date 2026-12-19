@@ -10,6 +10,8 @@ import {
 } from "./GitConfig.service";
 import { TextArea } from "./fields";
 import { errorMessage } from "./errors";
+import { GitCommand, useRecordCommand } from "./gitCommand";
+import { combinedFor, commitCmd, discardCmd, repoPrefix } from "./commands";
 
 // The message without the gateway's own Gateway-Mode trailer, which the commit adds back.
 const withoutTrailer = (m: string) =>
@@ -62,9 +64,15 @@ const CommitPanel = ({
   const [message, setMessage] = React.useState("");
   const [amend, setAmend] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const record = useRecordCommand();
   const paths = data.changes.map((c) => c.path);
   // A resource that is no longer changed drops out of the ticks.
   const chosen = paths.filter((p) => ticked.has(p));
+  const chosenChanges = data.changes.filter((c) => ticked.has(c.path));
+  const prefix = repoPrefix(
+    combinedFor(status?.layout, repo.project),
+    repo.project,
+  );
   const pushed = data.head?.pushed;
   const noHead = !data.head;
   // The auto-commit sweeps every 15 s and would commit the ticked files and the rest under the
@@ -87,9 +95,11 @@ const CommitPanel = ({
   };
   const doCommit = () => {
     setError(null);
+    const cmd = commitCmd(prefix, chosenChanges, message, amend);
     commit({ ...repo, paths: chosen, message: message.trim(), amend })
       .unwrap()
       .then((r) => {
+        record(cmd);
         toasts.notifySuccess(r.message);
         setTicked(new Set());
         setMessage("");
@@ -100,9 +110,11 @@ const CommitPanel = ({
   const doDiscard = () => {
     setConfirmDiscard(false);
     setError(null);
+    const cmd = discardCmd(prefix, chosenChanges);
     discard({ ...repo, paths: chosen })
       .unwrap()
       .then((r) => {
+        record(cmd);
         toasts.notifySuccess(r.message);
         setTicked(new Set());
       })
@@ -211,6 +223,9 @@ const CommitPanel = ({
           {discarding ? "Discarding…" : "Discard…"}
         </Button>
       </div>
+      {chosen.length || amend ? (
+        <GitCommand cmd={commitCmd(prefix, chosenChanges, message, amend)} />
+      ) : null}
       <Modal
         open={confirmDiscard}
         type="confirm"
@@ -225,6 +240,7 @@ const CommitPanel = ({
                 Undo puts it back.
               </p>
               <ShortList label="To discard" items={chosen} />
+              <GitCommand cmd={discardCmd(prefix, chosenChanges)} />
             </div>
           ),
           primaryText: "Discard",

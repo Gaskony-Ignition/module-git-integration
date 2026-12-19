@@ -105,22 +105,8 @@ No Vision client scope.
 - **Image snapshot walks the store tree** (`getImages` lists one level) **and import
   merges, never deletes**: the store is gateway-scoped, shared by every project.
 
-## Key libraries
-
-- JGit for all git operations, MINA sshd for SSH, Lombok in the Designer.
-- React 18 + RTK Query + `@inductiveautomation/ignition-web-ui` — the
-  `web-ui/` gateway page, bundled via `com.github.node-gradle.node` + webpack.
-  React, react-redux and the IA packages are webpack externals (the gateway's copies);
-  `@reduxjs/toolkit` is bundled, because the bundled RTK Query 2 needs RTK 2's core and the
-  gateway ships RTK 1.9.
-- TypeScript stays on 6.x (typescript-eslint, ts-loader and fork-ts-checker need TypeScript 6's
-  compiler API). ESLint's React version is set, not detected: detection breaks on ESLint 10.
-
 ## Module packaging
 
-Module ID `com.operametrix.ignition.git`; version from `version.properties`
-plus a build timestamp; requires Ignition 8.3.0. `:web-ui`'s bundle rides in the gateway jar via
-`modlImplementation(project(":web-ui"))`. The io.ia.sdk.modl plugin (0.5.0) bundles only
-`modlImplementation` dependencies: a plain `implementation` one silently drops out of the `.modl`.
-Signing comes from `gradle.properties` (gitignored; template in
-`gradle.template.properties`).
+Module ID `com.operametrix.ignition.git`; version from `version.properties` plus a build
+timestamp; requires Ignition 8.3.0. Libraries and how `:web-ui` is bundled: `docs/INTERNALS.md`.
+Signing: `gradle.properties` (gitignored; template `gradle.template.properties`).

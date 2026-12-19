@@ -45,11 +45,16 @@ public final class LayoutSwitch {
             "# --- Combined layout: projects are versioned in this repository (Git Integration) ---";
     public static final String BLOCK_END = "# --- end of Combined layout ---";
 
+    // No trailing slash: JGit takes a folder with its own .git for a gitlink, which a directory-only
+    // rule does not match, and adds it.
+    static final String PRACTICE_RULE = "/projects/" + PracticeProject.NAME;
+
     /**
      * Appended after the root rules ({@code /*}), since the last matching rule wins. The config
      * globs are scoped to {@code /config/} when this block goes in ({@link IgnoreRules#scopeToConfig}),
      * so re-including {@code projects/} is enough and rules written under it work. Then the few
-     * per-gateway runtime files go back out.
+     * per-gateway runtime files go back out, and the practice project, which is always its own
+     * repository.
      */
     public static final List<String> BLOCK = List.of(
             BLOCK_START,
@@ -57,7 +62,23 @@ public final class LayoutSwitch {
             "/projects/**/*-wal",
             "/projects/**/*-shm",
             "/projects/**/.resources/",
+            PRACTICE_RULE,
             BLOCK_END);
+
+    /**
+     * A Combined block written before the practice project existed, with its rule added before the
+     * block's end; null when it has one already or there is no block.
+     */
+    public static List<String> withPracticeRule(List<String> lines) {
+        int start = lines.indexOf(BLOCK_START);
+        int end = lines.indexOf(BLOCK_END);
+        if (start < 0 || end < start || lines.subList(start, end).contains(PRACTICE_RULE)) {
+            return null;
+        }
+        List<String> out = new ArrayList<>(lines);
+        out.add(end, PRACTICE_RULE);
+        return out;
+    }
 
     /**
      * A project's per-gateway properties: excluded by default, but an ordinary line after the block,
@@ -145,6 +166,11 @@ public final class LayoutSwitch {
         }
     }
 
+    /** The practice project keeps its own repository through either switch. */
+    private static List<String> withoutPractice(List<String> names) {
+        return names.stream().filter(n -> !PracticeProject.is(n)).toList();
+    }
+
     /** Folders directly under {@code projects/} that have their own {@code .git}. */
     public static List<String> nestedRepos(Path dataDir) throws IOException {
         Path projects = dataDir.resolve("projects");
@@ -196,7 +222,7 @@ public final class LayoutSwitch {
         if (RepoLocator.readLayout(dataDir) == RepoLocator.Layout.COMBINED) {
             throw new IllegalStateException("The layout is already Combined.");
         }
-        List<String> projects = projectNames(dataDir);
+        List<String> projects = withoutPractice(projectNames(dataDir));
         List<String> problems = new ArrayList<>();
         try (Git gw = open(dataDir)) {
             requireClean(gw, "The gateway config repository", dirty, problems);
@@ -204,7 +230,7 @@ public final class LayoutSwitch {
         // Every folder with its own .git, not only projects: one left behind would sit in the
         // gateway repository as a nested repository.
         List<String> versioned = new ArrayList<>();
-        for (String p : nestedRepos(dataDir)) {
+        for (String p : withoutPractice(nestedRepos(dataDir))) {
             Path dir = dataDir.resolve("projects").resolve(p);
             {
                 versioned.add(p);
@@ -305,7 +331,7 @@ public final class LayoutSwitch {
         if (RepoLocator.readLayout(dataDir) != RepoLocator.Layout.COMBINED) {
             throw new IllegalStateException("The layout is already Separate.");
         }
-        List<String> projects = projectNames(dataDir);
+        List<String> projects = withoutPractice(projectNames(dataDir));
         List<String> foreign = new ArrayList<>();
         for (String p : projects) {
             String why = foreignFolder(dataDir, p);
@@ -319,7 +345,7 @@ public final class LayoutSwitch {
                     + " directory, or remove the link or mount, first.");
         }
         List<String> problems = new ArrayList<>();
-        List<String> leftovers = nestedRepos(dataDir);
+        List<String> leftovers = withoutPractice(nestedRepos(dataDir));
         // Archived before the clean check: a nested .git makes its folder's tracked files read as
         // changed in the gateway repository. Put back if the switch is refused.
         List<Path[]> parked = new ArrayList<>();

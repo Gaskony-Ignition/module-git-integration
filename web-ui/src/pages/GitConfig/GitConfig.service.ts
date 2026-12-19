@@ -379,6 +379,24 @@ export interface ProjectStatus {
   // or why there is none.
   remoteUser?: string;
   remoteUserIssue?: string;
+  // Git_Practice: its origin is a folder on the gateway, so it needs no credential.
+  practice?: boolean;
+}
+export interface PracticeStep {
+  id: string;
+  title: string;
+  how: string;
+  command: string;
+  done: boolean;
+}
+export interface PracticeResp {
+  project: string;
+  exists: boolean;
+  // A Git_Practice project that is not the practice one.
+  foreign: boolean;
+  branch?: string | null;
+  teammatePushes: number;
+  steps: PracticeStep[];
 }
 export type Delivery =
   "off" | "runner-release" | "runner-repo" | "sync-pull" | "sync-replace";
@@ -429,6 +447,23 @@ export interface GraphBranch {
   subject: string;
   time: string;
 }
+// File flow: per resource, the version (v1, v2...) uncommitted, in HEAD and on the remote copy; v1 is
+// the merge base's, base null when the resource is new on either side. upstream null: no remote copy.
+export interface FileFlowRow {
+  path: string;
+  base: string | null;
+  uncommitted: string | null;
+  local: string | null;
+  remote: string | null;
+}
+export interface FileFlowResp {
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  truncated: boolean;
+  rows: FileFlowRow[];
+}
 export interface BranchGraphResp {
   layout: Layout;
   scope: "project" | "gateway" | "config";
@@ -441,6 +476,9 @@ export interface BranchGraphResp {
   edges: GraphEdge[];
   refs: GraphRef[];
   branches: GraphBranch[];
+  // Commits per day over the last 12 weeks on every branch and tag, oldest first; the last entry is
+  // today. Only commits touching the project in Combined.
+  activity?: number[];
   pruneMergedOnFetch?: boolean;
   // The remote's default branch as a tracking name ("origin/main"); null before the first Fetch.
   defaultBase?: string | null;
@@ -721,6 +759,33 @@ export const gitConfigApi = baseApi.injectEndpoints({
     getUncommitted: builder.query<UncommittedResp, RepoArg>({
       query: (repo) => `${BASE}/uncommitted?${repoQuery(repo)}`,
       providesTags: ["uncommitted"],
+    }),
+    getFileFlow: builder.query<FileFlowResp, RepoArg>({
+      query: (repo) => `${BASE}/file-flow?${repoQuery(repo)}`,
+      providesTags: ["uncommitted", "branches"],
+    }),
+    getPractice: builder.query<PracticeResp, void>({
+      query: () => `${BASE}/practice`,
+      providesTags: ["practice", "uncommitted", "branches"],
+    }),
+    createPractice: builder.mutation<
+      { ok: boolean; message: string },
+      { startOver: boolean }
+    >({
+      query: (body) => ({
+        url: `${BASE}/practice/create`,
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: ["practice", "projects", "uncommitted", "branches"],
+    }),
+    practiceTeammate: builder.mutation<{ ok: boolean; message: string }, void>({
+      query: () => ({
+        url: `${BASE}/practice/teammate`,
+        method: "POST",
+        body: {},
+      }),
+      invalidatesTags: ["practice"],
     }),
     // A refusal answers 409 (or 403 for the policy) with the reason.
     commitChanges: builder.mutation<
@@ -1531,6 +1596,10 @@ export const {
   useCreateTagAtMutation,
   useDeleteTagMutation,
   useGetUncommittedQuery,
+  useGetFileFlowQuery,
+  useGetPracticeQuery,
+  useCreatePracticeMutation,
+  usePracticeTeammateMutation,
   useCommitChangesMutation,
   useCommitHoldMutation,
   useRevertCommitMutation,

@@ -12,7 +12,10 @@ import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevSort;
 import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.revwalk.filter.CommitTimeRevFilter;
+import org.eclipse.jgit.treewalk.filter.AndTreeFilter;
 import org.eclipse.jgit.treewalk.filter.PathFilter;
+import org.eclipse.jgit.treewalk.filter.TreeFilter;
 import org.eclipse.jgit.util.io.DisabledOutputStream;
 
 import java.io.IOException;
@@ -220,6 +223,47 @@ public final class BranchGraph {
             }
         }
         return new Result(commits, edges, refs, branches, branch, headSha, widest, truncated);
+    }
+
+    /**
+     * Commits per day over the last {@code days} days, on every branch, remote branch and tag (as
+     * {@code git log --since=<days> --branches --remotes --tags} counts them, by committer time);
+     * the last entry is today. With a path prefix (a Combined project) only commits that change it.
+     */
+    public static int[] activity(Repository repo, String pathPrefix, Instant now, int days) throws IOException {
+        int[] counts = new int[days];
+        long nowSec = now.getEpochSecond();
+        long since = nowSec - (long) days * 86400;
+        try (RevWalk walk = new RevWalk(repo)) {
+            for (Ref ref : repo.getRefDatabase().getRefs()) {
+                String name = ref.getName();
+                if (!(name.startsWith(Constants.R_HEADS) || name.startsWith(Constants.R_REMOTES)
+                        || name.startsWith(Constants.R_TAGS))) {
+                    continue;
+                }
+                ObjectId id = repo.getRefDatabase().peel(ref).getPeeledObjectId();
+                if (id == null) {
+                    id = ref.getObjectId();
+                }
+                try {
+                    walk.markStart(walk.parseCommit(id));
+                } catch (org.eclipse.jgit.errors.IncorrectObjectTypeException e) {
+                    // a tag on a tree or blob
+                }
+            }
+            walk.setRevFilter(CommitTimeRevFilter.after(since * 1000));
+            if (pathPrefix != null && !pathPrefix.isEmpty()) {
+                walk.setTreeFilter(AndTreeFilter.create(PathFilter.create(pathPrefix.endsWith("/")
+                        ? pathPrefix.substring(0, pathPrefix.length() - 1) : pathPrefix), TreeFilter.ANY_DIFF));
+            }
+            for (RevCommit c : walk) {
+                long age = (nowSec - c.getCommitTime()) / 86400;
+                if (age >= 0 && age < days) {
+                    counts[days - 1 - (int) age]++;
+                }
+            }
+        }
+        return counts;
     }
 
     private static int free(List<String> lanes) {

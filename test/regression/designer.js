@@ -127,7 +127,15 @@ module.exports = (h) => {
   }
   // A combo box's item, picked from its open list with the mouse.
   async function choose(win, comboIdx, itemRe) {
-    const cb = await waitFor(() => combos(win)[comboIdx], 10000, `combo ${comboIdx} in ${win}`);
+    // A card just shown can still be laying out: a combo read mid-layout sits where another
+    // control lands, so wait until it is in the same place on two looks.
+    let last = null;
+    const cb = await waitFor(() => {
+      const c = combos(win)[comboIdx];
+      const same = c && last && c.x === last.x && c.y === last.y && c.w === last.w;
+      last = c;
+      return same && c;
+    }, 10000, `combo ${comboIdx} in ${win}`);
     activate(win);
     click(cb.x + Math.round(cb.w / 2), cb.y + Math.round(cb.h / 2));
     const it = await waitFor(() => {
@@ -304,7 +312,12 @@ module.exports = (h) => {
   const dz = async (name, fn) => {
     if (only && !only.test(name)) return;
     // On a failure, the last mouse presses the Designer received (where each landed), from the probe.
-    const lastClicks = () => { try { return ' clicks=' + JSON.stringify(probe('clicks').slice(-5)); } catch (e) { return ''; } };
+    // and the windows then open.
+    const lastClicks = () => {
+      try {
+        return ' clicks=' + JSON.stringify(probe('clicks').slice(-5)) + ' windows=' + JSON.stringify(windows().map((w) => w.title));
+      } catch (e) { return ''; }
+    };
     await check(name, async () => {
       try {
         const r = await fn();
@@ -1082,7 +1095,16 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     async function openBranches() {
       if (!hasWin(BM)) await statusTip('Manage Branches');
       await waitWin(BM);
-      return waitFor(() => branchLists().length === 2 && branchLists(), 10000, 'branch lists');
+      // A popup just opened can still be moving into place: its rows are read once the lists hold
+      // still between two looks, or a row menu lands where the row was.
+      let last = '';
+      return waitFor(() => {
+        const l = branchLists();
+        const at = l.length === 2 ? l.map((x) => `${x.x},${x.y}`).join(' ') : '';
+        const still = at && at === last;
+        last = at;
+        return still && l;
+      }, 10000, 'branch lists, in place');
     }
     const refreshButtons = () => find(BM, 'AbstractButton', '', '^Refresh$').sort((a, b) => a.x - b.x);
     await dz('Status bar › branch button opens Branch Management listing the branches', async () => {
@@ -1233,10 +1255,154 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       return pass(shown && shown.length && again && again.length, `combined=${r.status} ${r.text.slice(0, 120)} separate=${back.status} shown=${!!(shown && shown.length)} again=${!!(again && again.length)} labels=${JSON.stringify(labels)} windows=${JSON.stringify(windows().map((w) => w.title))}`);
     });
 
+    // ── session 3: the practice project, its own repository and origin in either layout ────
+    const PP = 'Git_Practice';
+    const PO = 'git-practice/origin.git';
+    const practiceRun = !only || only.test('Practice');
+    let practiceInited = false;
+    if (practiceRun) {
+      const made = await api('POST', '/practice/create', { startOver: true });
+      if (!ok(made)) throw new Error('practice create: ' + made.text.slice(0, 200));
+      if (!(await until(async () => /Git_Practice/.test((await plat('GET', '/projects/list')).text), 60000, 2000))) {
+        throw new Error('Git_Practice not loaded');
+      }
+      await openProject(PP);
+    }
+    // Edits the Main view's title as a save would, commits it from the Commit panel and pushes it
+    // from History; the commit and the origin's main, '' when either did not happen.
+    async function practiceCommitPush(title, message) {
+      const view = fileOf(PP, VIEW);
+      writeFile(PP, VIEW, view.replace(/"text": "[^"]*station[^"]*"/, `"text": "${title}"`));
+      await dockTab('Commit');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
+      await waitFor(() => changeRow(/Main/), 20000, 'the Main view listed');
+      await untickAll();
+      await tick(/Main/);
+      await typeMessage(message);
+      const before = headOf(PP);
+      await press(MAIN(), 'Commit', { cls: '^JButton ' });
+      const c = await until(async () => (headOf(PP) !== before ? headOf(PP) : null), 30000, 1000);
+      if (!c) return { c: '', origin: '' };
+      await dockTab('History');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      const origin = await until(async () => (cgit(PO, 'rev-parse main') === c ? c : null), 30000, 1000);
+      return { c, origin: origin || '' };
+    }
+
+    await dz('Practice › Git_Practice opens set up in the Designer: its branch on the status bar and no Configure', async () => {
+      const bar = await waitFor(() => statusText(), 30000, 'branch button').catch(() => null);
+      const configure = find(MAIN(), '^JButton ', '^Configure$').filter((c) => c.showing).length;
+      return pass(bar === 'main' && !configure, `bar=${bar} configure=${configure}`);
+    });
+
+    await dz('Practice › Commit from the Commit panel, then History › Push sends main to its own origin with no credential', async () => {
+      const { c, origin } = await practiceCommitPush('Designer pump station', 'dz practice');
+      const meta = c ? gq(PP, `log -1 --format='%an|%s' ${c}`) : '';
+      const files = c ? gq(PP, `show --name-only --format= ${c}`) : '';
+      return pass(c && origin === c && meta === `${user}|dz practice` && files === VIEW, `commit=${c} origin=${origin} meta=${meta} files=${files}`);
+    });
+
+    await dz('Practice (Combined) › the Designer keeps Git_Practice its own repository: no layout notice, and Commit and Push land in its history and origin, not the gateway repository', async () => {
+      practiceInited = !(await api('GET', '/status')).json.initialized;
+      if (practiceInited) {
+        await api('POST', '/init', {});
+        await until(async () => ((await api('GET', '/status')).json.initialized ? true : null), 60000, 1000);
+      }
+      const r = await api('POST', '/layout', { layout: 'combined', restoreHistory: false });
+      const comb = r.status === 200 && await until(async () => ((await api('GET', '/status')).json.layout === 'combined' ? true : null), 60000, 1000);
+      // Past two of the status bar's 10 s polls: a Designer that took the gateway's layout says so.
+      await sleep(22000);
+      const notice = find(MAIN(), '^JLabel ').filter((x) => x.showing && /Layout is now Combined/.test(x.text || '')).length;
+      const { c, origin } = await practiceCommitPush('Combined pump station', 'dz practice comb');
+      const gateway = cgit('.', 'log --format=%H -- projects/Git_Practice') === '' && cgit('.', 'ls-files -- projects/Git_Practice') === '';
+      const back = await api('POST', '/layout', { layout: 'separate', restoreHistory: true, archiveLeftovers: true });
+      const kept = back.status === 200 && headOf(PP) === c;
+      return pass(comb && !notice && c && origin === c && gateway && kept,
+        `combined=${r.status} ${r.text.slice(0, 120)} notice=${notice} commit=${c} origin=${origin} gateway-clean=${gateway} back=${back.status} kept=${kept}`);
+    });
+
+    await dz('Practice (Combined) › Remotes › Add Remote (+) on Git_Practice lands in its own .git/config with the credential picked, not in the gateway repository; a credential for its origin is refused, as that needs none', async () => {
+      const name = `dzp-${RUN}`;
+      const url = `${SRV.dev}/${name}.git`;
+      const originUrl = gq(PP, 'remote get-url origin');
+      const r = await api('POST', '/layout', { layout: 'combined', restoreHistory: false });
+      const comb = r.status === 200 && await until(async () => ((await api('GET', '/status')).json.layout === 'combined' ? true : null), 60000, 1000);
+      // Past two of the status bar's 10 s polls, so the Designer has the gateway's layout.
+      await sleep(22000);
+      // The message dialog wraps its text, so line breaks count as spaces.
+      const failed = () => texts('').join('\n').replace(/([^\n])\n(?!Failed to )/g, '$1 ').match(/Failed to [^\n]*/g) || [];
+      const startIds = new Set((await creds()).map((c) => c.id));
+      let keyAdded = false;
+      try {
+        // An HTTPS credential for the git server, if an earlier check has not left one (as when only
+        // these checks run), and an SSH key, which the origin's form lists, it being a folder path.
+        await statusTip('Manage Git Credentials');
+        await waitWin(UC);
+        if (!(await creds()).some((c) => c.type === 'HTTPS' && c.host === BR)) await addHttps(BR, 'writer', E.W_PW);
+        await pressTip(UC, 'Add SSH Key');
+        const W = exact('Add SSH Key');
+        await waitWin(W);
+        await typeInto(W, '^JTextField ', 0, 'dzp-ssh');
+        await typeInto(W, '^JTextArea ', 0, '');
+        typeSecret(fs.readFileSync(path.join(E.STATE_DIR, 'designer-ssh-key'), 'utf8').trim());
+        await press(W, 'OK');
+        await waitGone(W);
+        keyAdded = !!(await until(async () => credLike(await creds(), /dzp-ssh/), 20000, 1000));
+        closeWin('User Credentials');
+        // One HTTPS credential per user and host, so the list may hold one: the gateway's record of
+        // the remote, read below, says which was attached.
+        await openRemotes();
+        await pressTip(MR, 'Add Remote');
+        await typeInto(MR, '^JTextField ', 0, name);
+        await typeInto(MR, '^JTextField ', 1, url);
+        const offered = (await waitFor(() => combos(MR)[0], 10000, 'the credential list')).items;
+        const picked = offered[0] || '';
+        if (picked) await choose(MR, 0, exact(picked));
+        const pickedCred = (await creds()).find((c) => c.type === 'HTTPS' && picked.endsWith(`(${c.username})`));
+        await press(MR, 'Save');
+        const listed = await waitFor(() => remotesTable() && remotesTable().rows.some((x) => x.cells[0] === name), 15000, `${name} row`).catch(() => false);
+        const addFailed = failed();
+        const own = gq(PP, `remote get-url ${name}`);
+        const gateway = cgit('.', 'remote').split('\n');
+        const record = dexec(`grep -rl '"remoteName": *"${name}"' '${DATA}/config/resources' 2>/dev/null | xargs -r cat`);
+        const attached = !!pickedCred && /"projectId"/.test(record) && new RegExp(`"httpsCredentialId": *${pickedCred.id}\\b`).test(record);
+        if (!listed) return pass(false, `listed=false addFailed=${JSON.stringify(addFailed)} own=${own} windows=${JSON.stringify(windows().map((w) => w.title))}`);
+        let t = remotesTable();
+        await rowMenu(t.window, colX(t, 'Name'), t.rows.find((x) => x.cells[0] === name).y, 'Edit');
+        const form = await waitFor(() => combos(MR)[0], 10000, 'the edit form');
+        const saved = !!picked && form.selected === picked;
+        await press(MR, 'Back');
+        await waitFor(() => remotesTable(), 5000, 'list card');
+
+        // The practice origin, saved again with the SSH key picked: the URL saves, the credential is refused.
+        t = remotesTable();
+        await rowMenu(t.window, colX(t, 'Name'), t.rows.find((x) => x.cells[0] === 'origin').y, 'Edit');
+        await waitFor(() => combos(MR)[0], 10000, 'the edit form');
+        await choose(MR, 0, '^dzp-ssh$');
+        await press(MR, 'Save');
+        const said = await waitFor(() => { const m = failed(); return m.length && m.join(' | '); }, 30000, 'the refusal').catch(() => '');
+        const kept = gq(PP, 'remote get-url origin') === originUrl;
+        return pass(comb && listed && !addFailed.length && own === url && !gateway.includes(name) && saved && keyAdded
+          && attached && /Failed to associate credential/.test(said) && !/Failed to update remote/.test(said)
+          && said.replace(/\s+/g, ' ').includes("Git_Practice's origin is a folder on this gateway; it needs no credential.") && kept,
+        `combined=${r.status} ${r.text.slice(0, 120)} offered=${JSON.stringify(offered)} picked=${picked} record=${record.replace(/\s+/g, ' ').slice(0, 200)} attached=${attached} listed=${!!listed} addFailed=${JSON.stringify(addFailed)} own=${own} gateway remotes=${JSON.stringify(gateway)} edit=${JSON.stringify(form)} key=${keyAdded} said ${JSON.stringify(said)} origin kept=${kept}`);
+      } finally {
+        for (const w of ['Manage Remotes', 'User Credentials']) closeWin(w);
+        gq(PP, `remote remove ${name}`);
+        for (const c of await creds()) if (!startIds.has(c.id)) await api('POST', '/credential-remove', { type: c.type, id: c.id });
+        await api('POST', '/layout', { layout: 'separate', restoreHistory: true, archiveLeftovers: true });
+      }
+    });
+    if (practiceInited) await api('POST', '/deinit', { removeRemote: true });
+
     // Leave the gateway as this phase found it.
     dk(['exec', '-u', 'abc', C, 'sh', '-c', 'pkill -f [B]ootstrapSwing; true']);
     await sleep(2000);
     for (const p of [PC, PL]) await plat('DELETE', `/projects/${p}`);
+    if (practiceRun) {
+      await plat('DELETE', '/projects/Git_Practice');
+      dexec(`rm -rf ${DATA}/projects/Git_Practice ${DATA}/git-practice`);
+    }
     for (const c of await creds()) if (!startCreds.has(c.id)) await api('POST', '/credential-remove', { type: c.type, id: c.id });
     for (const c of setAside) {
       await api('POST', '/credentials', { type: 'HTTPS', host: BR, username: c.username, mode: 'inline',

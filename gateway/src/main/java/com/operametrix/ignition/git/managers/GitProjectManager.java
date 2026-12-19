@@ -93,7 +93,7 @@ public class GitProjectManager {
         } catch (Exception ignored) {
             // A project.json we cannot parse is still a project; the folder name will do.
         }
-        if (GitManager.combined()) {
+        if (GitManager.combinedFor(name)) {
             return combinedStatusOf(name, title);
         }
         if (!Files.isDirectory(dir.resolve(".git"))) {
