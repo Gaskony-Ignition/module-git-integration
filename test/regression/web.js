@@ -10,7 +10,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 module.exports = (h) => {
-  const { E, GW, SRV, BR, D, DATA, CODE, VIEW, api, plat, ok, check: hcheck, pass, until, sleep, rsh, cgit, dexec,
+  const { E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, VIEW, api, plat, ok, check: hcheck, pass, until, sleep, rsh, cgit, dexec,
     remoteCommit, bareRev, logLines, events, project, topCommit, q, commitFiles, remoteFiles, viewText, parentsOf } = h;
   // A failed check leaves a screenshot and the page's text behind, outside the state folder the run
   // removes, for the cause of a miss the detail only shows the effect of.
@@ -481,9 +481,10 @@ g update-ref refs/heads/${branch} "$p"`);
     dexec(`rm -f ${DATA}/config/zz-web-*.txt`);
     // An earlier run's projects: a dirty one refuses the layout switch.
     dexec(`rm -rf ${DATA}/projects/WebA_* ${DATA}/projects/WebB_* ${DATA}/projects/WebAdd_*`);
-    rsh(`cd ${D} && for r in dev prod; do rm -rf $r/gateway.git && git init -q --bare -b main $r/gateway.git && git -C $r/gateway.git config http.receivepack true; done && chmod -R a+rwX dev prod`);
+    srv(`cd ${D} && for r in dev prod; do rm -rf $r/gateway.git && git init -q --bare -b main $r/gateway.git && git -C $r/gateway.git config http.receivepack true; done && chmod -R a+rwX dev prod`);
     // From the fixtures rig-servers.sh unpacked beside the git servers.
-    rsh(`docker cp ${D}/work/Example_A ${E.CONTAINER}:${DATA}/projects/${PA} && docker cp ${D}/work/Example_B ${E.CONTAINER}:${DATA}/projects/${PB}
+    rsh(`${fromSrv(`${D}/work/Example_A`, `${DATA}/projects/${PA}`)}
+${fromSrv(`${D}/work/Example_B`, `${DATA}/projects/${PB}`)}
 docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA}/projects/${PB}`);
     await plat('POST', '/scan/projects');
     if (!(await until(async () => (await project(PA)) && (await project(PB)), 60000, 2000))) throw new Error(`${PA}/${PB} not picked up`);
@@ -829,6 +830,19 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(head() === before && !onDisk('config/zz-web-match-cancel.txt'), `head ${before}→${head()} file=${onDisk('config/zz-web-match-cancel.txt')}`);
     });
 
+    await check('Header › Match remote… is off with Reset and undo off in the Git policy, and says why', async () => {
+      const r = await api('POST', '/policy', { resetUndo: false });
+      let off = false, why = '';
+      try {
+        await open();
+        const b = button('Match remote…');
+        await b.waitFor({ timeout: 15000 });
+        off = !!(await until(async () => b.isDisabled(), 15000, 500));
+        why = (await b.getAttribute('title')) || '';
+      } finally { await api('POST', '/policy', {}); }
+      return pass(ok(r) && off && /^Match remote .*off/.test(why), `policy ${r.status}; off=${off} "${why}"`);
+    });
+
     await check('Header › Abort merge… › Cancel leaves the merge open', async () => {
       await inSync();
       remoteCommit('dev', 'gateway', 'echo remote > config/zz-web-conflict2.txt && git add -A && git commit -qm "web conflict2 remote"');
@@ -1062,7 +1076,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await confirm('Switch');
       const refused = await pg.getByText(/shares no history/).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
       const after = { users: onDisk(users), local: onDisk('config/local'), head: head(), branch: branchOf() };
-      rsh(`git -C ${D}/dev/gateway.git branch -qD web-orphan`);
+      srv(`git -C ${D}/dev/gateway.git branch -qD web-orphan`);
       await api('POST', '/config-fetch', {});
       return pass(refused && before.users && before.local && after.users && after.local
         && after.head === before.head && after.branch === 'main', `before=${JSON.stringify(before)} after=${JSON.stringify(after)} ${await toastText()}`);
@@ -1178,7 +1192,7 @@ rm -rf ${eqo} ${eqm}`);
       cgit('.', `tag web-cfg-tag-${RUN}`);
       const br = branchOf();
       const { branch: up } = await upstreamOf();
-      const remoteTags = () => rsh(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname:short)' refs/tags`).split('\n').filter(Boolean);
+      const remoteTags = () => srv(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname:short)' refs/tags`).split('\n').filter(Boolean);
       const tagsBefore = new Set(remoteTags());
       await graph(undefined, local);
       const n = logLines().length;
@@ -1283,7 +1297,7 @@ rm -rf ${eqo} ${eqm}`);
 
     await check('Graph › Open pull request opens the host\'s compare page', async () => {
       // A GitHub-shaped remote (owner/repo) on a host the policy names as GitHub.
-      rsh(`ln -sfn . ${D}/dev/web`);
+      srv(`ln -sfn . ${D}/dev/web`);
       const synced = await inSync();
       await ensureRemote(`${SRV.dev}/web/gateway.git`);
       // A branch cut from an empty remote holds no config at all: switching the gateway to it makes
@@ -2855,7 +2869,7 @@ with zipfile.ZipFile(out, 'w') as z:
       cgit(RA, `commit -q --allow-empty -m "eq push ${RUN}"`);
       cgit(RA, `tag eq-pt-${RUN}`);
       const local = head(RA);
-      const remoteTags = () => rsh(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname:short)' refs/tags`).split('\n').filter(Boolean);
+      const remoteTags = () => srv(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname:short)' refs/tags`).split('\n').filter(Boolean);
       const before = new Set(remoteTags());
       await graph(PA, local);
       await button('Push…', toolbar()).click();
@@ -3811,7 +3825,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
     await check('Practice › with a project named Git_Practice that is not the practice project, the tab says so and offers no Create, POST /practice/create is refused, and the folder is left as it was', async () => {
       // Someone else's project under the name: Example_B's copy, no repository, no practice origin.
       asGw(`rm -rf ${DATA}/${PR} ${DATA}/git-practice`);
-      rsh(`docker cp ${D}/work/Example_B ${E.CONTAINER}:${DATA}/${PR}
+      rsh(`${fromSrv(`${D}/work/Example_B`, `${DATA}/${PR}`)}
 docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/${PR}`);
       await plat('POST', '/scan/projects');
       const out = {};

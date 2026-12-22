@@ -8,7 +8,7 @@
 // where each window, button, table row, list item, tab and Project Browser row is on screen and
 // what it says. It reads; it never presses anything. Each click goes to the place it reports.
 //
-// Run alone on a fresh gateway: run.sh --local --only designer. Needs the designer-drive
+// Run alone on a fresh gateway: run.sh <rig-name> --only designer (any rig; --local only when every rig is full). Needs the designer-drive
 // container (ignition-designer-web) up, with a Designer runtime already cached from any 8.3.10
 // gateway. DESIGNER_DRIVE=<skill tool dir> picks the login.sh to use.
 const fs = require('fs');
@@ -16,7 +16,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 module.exports = (h) => {
-  const { E, GW, SRV, BR, D, DATA, api, plat, ok, check, pass, until, sleep, rsh, cgit, dexec,
+  const { E, GW, SRV, BR, D, DATA, srv, fromSrv, api, plat, ok, check, pass, until, sleep, rsh, cgit, dexec,
     remoteCommit, bareRev, logLines, project } = h;
   const C = E.DESIGNER_CONTAINER || 'ignition-designer-web';
   const TOOL = E.DESIGNER_DRIVE || '/Home-Claude/ignition-claude-toolkit/plugins/ignition/skills/designer-drive/tool';
@@ -172,6 +172,8 @@ module.exports = (h) => {
     return spawnSync('docker', ['exec', C, 'curl', '-s', '-m6', url + '/StatusPing'], { encoding: 'utf8' }).stdout.includes('RUNNING');
   }
   function designerUrl() {
+    // A win rig slot is on SERVER-PC's own address, which the Designer container reaches as this machine does.
+    if (!/^(127\.|localhost)/.test(new URL(GW).hostname) && reachable(GW)) return GW;
     const host = containerGateway();
     const url = `http://${host}:${gwPort}`;
     if (!E.LOCAL && !reachable(url)) {
@@ -299,12 +301,12 @@ module.exports = (h) => {
   const creds = async () => (await api('GET', '/credentials')).json.credentials || [];
   const credLike = (list, re) => list.find((c) => re.test(JSON.stringify(c)));
   function bareRepo(server, name) {
-    rsh(`cd ${D} && rm -rf ${server}/${name}.git && git init -q --bare -b main ${server}/${name}.git && git -C ${server}/${name}.git config http.receivepack true && chmod -R a+rwX ${server}/${name}.git`);
+    srv(`cd ${D} && rm -rf ${server}/${name}.git && git init -q --bare -b main ${server}/${name}.git && git -C ${server}/${name}.git config http.receivepack true && chmod -R a+rwX ${server}/${name}.git`);
   }
   const newLog = (n) => logLines().slice(n);
   // A branch tip on a server's bare repository, '' when the branch is not there (bareRev echoes
   // the ref name back for a missing branch).
-  const tip = (server, name, branch) => rsh(`git -C ${D}/${server}/${name}.git rev-parse --verify -q refs/heads/${branch} || true`);
+  const tip = (server, name, branch) => srv(`git -C ${D}/${server}/${name}.git rev-parse --verify -q refs/heads/${branch} || true`);
   const only = E.DZ_ONLY ? new RegExp(E.DZ_ONLY) : null;
   // DZ_STOP (development only): end the phase after the first check it matches, leaving the
   // Designer and the projects as they are, to look at.
@@ -410,8 +412,7 @@ module.exports = (h) => {
   return async function designer() {
     h.setPhase('designer');
     for (const [p, fx] of [[PC, 'Example_B'], [PL, 'Example_A']]) {
-      rsh(`docker exec -u 0 ${E.CONTAINER} rm -rf ${DATA}/projects/${p}
-docker cp ${D}/work/${fx} ${E.CONTAINER}:${DATA}/projects/${p}
+      rsh(`${fromSrv(`${D}/work/${fx}`, `${DATA}/projects/${p}`)}
 docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     }
     await plat('POST', '/scan/projects');
@@ -984,11 +985,15 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       }
       await press(PS, 'Pull and Import');
       const merged = await until(async () => (gq(PL, `merge-base --is-ancestor ${remoteHead} HEAD && echo y`) === 'y' ? true : null), 60000, 1000);
-      await sleep(3000);
-      const tagged = dexec(`grep -rl '${TAG}' ${DATA}/config/resources/core/ignition/tag-definition 2>/dev/null | head -1`);
-      const themed = dexec(`ls -d ${DATA}/config/resources/core/com.inductiveautomation.perspective/themes/${THEME} 2>/dev/null || true`);
-      const imaged = dexec(`find ${DATA}/config/resources/core/ignition/images -path '*${IMG}*' 2>/dev/null | head -1`);
-      const intoExisting = dexec(`find ${DATA}/config/resources/core/ignition/images -name '${IMG}-in.png*' 2>/dev/null | head -1`);
+      // The imports land after the merge: wait for all four, not a fixed time.
+      let tagged = '', themed = '', imaged = '', intoExisting = '';
+      await until(async () => {
+        tagged = tagged || dexec(`grep -rl '${TAG}' ${DATA}/config/resources/core/ignition/tag-definition 2>/dev/null | head -1`);
+        themed = themed || dexec(`ls -d ${DATA}/config/resources/core/com.inductiveautomation.perspective/themes/${THEME} 2>/dev/null || true`);
+        imaged = imaged || dexec(`find ${DATA}/config/resources/core/ignition/images -path '*${IMG}*' 2>/dev/null | head -1`);
+        intoExisting = intoExisting || dexec(`find ${DATA}/config/resources/core/ignition/images -name '${IMG}-in.png*' 2>/dev/null | head -1`);
+        return tagged && themed && imaged && intoExisting ? true : null;
+      }, 30000, 1000);
       return pass(merged && exists(PL, 'dz-fetched.txt') && tagged && themed && imaged && intoExisting,
         `merged=${merged} tag=${tagged} theme=${themed} image=${imaged} existing-folder=${intoExisting}`);
     });

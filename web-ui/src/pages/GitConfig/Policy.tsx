@@ -35,7 +35,7 @@ const HELP: Record<string, string> = {
   designerCommit:
     "Committing, amending, reverting, cherry-picking and completing a merge, from a Designer or this page's Graph tab. Off: changes and history can still be seen. The gateway's own config commits are not affected.",
   resetUndo:
-    "On the Graph tab: resetting a branch to an earlier commit, discarding uncommitted changes, and Undo of the last action there. A reset never drops commits already on the remote, and anything thrown away is kept in a backup for 7 days. Off: none of the three.",
+    "On the Graph tab: resetting a branch to an earlier commit, discarding uncommitted changes, and Undo of the last action there, and Match remote. A reset never drops commits already on the remote, and anything thrown away is kept in a backup for 7 days. Off: none of these.",
   branchSwitch:
     "Creating, checking out and deleting branches, and checking out an older commit, from a Designer or this page. Off: each repository stays on its current branch.",
   layoutSwitch:

@@ -85,6 +85,10 @@ public final class BranchProtection {
      * network: a stale or missing host answer is refreshed in the background.
      */
     public static String why(String branch) {
+        return why(branch, true);
+    }
+
+    private static String why(String branch, boolean mayWait) {
         if (branch == null || branch.isBlank()) {
             return null;
         }
@@ -96,7 +100,7 @@ public final class BranchProtection {
         if (s == null) {
             // Never asked: an auto-commit straight after a restart must not land on a protected
             // branch, so wait a moment for the host's answer this once.
-            ask(branch, true);
+            ask(branch, mayWait);
             s = hostSays.get(branch);
         } else if (System.currentTimeMillis() - s.at() > HOST_TTL_MS) {
             ask(branch, false);
@@ -106,6 +110,14 @@ public final class BranchProtection {
 
     public static boolean isProtected(String branch) {
         return why(branch) != null;
+    }
+
+    /**
+     * As {@link #isProtected} but never waits, even on a first ask (whose answer arrives in the
+     * background): for callers holding a lock others wait on.
+     */
+    public static boolean isProtectedNow(String branch) {
+        return why(branch, false) != null;
     }
 
     private static void ask(String branch, boolean wait) {

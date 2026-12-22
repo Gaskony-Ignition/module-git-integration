@@ -45,6 +45,18 @@ class PolicyGateTest {
     }
 
     @Test
+    void matchRemoteFollowsResetAndUndo() {
+        GitPolicy noReset = new GitPolicy(true, true, true, true, List.of("off", "pull", "replace"), null, false, false,
+                false, null, false, 30, false);
+        assertThat(PolicyGate.decide(noReset, "Prod", PolicyGate.Action.MATCH_REMOTE).getMessage())
+                .isEqualTo("Match remote (a hard reset, under Reset and undo) is off in Prod (Git policy).");
+        // Replace delivery is still allowed: the reset field alone refuses it.
+        assertThat(PolicyGate.decideDelivery(noReset, "Prod", "replace")).isNull();
+        GitPolicy withReset = new GitPolicy(true, true, true, true, null, null, false, false, false, null, false, 30, true);
+        assertThat(PolicyGate.decide(withReset, "Prod", PolicyGate.Action.MATCH_REMOTE)).isNull();
+    }
+
+    @Test
     void forcePushNeedsPushToo() {
         GitPolicy pushOnly = new GitPolicy(true, true, true, true, null, null, false, null);
         assertThat(PolicyGate.decide(pushOnly, "Dev", PolicyGate.Action.PUSH)).isNull();

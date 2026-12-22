@@ -49,8 +49,11 @@ export const useConfigRemoteActions = (
   const pushRefused = status?.policy?.refused?.PUSH;
   const switchRefused = status?.policy?.refused?.BRANCH_SWITCH;
   const pullRefused = status?.policy?.refused?.["delivery:pull"];
-  // Match remote replaces the branch's files, so the policy's replace delivery gates it.
-  const replaceRefused = status?.policy?.refused?.["delivery:replace"];
+  // Match remote replaces the branch's files, so the policy's replace delivery gates it; being a
+  // hard reset, so does Reset and undo.
+  const replaceRefused =
+    status?.policy?.refused?.["delivery:replace"] ??
+    status?.policy?.refused?.MATCH_REMOTE;
 
   const configured = !!(remote && remote.configured);
   const ahead = remote?.ahead ?? 0;

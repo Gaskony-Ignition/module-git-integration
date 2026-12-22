@@ -5,6 +5,7 @@
 #   python3 gitserver.py NAME BIND PORT ROOT CERT KEY USERS LOG [REDIRECT_BASE]
 # USERS is a file of "user:password:role" lines, role writer or reader (a reader cannot push).
 # With REDIRECT_BASE, every request is answered 302 to REDIRECT_BASE + path instead.
+# /api/v3/repos/<owner>/<repo>/branches/<b> answers as GitHub's branch API (never protected; see hold-api).
 # While a file hold-<repo> exists beside ROOT, a fetch's first request to <repo> is held (up to 50 s)
 # and logged "<server> <user> HOLD <path> -" when it starts, so the suite can keep a sync in flight.
 import base64, http.server, os, ssl, subprocess, sys, time
@@ -48,6 +49,19 @@ class H(http.server.BaseHTTPRequestHandler):
         if REDIRECT:
             self.answer(302, [("Location", REDIRECT + self.path)])
             return 302
+        if path.startswith("/api/v3/repos/"):
+            # GitHub's branch API, for the protection ask. While hold-api exists beside ROOT the answer
+            # waits (up to 50 s), logged "<server> <user> HOLD <path> -", so the suite can time a first ask.
+            hold = os.path.join(os.path.dirname(ROOT.rstrip("/")), "hold-api")
+            if os.path.exists(hold):
+                log.write(f"{NAME} {user or '-'} HOLD {self.path} -\n")
+                end = time.time() + 50
+                while os.path.exists(hold) and time.time() < end:
+                    time.sleep(0.2)
+            branch = path.split("/branches/", 1)[1] if "/branches/" in path else ""
+            self.answer(200, [("Content-Type", "application/json")],
+                        ('{"name": "%s", "protected": false}' % branch).encode())
+            return 200
         if user is None or user.startswith("!"):
             self.answer(401, [("WWW-Authenticate", 'Basic realm="git"')])
             return 401

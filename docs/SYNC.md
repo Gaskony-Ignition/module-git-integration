@@ -14,7 +14,10 @@ Fetch, Pull, Match remote and Remote sync for the gateway repository, and Fetch,
 project's own repository.
 **Match remote** is for a gateway that has fallen ahead of a protected `main` and can no longer
 push: it lists the commits and uncommitted changes it would discard, asks, and resets the
-checked-out branch to the remote. It never pushes.
+checked-out branch to the remote. It never pushes. The old branch tip and the uncommitted files are kept
+under `refs/gitcfg/backup/<time>-match-remote` for 7 days, as Reset keeps them. Each user's list is
+their own, and confirming is refused if the uncommitted files or the remote's tip are not the ones
+listed: open it again to see the new list. The policy's Reset and undo turns it off.
 
 ![Match remote lists what it discards](images/versioning-match-remote.png)
 

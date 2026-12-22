@@ -19,12 +19,14 @@ dependencies {
     // classes. compileOnly, at or below what the gateway bundles (8.3.x ships jython-ia 2.7.4.x).
     compileOnly("org.python:jython-ia:2.7.3.5")
 
+    // JGit stays on 7.8.x: JGit 8.0 is built for Java 25 (java.version 25 in its parent pom), and
+    // Ignition 8.3 runs Java 17.
     modlImplementation("org.eclipse.jgit:org.eclipse.jgit.ssh.apache:7.8.1.202611041320-r")
     // JGit's transitive pins lag their own releases; these lift them to the latest stable.
     // sshd brings jcl-over-slf4j 1.7.x, built for the slf4j 1.x API; aligned with slf4j-api 2.x.
-    modlImplementation("org.apache.sshd:sshd-osgi:2.20.1")
+    modlImplementation("org.apache.sshd:sshd-osgi:2.21.0")
     // As JGit declares it: sshd-osgi already holds sshd-core and sshd-common.
-    modlImplementation("org.apache.sshd:sshd-sftp:2.20.1") {
+    modlImplementation("org.apache.sshd:sshd-sftp:2.21.0") {
         exclude(group = "org.apache.sshd", module = "sshd-core")
         exclude(group = "org.apache.sshd", module = "sshd-common")
     }

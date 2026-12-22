@@ -760,7 +760,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             boolean confirm = body != null && body.has("confirm") && body.get("confirm").getAsBoolean();
             JsonObject o = new JsonObject();
             if (!confirm) {
-                DataDirGitManager.MatchPreview p = DataDirGitManager.matchRemotePreview();
+                DataDirGitManager.MatchPreview p = DataDirGitManager.matchRemotePreview(who);
                 o.addProperty("ok", true);
                 o.addProperty("local", p.local());
                 o.addProperty("remote", p.remote());
@@ -778,7 +778,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             if (!body.has("head") || body.get("head").isJsonNull() || body.get("head").getAsString().isBlank()) {
                 throw new IllegalArgumentException("Match remote needs the head from its list: open it again.");
             }
-            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote(body.get("head").getAsString());
+            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote(body.get("head").getAsString(), who);
             o.addProperty("ok", true);
             o.addProperty("changed", r.changed());
             o.addProperty("discardedCommits", r.discardedCommits());

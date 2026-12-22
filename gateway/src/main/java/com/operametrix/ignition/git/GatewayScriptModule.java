@@ -14,7 +14,12 @@ import com.inductiveautomation.ignition.common.BasicDataset;
 import com.inductiveautomation.ignition.common.Dataset;
 import com.inductiveautomation.ignition.common.util.DatasetBuilder;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
+import com.inductiveautomation.ignition.common.auth.permissions.PermissionsConfig;
+import com.inductiveautomation.ignition.common.auth.security.level.SecurityLevelConfig;
+import com.inductiveautomation.ignition.common.tags.model.SecurityContext;
+import com.inductiveautomation.ignition.common.user.AuthenticatedUser;
 import com.inductiveautomation.ignition.gateway.clientcomm.ClientReqSession;
+import com.inductiveautomation.ignition.gateway.model.GatewaySystemProperties;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 import com.inductiveautomation.ignition.gateway.rpc.RpcContext;
 import com.inductiveautomation.ignition.gateway.rpc.RpcDelegate;
@@ -98,6 +103,37 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             throw new IllegalArgumentException("There is no project '" + projectName + "' on this gateway.");
         }
         return projectName;
+    }
+
+    /**
+     * Combined layout: moving the gateway repository to another branch or commit changes every
+     * project and the gateway's config, so a Designer user needs the gateway's config write
+     * permission (Security › General) as well as the policy's Branch switch (Nigel, 22/12/2026).
+     * A gateway route has already required it.
+     */
+    private void requireGatewayWrite(String what) {
+        RpcContext rpc = designerRpc();
+        if (rpc == null) {
+            return;
+        }
+        Object user = rpc.session().getAttribute(ClientReqSession.SESSION_USER);
+        com.google.common.collect.ImmutableCollection<SecurityLevelConfig> levels =
+                user instanceof AuthenticatedUser a ? SecurityContext.fromAuthenticatedUser(a).getSecurityLevels()
+                        : com.google.common.collect.ImmutableSet.of();
+        PermissionsConfig write = context.getSystemPropertiesManager()
+                .getPropertyValue(GatewaySystemProperties.WritePermissions);
+        refuseWithoutWrite(write, levels, caller(null), what);
+    }
+
+    /** Throws unless {@code levels} meet the gateway's config write permission. */
+    static void refuseWithoutWrite(PermissionsConfig write,
+                                   com.google.common.collect.ImmutableCollection<SecurityLevelConfig> levels,
+                                   String user, String what) {
+        if (write == null || !write.isAuthorized(levels)) {
+            throw new SecurityException("Not done: in the Combined layout " + what + " moves the whole gateway"
+                    + " repository (every project and the gateway's config), which needs the gateway's config"
+                    + " write permission. " + user + " does not have it. Ask a gateway administrator.");
+        }
     }
 
     /** Refuses a credential id that is not the caller's own; 0 means none. */
@@ -250,6 +286,18 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                     throw PullGuard.error(e);
                 }
             }
+            // The host is asked about protection before the lock: a first ask waits up to 3 s for
+            // it, which inside the lock held up every auto-commit and Designer on the gateway.
+            String asked = null;
+            boolean askedProtected = false;
+            try (Git git = getGit(repo.root())) {
+                com.operametrix.ignition.git.records.GitConfigRemoteRecord gw =
+                        com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
+                asked = ProjectScope.pushTarget(git.getRepository(), remoteName, gw == null ? null : gw.getBranch());
+                askedProtected = com.operametrix.ignition.git.managers.BranchProtection.isProtected(asked);
+            } catch (IllegalStateException e) {
+                // Not on a branch: the same check inside the lock says so.
+            }
             synchronized (GitManager.lockFor(repo)) {
                 // Config's own pending changes are committed first, as the auto-committer would
                 // within seconds; what is left outside this project is someone else's work.
@@ -283,7 +331,8 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                     // The gateway repository's Pull rule applies from the Designer too: fast-forward only
                     // when the policy says so or the host protects the branch.
                     boolean ffOnly = com.operametrix.ignition.git.records.GitPolicyRecord.get().fastForwardOnly()
-                            || com.operametrix.ignition.git.managers.BranchProtection.isProtected(target);
+                            || (target.equals(asked) ? askedProtected
+                                : com.operametrix.ignition.git.managers.BranchProtection.isProtectedNow(target));
                     MergeResult merge = git.merge().include(tip)
                             .setFastForward(ffOnly ? org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF_ONLY
                                     : org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF)
@@ -1074,6 +1123,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
+            requireGatewayWrite("a branch switch");
             org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
             boolean result;
             synchronized (GitManager.lockFor(repo)) {
@@ -1259,6 +1309,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
+            requireGatewayWrite("checking out a commit");
             org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
             boolean result;
             synchronized (GitManager.lockFor(repo)) {
