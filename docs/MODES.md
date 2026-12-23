@@ -55,7 +55,7 @@ message, for example *Branch changes are off in Prod (Git policy).* A host
 outside the list reads *gitlab.com is not an allowed remote host in Prod (Git
 policy).*
 
-![A delivery the policy refuses, listed disabled with the reason](images/versioning-policy-refused.png)
+![Configure versioning: a delivery the policy refuses, listed disabled with the reason](images/versioning-policy-refused.png)
 
 ## Per-mode policy, remote, runner, deliveries and credentials
 

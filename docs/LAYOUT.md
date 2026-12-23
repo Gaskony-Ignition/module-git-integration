@@ -60,7 +60,7 @@ status set up, under **Pull request status** on Settings › Credentials (API ba
 credential with read-only Pull requests and Commit statuses/Checks on that one repository; optional,
 and Fetch, Pull and Push never use it). `ssh.github.com` (SSH over port 443) counts as github.com.
 
-![History on a project: commit graph, branches, tags and stashes, and a commit's detail](images/versioning-graph.png)
+![History on a project: the commit graph, with branches and tags in the sidebar](images/versioning-graph.png)
 
 ![Right-click on a commit: branch, tag, revert, cherry-pick, reset, copy SHA](images/versioning-graph-menu.png)
 

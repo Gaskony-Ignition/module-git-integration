@@ -53,7 +53,7 @@ Reset opens on Hard, which keeps what it replaces in a backup; Soft and Mixed ar
 **Advanced**. Every action shows the git command that does the same, with Copy, and the line above
 the graph shows the last one run. The sidebar charts the last 12 weeks of commits, a bar a day.
 
-![History: activity chart, last command, the commit graph and a commit's detail](docs/images/versioning-graph.png)
+![History: the commit graph, branches and tags](docs/images/versioning-graph.png)
 
 **File flow**, History's second view, has a row for each resource that differs anywhere: its
 version uncommitted, in the branch and on the remote, and the next step with its command.
@@ -74,7 +74,7 @@ and **Edit merged**, then **Finish merge**; **Abort merge** puts everything back
 builds Git_Practice: a small project with a made-up history and its own origin on the gateway, so
 Push and Pull need no credential. Its steps tick themselves off as git shows them done.
 
-![Help › Practice: the steps, the first two done](docs/images/versioning-practice.png)
+![Help › Practice: the steps, the first three done](docs/images/versioning-practice.png)
 
 **Projects** lists every project on the gateway, versioned or not, and how changes reach each.
 **Edit** opens its drawer; **Add from repository** clones a branch into a new project.
@@ -94,7 +94,7 @@ and **Create token on GitHub**.
 **Settings › Credentials** shows when each credential's token expires, what it may touch and
 which projects it can read or push, asked of the host on save, daily and on **Check**.
 
-![Settings › Credentials: expiry, scope and reach](docs/images/versioning-credentials.png)
+![Settings › Credentials: each credential and what it reaches](docs/images/versioning-credentials.png)
 
 **Settings › Git ignore** shows the whole data directory: a ticked row is versioned, an unticked
 one is greyed and says why (its own `.gitignore` line, an inherited rule, or its parent folder).
