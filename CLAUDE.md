@@ -105,6 +105,14 @@ No Vision client scope.
 - **Image snapshot walks the store tree** (`getImages` lists one level) **and import
   merges, never deletes**: the store is gateway-scoped, shared by every project.
 
+- **Two files, one code base: `-Ptarget2027` builds the Ignition 2027 file** (2027.2.0; only
+  `module.xml` differs). The code is compiled against the 8.3 SDK and must also link on 2027, which
+  removed `PersistentRecord`/SimpleORM (the legacy importer runs only if `LegacyStore.present()`),
+  `AuditRecordBuilder` (use `DefaultAuditRecord.newBuilder()`), `GlobalProps.getIdp()` and
+  `getTagConfigsAsync(List, boolean, boolean)` (2027's forms by reflection, only when the 8.3 method is
+  missing), and gives `req.getActor()` as `idp:<provider>:/usr:<name>`: name route users with `actor(req)`.
+  Check a change links on 2027 with the `regression2027` suite (`docs/TESTING.md`).
+
 ## Module packaging
 
 Module ID `com.operametrix.ignition.git`; version from `version.properties` plus a build

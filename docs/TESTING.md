@@ -672,6 +672,10 @@ Three phases run only with `--only`:
 | web | `test/regression/run.sh gitweb --rig oci --only web` |
 | scheduled | `test/regression/run.sh gitsched --rig oci --only scheduled` |
 | designer | `test/regression/run.sh gitdes --rig oci --only designer` |
+| regression2027 | `IGNITION=2027.2.0-beta4 test/regression/run.sh --local` |
+| web2027 | `IGNITION=2027.2.0-beta4 test/regression/run.sh --local --only web` |
+| refusal | `test/regression/run.sh --local --refusal` |
+| refusal2027 | `IGNITION=2027.2.0-beta4 test/regression/run.sh --local --refusal` |
 
 These are the release run: from the repository root, on a clean tree, with the signed
 `build/GitIntegration-<version>.modl` that the release builds. On a rig `run.sh` installs only a signed
@@ -680,3 +684,33 @@ file (the `rig modl` route: the file in `data/var/ignition/modl` and a `data/mod
 one. Each suite has its own rig name, so two of them never share or remove each other's gateway.
 Everyday runs without a signed file use `test/regression/docker.sh` (add `--only web` for the page),
 which builds and installs the unsigned module, or `test/regression/run.sh --local` with `--only <phase>`.
+
+### Ignition 2027
+
+Each release is two files from the same code: `GitIntegration-<version>.modl` for 8.3 (`./gradlew build`) and
+`GitIntegration-<version>-ignition2027.modl` for 2027 (`./gradlew build -Ptarget2027`, required version
+`2027.2.0`; the 8.3 file requires `8.3.0`, and the two differ only in that line of `module.xml`). A gateway
+refuses a module that requires another major version. Ignition 2027 is Inductive Automation's beta: these
+rows are tested on 2027.2.0-beta4 only.
+
+`IGNITION=<version>` picks the gateway for `run.sh` (8.3.10 unless given; `IMAGE` names another image of that
+version) and `--ignition <version>` does for `docker.sh`. A 2027 gateway gets the 2027 file and any other the
+8.3 file, by name (`build/*.modl` matches both): the signed one if `build/` has it, else the unsigned one
+(`--local` only). Before a gateway starts, `run.sh` reads `requiredIgnitionVersion` from the file's
+`module.xml` and stops (exit 2) if it is not the gateway's major. After a `--local` install it reads the
+module's row from the gateway's module list (`module-state.js`, the `/data/api/v1/modules` lists the Modules
+page shows on both versions) and stops (exit 6) unless it is `ACTIVE`.
+
+`regression2027` and `web2027` are `regression` and `web` on 2027.2.0-beta4 with the 2027 file, run with
+`--local` (a stock gateway container on this machine; the rigs have not run 2027). Sign-in, the
+commissioning screen (`commission.js`) and the Versioning page work on both versions unchanged. `scheduled`
+and `designer` have not been run on 2027.
+
+`refusal` and `refusal2027` install the other version's file (8.3.10 gets the 2027 file; 2027 the 8.3 one)
+and pass only if the module is not running and the gateway log says why
+(`Module "Git Integration" requires Ignition … and is not compatible with Ignition …`). They print the
+module list's row and the log lines.
+
+On 2027 the module skips the one-time import of pre-8.3 settings: 2027 has no pre-8.3 internal database
+store (no `PersistentRecord`, no SimpleORM), so there is nothing to import, and the importer cannot load
+there. The `scheduled` phase's import check covers 8.3 only.
