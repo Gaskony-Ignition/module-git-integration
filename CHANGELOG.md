@@ -20,6 +20,10 @@ upstream's; everything below is this fork.
   the gateway repository, Type the secret / Use a stored secret.
 - Reset… opens on Hard, which keeps what it replaces in a backup for 7 days; Soft and Mixed are behind
   Advanced.
+- Designer: labelled Pull, Push and Fetch buttons on the Commit tab (the History tab keeps Refresh);
+  the pull dialog is titled Pull and its button is Pull. Discard Changes says the changes are kept
+  for 7 days and offers Undo afterwards, through the page's own backup and Undo. The
+  `discardChanges` RPC changed, so a 4.12 Designer needs a 4.12 gateway and the reverse.
 
 ### Added
 - Configure versioning and the Changes tab start with a Set up versioning checklist: initialise,
@@ -29,12 +33,13 @@ upstream's; everything below is this fork.
   not only a line in a refusal.
 - A Switch button on every branch row (double-click still works).
 - docs/GETTING-STARTED.md and docs/EVERYDAY.md, for people new to git.
-
 - History's Show older commits draws 200 more, up to 500 (Load older commits, from the Gateway
   history tab).
 
 ### Removed
 - The Gateway history tab's grid search: History's search covers it.
+- The Designer's Checkout Commit (History row menu, Commit Detail) and its detached-HEAD result, with
+  the `checkoutCommit` RPC.
 
 ## [4.11.1] - 2026-12-23
 
