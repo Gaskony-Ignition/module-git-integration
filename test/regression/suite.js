@@ -1535,7 +1535,12 @@ async function conflictsSeparate() {
 const OTHER = 'regtest-op';
 let otherSession;
 async function secondUser() {
-  if (otherSession) return otherSession;
+  // A gateway restart (modes, scheduled) closes the session made before it: sign in again then.
+  if (otherSession) {
+    const alive = await apiAs(otherSession, 'GET', '/status').then((r) => r.status === 200, () => false);
+    if (alive) return otherSession;
+    otherSession = null;
+  }
   const f = `${DATA}/config/resources/core/ignition/user-source/default/users.json`;
   const users = JSON.parse(dexec(`cat ${f}`));
   if (!users.users.some((u) => u.username === OTHER)) {
