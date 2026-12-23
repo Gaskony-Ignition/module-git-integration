@@ -408,7 +408,9 @@ g update-ref refs/heads/${branch} "$p"`);
     for (const el of [root, ...root.querySelectorAll('*')]) {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      const scrolls = !(ok && el.matches(ok)) && /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
+      // The allowed box and what scrolls inside it (rows below its fold sit past the window).
+      if (ok && el.closest(ok)) continue;
+      const scrolls = /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
         && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
       const on = !r.width || !r.height || (r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight);
       if (scrolls || !on) {

@@ -190,6 +190,14 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
 fi
 . "$ST/env"
 
+# The web and designer phases make and remove their own records on the assumption of a gateway no
+# other phase has used (the gateway phases leave credentials and mode definitions behind).
+for alone in web designer; do
+  if [[ ",${ONLY}," == *",$alone,"* ]] && { [ "$ONLY" != "$alone" ] || [ -z "$fresh" ]; }; then
+    echo "The $alone phase runs alone, on a fresh gateway: run.sh ... --only $alone (or docker.sh --only $alone) without reusing a kept one." >&2
+    exit 2
+  fi
+done
 export GW_URL GW_PASS RIG_TOOL="$RIG" RIG_NAME="$NAME" RIG_RIG="${RIGNAME:-}" CONTAINER LOCAL \
   GIT_PORT=$PORT BR W_PW R_PW ONLY STATE_DIR="$ST" MODL_VERSION=$VER
 node "$HERE/suite.js"

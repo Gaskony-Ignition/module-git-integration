@@ -97,7 +97,9 @@ The rig slot and the servers are always released. `--keep` leaves both up, and
 `rig pass` at run time; the server passwords are made per run and kept in
 `~/.cache/rig/gitreg-<name>/` (0700) until the run ends.
 
-Three phases run only with `--only`:
+Three phases run only with `--only`. `web` and `designer` run alone, on a fresh gateway: `run.sh` refuses
+them with other phases or on a kept gateway, as the gateway phases leave credentials and mode
+definitions those phases would trip over. The three:
 
 - `web` clicks the real Versioning page with Playwright, at a 1366×640 viewport, and checks where
   each action lands (the commit, the file, the remote's branch, the stored record).
