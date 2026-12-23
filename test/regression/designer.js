@@ -1260,6 +1260,104 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       return pass(shown && shown.length && again && again.length, `combined=${r.status} ${r.text.slice(0, 120)} separate=${back.status} shown=${!!(shown && shown.length)} again=${!!(again && again.length)} labels=${JSON.stringify(labels)} windows=${JSON.stringify(windows().map((w) => w.title))}`);
     });
 
+    // ── Combined: a Designer's branch switch, create and delete act on the whole gateway repository,
+    // so they need the gateway's config write permission as well as the policy's (4.11.1). The
+    // suite's admin has the Administrator role; the write permission is pointed at a role nobody
+    // has, then put back.
+    const SECP = `${DATA}/config/resources/core/ignition/security-properties/config.json`;
+    let writeWas = null;
+    async function gatewayWriteRole(role) {
+      const j = JSON.parse(dexec(`cat ${SECP}`));
+      if (writeWas === null) writeWas = j.writePermissions;
+      j.writePermissions = role
+        ? { type: 'AnyOf', securityLevels: [{ name: 'Authenticated', children: [{ name: 'Roles', children: [{ name: role, children: [] }] }] }] }
+        : writeWas;
+      dexec(`echo ${Buffer.from(JSON.stringify(j, null, 2) + '\n').toString('base64')} | base64 -d > ${SECP}`);
+      await plat('POST', '/scan/config');
+      // The scan applies the record; as secondUser does in suite.js, give it a moment.
+      await sleep(5000);
+    }
+    const saidWrite = () => texts('').join(' ').replace(/\s+/g, ' ');
+    const closeErrors = () => windows().filter((w) => /error/i.test(w.title)).forEach((w) => closeWin(w.title));
+    let combInited = false;
+    async function toCombined() {
+      if ((await api('GET', '/status')).json.layout === 'combined') return true;
+      if (!(await api('GET', '/status')).json.initialized) {
+        combInited = true;
+        await api('POST', '/init', {});
+        await until(async () => ((await api('GET', '/status')).json.initialized ? true : null), 60000, 1000);
+      }
+      const r = await api('POST', '/layout', { layout: 'combined', restoreHistory: false });
+      return r.status === 200 && !!(await until(async () => ((await api('GET', '/status')).json.layout === 'combined' ? true : null), 60000, 1000));
+    }
+    await dz('Combined › Branch popup › local Checkout without the gateway\'s config write permission is refused, saying so, and moves nothing', async () => {
+      const comb = await toCombined();
+      await gatewayWriteRole('DzNobodyHasThis');
+      g(PL, 'branch -f dz-cw main');
+      const from = branchOf(PL);
+      await openBranches();
+      click(...centre(refreshButtons()[0]));
+      const it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
+      await rowMenu(BM, it.x, it.y, 'Checkout');
+      if (await waitWin('^Checkout Branch$', 5000).catch(() => null)) await answer('Checkout Branch', 'Yes');
+      const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
+      closeErrors();
+      return pass(comb && /Not done: in the Combined layout a branch switch/.test(said) && branchOf(PL) === from,
+        `combined=${comb} from=${from} now=${branchOf(PL)} said ${JSON.stringify(said.slice(0, 300))}`);
+    });
+    await dz('Combined › Branch popup › Create Branch without the gateway\'s config write permission is refused and creates nothing', async () => {
+      await openBranches();
+      await pressTip(BM, 'Create Branch...');
+      await waitWin('^Create New Branch$');
+      await typeInto('^Create New Branch$', '^JTextField ', 0, 'dz-cw-new');
+      await press('^Create New Branch$', 'Create');
+      const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
+      closeErrors();
+      return pass(/creating a branch/.test(said) && !branches().includes('dz-cw-new'), `branches=${branches().join(',')} said ${JSON.stringify(said.slice(0, 300))}`);
+    });
+    await dz('Combined › Branch popup › Delete without the gateway\'s config write permission is refused and keeps the branch', async () => {
+      await openBranches();
+      click(...centre(refreshButtons()[0]));
+      const it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
+      await rowMenu(BM, it.x, it.y, 'Delete');
+      await answer('Confirm Delete', 'Yes');
+      const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
+      closeErrors();
+      return pass(/deleting a branch/.test(said) && branches().includes('dz-cw'), `branches=${branches().join(',')} said ${JSON.stringify(said.slice(0, 300))}`);
+    });
+    await dz('Combined › with the gateway\'s config write permission, Checkout, Create Branch and Delete in the Branch popup act on the gateway repository', async () => {
+      await gatewayWriteRole(null);
+      const out = {};
+      try {
+        await openBranches();
+        click(...centre(refreshButtons()[0]));
+        let it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
+        await rowMenu(BM, it.x, it.y, 'Checkout');
+        if (await waitWin('^Checkout Branch$', 5000).catch(() => null)) await answer('Checkout Branch', 'Yes');
+        out.switched = !!(await until(async () => (cgit('.', 'rev-parse --abbrev-ref HEAD') === 'dz-cw' ? true : null), 30000, 1000));
+        await openBranches();
+        await pressTip(BM, 'Create Branch...');
+        await waitWin('^Create New Branch$');
+        await typeInto('^Create New Branch$', '^JTextField ', 0, 'dz-cw-made');
+        await press('^Create New Branch$', 'Create');
+        out.created = !!(await until(async () => (cgit('.', "for-each-ref --format='%(refname:short)' refs/heads").split('\n').includes('dz-cw-made') ? true : null), 30000, 1000));
+        cgit('.', 'checkout -q main');
+        await openBranches();
+        click(...centre(refreshButtons()[0]));
+        it = await waitFor(() => localItem(/^dz-cw-made/), 10000, 'dz-cw-made row');
+        await rowMenu(BM, it.x, it.y, 'Delete');
+        await answer('Confirm Delete', 'Yes');
+        out.deleted = !!(await until(async () => (!cgit('.', "for-each-ref --format='%(refname:short)' refs/heads").split('\n').includes('dz-cw-made') ? true : null), 30000, 1000));
+      } finally {
+        closeErrors();
+        if (cgit('.', 'rev-parse --abbrev-ref HEAD') !== 'main') cgit('.', 'checkout -q main');
+        cgit('.', 'branch -D dz-cw dz-cw-made 2>/dev/null || true');
+        await api('POST', '/layout', { layout: 'separate', restoreHistory: true, archiveLeftovers: true });
+        if (combInited) await api('POST', '/deinit', { removeRemote: true });
+      }
+      return pass(out.switched && out.created && out.deleted, JSON.stringify(out));
+    });
+
     // ── session 3: the practice project, its own repository and origin in either layout ────
     const PP = 'Git_Practice';
     const PO = 'git-practice/origin.git';

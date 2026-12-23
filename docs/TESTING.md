@@ -40,14 +40,17 @@ test/regression/docker.sh                    # sep1 … sync
 test/regression/docker.sh --only web         # the Versioning page, clicked
 ```
 
-`docker.sh` builds three images once, each labelled with its Dockerfile's hash so an edited
-Dockerfile rebuilds it (`--rebuild` forces all three): `gitreg-gateway` (Ignition 8.3.10 with git),
-`gitreg-gitserver` (the TLS git servers' tools) and `gitreg-runner` (Node, Playwright's Chromium,
-the docker CLI, JDK 17, curl, unzip, ssh-keygen). With no `.modl` in `build/` it builds the module
-unsigned (`./gradlew build -Punsigned`) in the runner. Then it runs `run.sh --local` in the runner,
-on the host network with the Docker socket: a throwaway gateway on port 8097 started with
-`-Dignition.allowunsignedmodules=true`, which `commission.js` trusts through the commissioning screen
-(Trust Unsigned Module, then the licence). `--only` and `--keep` pass through to `run.sh`.
+`docker.sh` builds three images, each labelled with its Dockerfile's hash so an edited Dockerfile
+rebuilds it (`--rebuild` forces all three): `gitreg-gateway` (Ignition 8.3.10 with git),
+`gitreg-gitserver` (the TLS git servers' tools) and `gitreg-runner` (Node, Playwright 1.63.0's
+Chromium, the docker CLI, JDK 17, curl, unzip, ssh-keygen). It builds the module afresh, unsigned
+(`./gradlew build -Punsigned`), in the runner every time; `--modl <file>` tests that file instead.
+Then it runs `run.sh --local` in the runner as the calling user, on the host network with the
+Docker socket: a throwaway gateway `gitreg-docker` on a free port (so it never meets
+`run.sh --local`'s own `gitreg-local` on 8097), started with `-Dignition.allowunsignedmodules=true`,
+which `commission.js` trusts through the commissioning screen (Trust Unsigned Module, then the
+licence). `--only` and `--keep` pass through to `run.sh`. Mounting the Docker socket gives the runner
+root on the host: run it on a machine where that is acceptable, as for any Docker-in-Docker test.
 
 With the rig tool and a signed build:
 
@@ -223,11 +226,13 @@ Three phases run only with `--only`:
 | POST /config-match-remote refuses other uncommitted files at the same count | gateway | `test/regression/suite.js` "Match remote refuses when the uncommitted files differ from its list, even at the same count, and discards nothing" | regression |
 | POST /config-match-remote refuses after the remote moved | gateway | `test/regression/suite.js` "Match remote refuses when the remote moved after its list was shown, and leaves the branch where it was" | regression |
 | POST /config-match-remote: each user's list is their own | gateway | `test/regression/suite.js` "Match remote: another user's list does not stand in for this user's (a file they never saw is not discarded)" | regression |
+| POST /config-match-remote: each list has its own id, used once; two sessions of one user confirm only their own | gateway | `test/regression/suite.js` "Match remote: two sessions of the same user each confirm their own list (a file only the second saw is not discarded by the first's confirm), and a refused list cannot be confirmed again" | regression |
+| BranchProtection under the repository lock: a branch never asked about is held, not committed onto, and nothing waits (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/BranchProtectionTest.java` aBranchNeverAskedAboutIsHeldUnderTheLockWithoutWaiting | unit |
 | POST /config-match-remote refused with Reset and undo off | gateway | `test/regression/suite.js` "Match remote is refused while the \"Reset and undo\" policy is off, and the local commit stays" | regression |
 | POST /config-pull asks the host about branch protection outside the repository lock | gateway | `test/regression/suite.js` "Pull asks the host whether the branch is protected before taking the repository lock: a slow first answer does not hold up other config work" | regression |
 | Match remote under the Reset and undo field (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/PolicyGateTest.java` matchRemoteFollowsResetAndUndo | unit |
 | Force delete keeps a backup ref; a merged, pushed delete keeps none (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/BranchHygieneTest.java` unpushedBranchIsRefusedWithCountThenForced, mergedAndPushedDeleteKeepsNoBackup | unit |
-| Designer branch switch or commit checkout in Combined needs the gateway's config write permission (the permission rule alone; the RPC path needs the real Designer) | designer | `gateway/src/test/java/com/operametrix/ignition/git/GatewayWriteTest.java` | unit |
+| Designer branch switch, create and delete in Combined need the gateway's config write permission (uncovered: unit only until the designer checks run) | designer | `gateway/src/test/java/com/operametrix/ignition/git/GatewayWriteTest.java`; not yet run: `test/regression/designer.js` "Combined › Branch popup › local Checkout without the gateway's config write permission is refused, saying so, and moves nothing", "Combined › Branch popup › Create Branch without the gateway's config write permission is refused and creates nothing", "Combined › Branch popup › Delete without the gateway's config write permission is refused and keeps the branch", "Combined › with the gateway's config write permission, Checkout, Create Branch and Delete in the Branch popup act on the gateway repository" | unit |
 | POST /branch-prs-settings | gateway | `test/regression/suite.js` "Fetch reports a deleted checked-out branch as information; pull request state says why it is off" | regression |
 | POST /config-join | gateway | `test/regression/suite.js` "Delete versioning keeps the remote; a new repository joins the remote history" | regression |
 | POST /project-add-peek | gateway | `test/regression/suite.js` "read a repository: branches and a project name from its title" | regression |

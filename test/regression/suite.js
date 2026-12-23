@@ -2696,7 +2696,7 @@ async function sync() {
   // Match remote as the page does it: list, then confirm with the list's head.
   const matchRemote = async () => {
     const pv = await api('POST', '/config-match-remote', { confirm: false });
-    return api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    return api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
   };
   const waitHead = async (before, ms = 40000) => until(async () => { const t = await topCommit(); return t && t.hash !== before.hash ? t : null; }, ms);
   await setPolicy({});
@@ -2758,6 +2758,8 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
       srv(`rm -f ${D}/hold-api`);
       await api('POST', '/branch-prs-settings', { provider: 'github', apiBase: '', credentialId: 0 });
       await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+      // What this check made on the git server goes too: the GitHub-shaped path and the branch.
+      srv(`rm -f ${D}/dev/web && git -C ${D}/dev/gateway.git branch -D ${B} >/dev/null 2>&1 || true`);
     }
     return pass(ok(rem0) && ok(prs) && held && ok(st) && waited < 1500,
       `remote ${rem0.status} prs ${prs.status} ${prs.text.slice(0, 100)} held=${held} status took ${waited} ms; pull ${p && p.status} ${p && p.text.slice(0, 100)}`);
@@ -2774,7 +2776,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const before = heads();
     const stillAhead = (await rem()).ahead;
     const noHead = await api('POST', '/config-match-remote', { confirm: true });
-    const m = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    const m = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const after = heads();
     const r = await rem();
     return pass(ok(pv) && noHead.status >= 400 && pv.json.ahead === 1 && (pv.json.commits || []).length === 1 && pv.json.sameContents === false && stillAhead === 1
@@ -2786,15 +2788,15 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const pv = await api('POST', '/config-match-remote', { confirm: false });
     await holidayNow('2026-12-23T00:00:00Z');
     await waitHead(await topCommit(), 40000);
-    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const again = await matchRemote();
     return pass(late.status >= 400 && /changed since|again/i.test(late.text) && ok(again), `late ${late.status} ${late.text.slice(0, 160)} again ${again.status}`);
   });
   // Uncommitted files for Match remote to discard: written past the auto-commit, which the hold keeps off them.
-  // The hold lasts 45 s (COMMIT_HOLD_MS); a check after these waits it out, or its change is never committed.
-  let heldAt = 0;
-  const hold = async () => { heldAt = Date.now(); await api('POST', '/commit-hold', { repo: 'config' }); };
-  const holdLapsed = () => sleep(Math.max(0, heldAt + 46000 - Date.now()));
+  // The hold lasts 45 s (COMMIT_HOLD_MS); a check after these waits until GET /remote says it is over,
+  // or its change is never committed.
+  const hold = () => api('POST', '/commit-hold', { repo: 'config' });
+  const holdLapsed = () => until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
   const dirty = async (name, text) => { await hold(); writeIn(`config/${name}`, text); };
   const backups = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-match-remote/.test(r));
   await check('Match remote with uncommitted changes: lists them, keeps the old HEAD and the files in a backup ref, then discards them', async () => {
@@ -2804,7 +2806,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const before = backups();
     const head = cgit('.', 'rev-parse HEAD');
     const pv = await api('POST', '/config-match-remote', { confirm: false });
-    const m = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    const m = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const made = backups().filter((r) => !before.includes(r));
     const b = made[0] || 'none';
     const parent = made.length ? cgit('.', `rev-parse ${b}^`) : '';
@@ -2821,7 +2823,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const pv = await api('POST', '/config-match-remote', { confirm: false });
     dexec(`rm -f ${DATA}/config/zz-shown-${T2}.txt`);
     await dirty(`zz-unseen-${T2}.txt`, 'unseen\n');
-    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const kept = fileIn(`config/zz-unseen-${T2}.txt`).trim() === 'unseen';
     dexec(`rm -f ${DATA}/config/zz-unseen-${T2}.txt`);
     return pass(pv.json.uncommitted === 1 && late.status >= 400 && /uncommitted changes differ/.test(late.text) && kept,
@@ -2832,7 +2834,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const head = cgit('.', 'rev-parse HEAD');
     // A plain remote commit: asColleague would leave the host's protection on for the checks after.
     remoteCommit('dev', 'gateway', `echo moved-${Date.now()} > config/regtest-moved.txt && git add -A && git commit -qm "remote moved"`);
-    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const after = cgit('.', 'rev-parse HEAD');
     const again = await matchRemote();
     return pass(ok(pv) && late.status >= 400 && /moved since the list was shown/.test(late.text) && after === head && ok(again),
@@ -2845,11 +2847,32 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const mine = await api('POST', '/config-match-remote', { confirm: false });
     await dirty(`zz-theirs-${T2}.txt`, 'theirs\n');
     const theirs = await apiAs(other, 'POST', '/config-match-remote', { confirm: false });
-    const late = await api('POST', '/config-match-remote', { confirm: true, head: mine.json.head });
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: mine.json.head, previewId: mine.json.previewId });
     const kept = fileIn(`config/zz-theirs-${T2}.txt`).trim() === 'theirs';
     dexec(`rm -f ${DATA}/config/zz-theirs-${T2}.txt`);
     return pass(mine.json.uncommitted === 0 && theirs.json.uncommitted === 1 && late.status >= 400 && kept,
       `mine ${mine.json.uncommitted} theirs ${theirs.json.uncommitted} confirm ${late.status} ${late.text.slice(0, 160)} kept=${kept}`);
+  });
+  await check('Match remote: two sessions of the same user each confirm their own list (a file only the second saw is not discarded by the first\'s confirm), and a refused list cannot be confirmed again', async () => {
+    const tab2 = await session('admin', E.GW_PASS);
+    const T2 = Date.now();
+    await hold();
+    const first = await api('POST', '/config-match-remote', { confirm: false });
+    await dirty(`zz-tab2-${T2}.txt`, 'tab two\n');
+    const second = await apiAs(tab2, 'POST', '/config-match-remote', { confirm: false });
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: first.json.head, previewId: first.json.previewId });
+    const kept = fileIn(`config/zz-tab2-${T2}.txt`).trim() === 'tab two';
+    // The refused list is gone: the same id again is not taken.
+    const again = await api('POST', '/config-match-remote', { confirm: true, head: first.json.head, previewId: first.json.previewId });
+    // Without an id, nothing is confirmed.
+    const none = await api('POST', '/config-match-remote', { confirm: true, head: second.json.head });
+    const keptStill = fileIn(`config/zz-tab2-${T2}.txt`).trim() === 'tab two';
+    dexec(`rm -f ${DATA}/config/zz-tab2-${T2}.txt`);
+    await tab2.ctx.close();
+    return pass(first.json.uncommitted === 0 && second.json.uncommitted === 1 && first.json.previewId && second.json.previewId
+      && first.json.previewId !== second.json.previewId && late.status >= 400 && /uncommitted changes differ/.test(late.text) && kept
+      && again.status >= 400 && /Open Match remote again/.test(again.text) && none.status >= 400 && keptStill,
+    `first ${first.json.uncommitted} second ${second.json.uncommitted} ids ${first.json.previewId}/${second.json.previewId}; confirm ${late.status} ${late.text.slice(0, 120)} kept=${kept}; again ${again.status} ${again.text.slice(0, 80)}; no id ${none.status}; kept=${keptStill}`);
   });
   await check('Match remote is refused while the "Reset and undo" policy is off, and the local commit stays', async () => {
     await holdLapsed();
@@ -2857,7 +2880,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const head = cgit('.', 'rev-parse HEAD');
     const pv = await api('POST', '/config-match-remote', { confirm: false });
     await setPolicy({ resetUndo: false });
-    const off = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    const off = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const after = cgit('.', 'rev-parse HEAD');
     // Saving the policy is itself a config commit, so the branch moves on; the local commit is still in it.
     const kept = cgit('.', `merge-base --is-ancestor ${head} HEAD && echo y || echo n`) === 'y';

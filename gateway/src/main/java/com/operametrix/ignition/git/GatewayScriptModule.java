@@ -106,29 +106,50 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     }
 
     /**
-     * Combined layout: moving the gateway repository to another branch or commit changes every
-     * project and the gateway's config, so a Designer user needs the gateway's config write
-     * permission (Security › General) as well as the policy's Branch switch (Nigel, 22/12/2026).
-     * A gateway route has already required it.
+     * Combined layout: a branch switch, create or delete from the Designer acts on the gateway
+     * repository, which holds every project and the gateway's config, so the Designer user needs
+     * the gateway's config write permission (Security › General) as well as the policy's branch
+     * changes (Nigel, 22/12/2026; create and delete by the lead's review, 23/12/2026). A gateway
+     * route has already required it.
      */
     private void requireGatewayWrite(String what) {
         RpcContext rpc = designerRpc();
         if (rpc == null) {
             return;
         }
-        Object user = rpc.session().getAttribute(ClientReqSession.SESSION_USER);
-        com.google.common.collect.ImmutableCollection<SecurityLevelConfig> levels =
-                user instanceof AuthenticatedUser a ? SecurityContext.fromAuthenticatedUser(a).getSecurityLevels()
-                        : com.google.common.collect.ImmutableSet.of();
         PermissionsConfig write = context.getSystemPropertiesManager()
                 .getPropertyValue(GatewaySystemProperties.WritePermissions);
-        refuseWithoutWrite(write, levels, caller(null), what);
+        refuseWithoutWrite(write, levelsOf(rpc.session().getAttribute(ClientReqSession.SESSION_USER)),
+                caller(null), what);
+    }
+
+    /**
+     * The security levels of a Designer session's user. On 8.3 the session's {@code authUser}
+     * attribute is a {@link ClientReqSession.User} (the gateway's own RPC routes cast it so);
+     * an {@link AuthenticatedUser} is read too. Null when neither: the caller logs that and refuses
+     * with that reason rather than as if the user lacked the permission.
+     */
+    static com.google.common.collect.ImmutableCollection<SecurityLevelConfig> levelsOf(Object user) {
+        if (user instanceof ClientReqSession.User u) {
+            return u.getSecurityLevels();
+        }
+        if (user instanceof AuthenticatedUser a) {
+            return SecurityContext.fromAuthenticatedUser(a).getSecurityLevels();
+        }
+        return null;
     }
 
     /** Throws unless {@code levels} meet the gateway's config write permission. */
     static void refuseWithoutWrite(PermissionsConfig write,
                                    com.google.common.collect.ImmutableCollection<SecurityLevelConfig> levels,
                                    String user, String what) {
+        if (levels == null) {
+            LoggerEx.newBuilder().build(GatewayScriptModule.class).warnf("Combined %s from the Designer refused: the session of %s carries no user this module"
+                    + " can read security levels from.", what, user);
+            throw new SecurityException("Not done: in the Combined layout " + what + " needs the gateway's config"
+                    + " write permission, and this Designer session's user (" + user + ") could not be read."
+                    + " The gateway log has the detail.");
+        }
         if (write == null || !write.isAuthorized(levels)) {
             throw new SecurityException("Not done: in the Combined layout " + what + " moves the whole gateway"
                     + " repository (every project and the gateway's config), which needs the gateway's config"
@@ -1112,7 +1133,13 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     protected boolean createBranchImpl(String projectName, String branchName) throws Exception {
         projectName = project(projectName);
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
-        return GitManager.createBranch(root(projectName), branchName);
+        RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        if (repo.scoped()) {
+            requireGatewayWrite("creating a branch");
+        }
+        synchronized (GitManager.lockFor(repo)) {
+            return GitManager.createBranch(root(projectName), branchName);
+        }
     }
 
     @Override
@@ -1152,8 +1179,15 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     protected String deleteBranchImpl(String projectName, String branchName, boolean force) throws Exception {
         projectName = project(projectName);
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
-        BranchHygiene.Result r = GitManager.deleteBranch(root(projectName), branchName, force,
-                protectedBranches(projectName));
+        RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        if (repo.scoped()) {
+            requireGatewayWrite("deleting a branch");
+        }
+        BranchHygiene.Result r;
+        // A forced delete writes and prunes backup refs: under the repository's lock, as the page's.
+        synchronized (GitManager.lockFor(repo)) {
+            r = GitManager.deleteBranch(root(projectName), branchName, force, protectedBranches(projectName));
+        }
         return r.ok() ? "" : BranchDeleteResult.encode(r.kind(), r.count(), r.message());
     }
 
@@ -1177,14 +1211,20 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     protected Dataset cleanupBranchesImpl(String projectName, List<String> branchNames) throws Exception {
         projectName = project(projectName);
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
+        RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        if (repo.scoped()) {
+            requireGatewayWrite("deleting branches");
+        }
         DatasetBuilder builder = new DatasetBuilder();
         builder.colNames(List.of("branch", "ok", "reason"));
         builder.colTypes(List.of(String.class, Boolean.class, String.class));
         Map<String, String> guarded = protectedBranches(projectName);
         for (String name : branchNames) {
             try {
-                BranchHygiene.Result r = GitManager.deleteBranch(root(projectName), name, false,
-                        guarded);
+                BranchHygiene.Result r;
+                synchronized (GitManager.lockFor(repo)) {
+                    r = GitManager.deleteBranch(root(projectName), name, false, guarded);
+                }
                 builder.addRow(name, r.ok(), r.ok() ? "" : r.message());
             } catch (Exception e) {
                 builder.addRow(name, false, String.valueOf(e.getMessage()));

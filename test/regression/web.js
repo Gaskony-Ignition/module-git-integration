@@ -444,7 +444,7 @@ g update-ref refs/heads/${branch} "$p"`);
     const r = await remote();
     if (r.unrelated) {
       const p = await api('POST', '/config-match-remote', { confirm: false });
-      await api('POST', '/config-match-remote', { confirm: true, head: p.json.head });
+      await api('POST', '/config-match-remote', { confirm: true, head: p.json.head, previewId: p.json.previewId });
     } else if (r.behind > 0) {
       await api('POST', '/config-pull', {});
     }
@@ -791,7 +791,6 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await api('POST', '/config-fetch', {});
       // Past the auto-commit, which the hold keeps off the file.
       await api('POST', '/commit-hold', { repo: 'config' });
-      const heldAt = Date.now();
       const f = `config/zz-web-mdirty-${RUN}.txt`;
       dexec(`echo unsaved > ${DATA}/${f} && chown 2003:2003 ${DATA}/${f}`);
       const refs = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-match-remote$/.test(r));
@@ -804,7 +803,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const made = refs().filter((r) => !before.includes(r));
       const kept = made.length === 1 ? cgit('.', `show ${made[0]}:${f}`) : '';
       // The 45 s hold outlasts this check: the next one needs the auto-commit back.
-      await sleep(Math.max(0, heldAt + 46000 - Date.now()));
+      await until(async () => (await remote()).holdMs === 0, 60000, 1000);
       return pass(named && got && !onDisk(f) && kept === 'unsaved',
         `named=${named} head=${head()} want ${tip} gone=${!onDisk(f)} backup=${made} kept="${kept}" ${await toastText()}`);
     });
