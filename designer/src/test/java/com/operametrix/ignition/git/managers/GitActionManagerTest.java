@@ -6,6 +6,7 @@ import com.operametrix.ignition.git.DesignerHook;
 import com.operametrix.ignition.git.DiffViewerPopup;
 import com.operametrix.ignition.git.Edt;
 import com.operametrix.ignition.git.HistoryPanel;
+import com.operametrix.ignition.git.PullPopup;
 import com.operametrix.ignition.git.StartedHook;
 import com.inductiveautomation.ignition.common.Dataset;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
@@ -189,26 +190,48 @@ class GitActionManagerTest {
     }
 
     @Test
-    void pushWithOneRemotePushesToItWithoutAPopup() throws Exception {
+    void pushFromTheCommitPanelWithOneRemotePushesToItWithoutAPopup() throws Exception {
         doReturn(ds(new String[] {"name", "url"}, new Object[] {"upstream", "https://example.com/r.git"}))
                 .when(fx.rpc).listRemotes(PROJECT);
         doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
         ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
-        verify(historyPanel).setOnPushRequested(c.capture());
+        verify(commitPanel).setOnPushRequested(c.capture());
         Edt.run(() -> c.getValue().run());
         verify(hook, timeout(10_000)).refreshHistoryPanel();
         verify(fx.rpc).push(PROJECT, USER, "upstream", false, false, false);
     }
 
     @Test
-    void fetchWhenRemotesCannotBeReadFallsBackToOrigin() throws Exception {
+    void fetchFromTheCommitPanelWhenRemotesCannotBeReadFallsBackToOrigin() throws Exception {
         doThrow(new Exception("down")).when(fx.rpc).listRemotes(PROJECT);
         doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
         ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
-        verify(historyPanel).setOnFetchRequested(c.capture());
+        verify(commitPanel).setOnFetchRequested(c.capture());
         Edt.run(() -> c.getValue().run());
         verify(hook, timeout(10_000)).refreshHistoryPanel();
         verify(fx.rpc).fetch(PROJECT, USER, "origin");
+    }
+
+    @Test
+    void pullFromTheCommitPanelOpensThePullPopupWithTheRemotes() throws Exception {
+        doReturn(ds(new String[] {"name", "url"}, new Object[] {"origin", "https://example.com/r.git"},
+                new Object[] {"prod", "https://example.com/p.git"})).when(fx.rpc).listRemotes(PROJECT);
+        // The popup already open (a JDialog cannot be built headless): Pull shows it again, refilled.
+        PullPopup popup = mock(PullPopup.class);
+        java.lang.reflect.Field f = GitActionManager.class.getDeclaredField("pullPopup");
+        f.setAccessible(true);
+        f.set(null, popup);
+        try {
+            ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
+            verify(commitPanel).setOnPullRequested(c.capture());
+            Edt.run(() -> c.getValue().run());
+            verify(popup).setRemotes(List.of("origin", "prod"));
+            verify(popup).resetCheckboxes();
+            verify(popup).setVisible(true);
+            assertThat(fx.calls("pull")).as("nothing pulled before Pull in the popup").isZero();
+        } finally {
+            f.set(null, null);
+        }
     }
 
     // ---------------------------------------------------------------- diffs and remotes

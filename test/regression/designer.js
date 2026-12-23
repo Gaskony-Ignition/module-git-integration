@@ -894,14 +894,33 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     });
     closeWin('Manage Remotes');
 
-    await dz('History › Push (one remote) pushes the branch, as the remote\'s saved credential', async () => {
+    await dz('Commit panel › Pull, Push and Fetch are labelled buttons there, and History has none of them', async () => {
+      await dockTab('Commit');
+      const labelled = ['Pull', 'Push', 'Fetch'].filter((b) => find(MAIN(), '^JButton ', exact(b)).some((c) => c.showing && c.w > 0));
       await dockTab('History');
+      await waitFor(() => find(MAIN(), 'JButton', '', '^Refresh$').some((c) => c.showing), 10000, 'History showing');
+      const onHistory = find(MAIN(), 'AbstractButton', '', '^(Pull|Push|Fetch)$').filter((c) => c.showing).length;
+      return pass(labelled.length === 3 && onHistory === 0, `labelled=${labelled} history icons=${onHistory}`);
+    });
+
+    await dz('Commit panel › Push (one remote) pushes the branch, as the remote\'s saved credential', async () => {
+      await dockTab('Commit');
       const n = logLines().length;
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await press(MAIN(), 'Push', { cls: '^JButton ' });
       const pushed = await until(async () => (tip('dev', RL, 'main') === headOf(PL) ? true : null), 30000, 1000);
       const lines = newLog(n);
       return pass(pushed && lines.some((l) => new RegExp(`-dev writer POST /${RL}.git/git-receive-pack 200$`).test(l)),
         `remote=${tip('dev', RL, 'main').slice(0, 7)} local=${headOf(PL).slice(0, 7)} log=${lines.join(' | ').slice(0, 300)}`);
+    });
+
+    await dz('Commit panel › Fetch (one remote) brings the remote branch in without asking which, and changes no files', async () => {
+      const remote = remoteCommit('dev', RL, 'echo one > dz-fetch-one.txt && git add dz-fetch-one.txt && git commit -qm "dz fetch one"').split('\n').pop();
+      const head = headOf(PL);
+      await dockTab('Commit');
+      await press(MAIN(), 'Fetch', { cls: '^JButton ' });
+      const done = await until(async () => (gq(PL, 'rev-parse refs/remotes/origin/main') === remote ? true : null), 30000, 1000);
+      return pass(done && !hasWin('^Fetch$') && headOf(PL) === head && !exists(PL, 'dz-fetch-one.txt'),
+        `origin/main=${gq(PL, 'rev-parse refs/remotes/origin/main').slice(0, 7)} remote=${remote.slice(0, 7)} popup=${!!hasWin('^Fetch$')}`);
     });
 
     // A second remote, so Push and Fetch ask which one.
@@ -911,8 +930,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       closeWin('Manage Remotes');
     }
     await dz('Push popup › Cancel pushes nothing', async () => {
-      await dockTab('History');
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Push', { cls: '^JButton ' });
       await waitWin('^Push$');
       const cb = combos('^Push$')[0];
       await press('^Push$', 'Cancel');
@@ -921,7 +940,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     });
 
     await dz('Push popup › Push sends the branch to the remote picked', async () => {
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Push', { cls: '^JButton ' });
       await waitWin('^Push$');
       await choose('^Push$', 0, '^prod$');
       await press('^Push$', 'Push');
@@ -932,7 +952,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     let fetched;
     await dz('Fetch popup › Cancel fetches nothing', async () => {
       fetched = remoteCommit('dev', RL, 'echo fetched > dz-fetched.txt && git add dz-fetched.txt && git commit -qm "dz remote commit"').split('\n').pop();
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Fetch$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Fetch', { cls: '^JButton ' });
       await waitWin('^Fetch$');
       await press('^Fetch$', 'Cancel');
       await sleep(3000);
@@ -941,7 +962,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
 
     await dz('Fetch popup › Fetch brings the remote branch in and changes no files', async () => {
       const head = headOf(PL);
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Fetch$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Fetch', { cls: '^JButton ' });
       await waitWin('^Fetch$');
       await choose('^Fetch$', 0, '^origin$');
       await press('^Fetch$', 'Fetch');
@@ -951,8 +973,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
 
     const PS = '^Pull Settings$';
     const openPull = async () => {
-      await dockTab('History');
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Pull$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Pull', { cls: '^JButton ' });
       await waitWin(PS);
     };
     await dz('Pull popup › Cancel pulls nothing', async () => {
@@ -1274,7 +1296,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await openProject(PP);
     }
     // Edits the Main view's title as a save would, commits it from the Commit panel and pushes it
-    // from History; the commit and the origin's main, '' when either did not happen.
+    // from there too; the commit and the origin's main, '' when either did not happen.
     async function practiceCommitPush(title, message) {
       const view = fileOf(PP, VIEW);
       writeFile(PP, VIEW, view.replace(/"text": "[^"]*station[^"]*"/, `"text": "${title}"`));
@@ -1288,8 +1310,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await press(MAIN(), 'Commit', { cls: '^JButton ' });
       const c = await until(async () => (headOf(PP) !== before ? headOf(PP) : null), 30000, 1000);
       if (!c) return { c: '', origin: '' };
-      await dockTab('History');
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await press(MAIN(), 'Push', { cls: '^JButton ' });
       const origin = await until(async () => (cgit(PO, 'rev-parse main') === c ? c : null), 30000, 1000);
       return { c, origin: origin || '' };
     }
@@ -1300,7 +1321,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       return pass(bar === 'main' && !configure, `bar=${bar} configure=${configure}`);
     });
 
-    await dz('Practice › Commit from the Commit panel, then History › Push sends main to its own origin with no credential', async () => {
+    await dz('Practice › Commit from the Commit panel, then Push sends main to its own origin with no credential', async () => {
       const { c, origin } = await practiceCommitPush('Designer pump station', 'dz practice');
       const meta = c ? gq(PP, `log -1 --format='%an|%s' ${c}`) : '';
       const files = c ? gq(PP, `show --name-only --format= ${c}`) : '';

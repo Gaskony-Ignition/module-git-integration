@@ -1,6 +1,5 @@
 package com.operametrix.ignition.git;
 
-import com.operametrix.ignition.git.utils.IconUtils;
 import com.inductiveautomation.ignition.client.icons.VectorIcons;
 import com.inductiveautomation.ignition.common.Dataset;
 
@@ -40,9 +39,6 @@ public class HistoryPanel extends JPanel {
     private final JLabel statusLabel;
     private final List<CommitNode> nodes = new ArrayList<>();
 
-    private Runnable onPushRequested;
-    private Runnable onFetchRequested;
-    private Runnable onPullRequested;
     private Runnable onRefreshRequested;
     private Runnable onLoadMore;
     private Consumer<CommitNode> onCommitSelected;
@@ -53,25 +49,11 @@ public class HistoryPanel extends JPanel {
         setLayout(new BorderLayout(0, 4));
         setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
 
-        // Top toolbar: Refresh, Push, Fetch, Pull
+        // Top toolbar: Refresh. Pull, Push and Fetch are labelled buttons on the Commit tab, so
+        // there is one place for them rather than a second set of unlabelled icons here.
         JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
         toolbar.add(createToolbarButton(VectorIcons.get("refresh"), "Refresh", () -> {
             if (onRefreshRequested != null) onRefreshRequested.run();
-        }));
-        JButton pushButton = createToolbarButton(IconUtils.getIcon("/com/operametrix/ignition/git/icons/ic_push.svg"), "Push", () -> {
-            if (onPushRequested != null) onPushRequested.run();
-        });
-        toolbar.add(pushButton);
-        // Disabled, not hidden, when the gateway's Git policy turns pushing off; the tooltip says why.
-        PolicyRefusals.onChange(() -> {
-            pushButton.setEnabled(PolicyRefusals.reason("PUSH") == null);
-            pushButton.setToolTipText(PolicyRefusals.label("Push", "PUSH"));
-        });
-        toolbar.add(createToolbarButton(IconUtils.getIcon("/com/operametrix/ignition/git/icons/ic_fetch.svg"), "Fetch", () -> {
-            if (onFetchRequested != null) onFetchRequested.run();
-        }));
-        toolbar.add(createToolbarButton(IconUtils.getIcon("/com/operametrix/ignition/git/icons/ic_pull.svg"), "Pull", () -> {
-            if (onPullRequested != null) onPullRequested.run();
         }));
         add(toolbar, BorderLayout.NORTH);
 
@@ -399,18 +381,6 @@ public class HistoryPanel extends JPanel {
     }
 
     // --- Callback setters ---
-
-    public void setOnPushRequested(Runnable onPushRequested) {
-        this.onPushRequested = onPushRequested;
-    }
-
-    public void setOnFetchRequested(Runnable onFetchRequested) {
-        this.onFetchRequested = onFetchRequested;
-    }
-
-    public void setOnPullRequested(Runnable onPullRequested) {
-        this.onPullRequested = onPullRequested;
-    }
 
     public void setOnRefreshRequested(Runnable onRefreshRequested) {
         this.onRefreshRequested = onRefreshRequested;

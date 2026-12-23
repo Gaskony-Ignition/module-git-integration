@@ -1,6 +1,7 @@
 package com.operametrix.ignition.git;
 
 import com.operametrix.ignition.git.components.SelectAllHeader;
+import com.operametrix.ignition.git.utils.IconUtils;
 import com.inductiveautomation.ignition.client.icons.VectorIcons;
 import com.inductiveautomation.ignition.common.Dataset;
 
@@ -25,6 +26,9 @@ public class CommitPanel extends JPanel {
     private final JLabel changesCountLabel;
 
     private Runnable onRefreshRequested;
+    private Runnable onPullRequested;
+    private Runnable onPushRequested;
+    private Runnable onFetchRequested;
     private Runnable onSnapshotTagsRequested;
     private Runnable onSnapshotThemesRequested;
     private Runnable onSnapshotImagesRequested;
@@ -44,6 +48,26 @@ public class CommitPanel extends JPanel {
     public CommitPanel() {
         setLayout(new BorderLayout(0, 4));
         setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+
+        // Pull, Push and Fetch as labelled buttons, here beside Commit: someone new to git should
+        // not have to know which unlabelled icon on another tab sends their work.
+        JPanel syncRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        syncRow.add(createSyncButton("Pull", "ic_pull.svg",
+                "Bring in the remote's new commits and load them into this project",
+                () -> { if (onPullRequested != null) onPullRequested.run(); }));
+        JButton pushButton = createSyncButton("Push", "ic_push.svg",
+                "Send this branch's commits to the remote",
+                () -> { if (onPushRequested != null) onPushRequested.run(); });
+        syncRow.add(pushButton);
+        syncRow.add(createSyncButton("Fetch", "ic_fetch.svg",
+                "Look at what the remote has, without changing any file here",
+                () -> { if (onFetchRequested != null) onFetchRequested.run(); }));
+        // Disabled with the reason, not hidden, when the gateway's Git policy turns pushing off.
+        PolicyRefusals.onChange(() -> {
+            pushButton.setText(PolicyRefusals.label("Push", "PUSH"));
+            pushButton.setEnabled(PolicyRefusals.reason("PUSH") == null);
+        });
+        add(syncRow, BorderLayout.NORTH);
 
         // Center: commit section + changes table
         JPanel centerPanel = new JPanel(new BorderLayout(0, 4));
@@ -321,6 +345,26 @@ public class CommitPanel extends JPanel {
 
     public void setOnSnapshotImagesRequested(Runnable r) {
         this.onSnapshotImagesRequested = r;
+    }
+
+    public void setOnPullRequested(Runnable r) {
+        this.onPullRequested = r;
+    }
+
+    public void setOnPushRequested(Runnable r) {
+        this.onPushRequested = r;
+    }
+
+    public void setOnFetchRequested(Runnable r) {
+        this.onFetchRequested = r;
+    }
+
+    private static JButton createSyncButton(String label, String icon, String tooltip, Runnable action) {
+        JButton b = new JButton(label, IconUtils.getIcon("/com/operametrix/ignition/git/icons/" + icon));
+        b.setToolTipText(tooltip);
+        b.setFocusPainted(false);
+        b.addActionListener(e -> action.run());
+        return b;
     }
 
     private JButton createHeaderIconButton(Icon icon, String tooltip, Runnable action) {

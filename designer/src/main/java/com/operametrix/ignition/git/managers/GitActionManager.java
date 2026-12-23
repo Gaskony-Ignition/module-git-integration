@@ -887,6 +887,12 @@ public class GitActionManager {
     }
 
     public static void wireCommitPanel(CommitPanel panel, String projectName, String userName) {
+        panel.setOnPullRequested(() -> showPullPopup(projectName, userName));
+
+        panel.setOnPushRequested(() -> showPushPopup(projectName, userName));
+
+        panel.setOnFetchRequested(() -> showFetchAction(projectName, userName));
+
         panel.setOnRefreshRequested(() -> {
             if (DesignerHook.instance != null) {
                 DesignerHook.instance.refreshCommitPanel();
@@ -960,12 +966,6 @@ public class GitActionManager {
     }
 
     public static void wireHistoryPanel(HistoryPanel panel, String projectName, String userName) {
-        panel.setOnPushRequested(() -> showPushPopup(projectName, userName));
-
-        panel.setOnFetchRequested(() -> showFetchAction(projectName, userName));
-
-        panel.setOnPullRequested(() -> showPullPopup(projectName, userName));
-
         panel.setOnRefreshRequested(() -> {
             if (DesignerHook.instance != null) {
                 DesignerHook.instance.refreshHistoryPanel();

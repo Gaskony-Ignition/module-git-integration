@@ -162,6 +162,41 @@ class CommitPanelTest {
         assertThat(Edt.call(() -> Swing.one(panel, JTable.class).getRowCount())).isZero();
     }
 
+    @Test
+    void pullPushAndFetchAreLabelledButtonsThatEachRunTheirAction() {
+        List<String> ran = new ArrayList<>();
+        panel.setOnPullRequested(() -> ran.add("pull"));
+        panel.setOnPushRequested(() -> ran.add("push"));
+        panel.setOnFetchRequested(() -> ran.add("fetch"));
+        for (String name : List.of("Pull", "Push", "Fetch")) {
+            AbstractButton b = Edt.call(() -> Swing.button(panel, name));
+            assertThat(Edt.call(b::getText)).as("labelled, not an icon alone").isEqualTo(name);
+            assertThat(Edt.call(b::isEnabled)).isTrue();
+            click(b);
+        }
+        assertThat(ran).containsExactly("pull", "push", "fetch");
+    }
+
+    @Test
+    void thePolicyDisablesPushWithTheReasonAndLeavesPullAndFetch() {
+        refuse("PUSH\toff in deployment mode Prod");
+        AbstractButton push = Edt.call(() -> Swing.button(panel, "Push"));
+        assertThat(Edt.call(push::isEnabled)).isFalse();
+        assertThat(Edt.call(push::getText)).isEqualTo("Push (off in deployment mode Prod)");
+        assertThat(Edt.call(() -> Swing.button(panel, "Pull").isEnabled())).isTrue();
+        assertThat(Edt.call(() -> Swing.button(panel, "Fetch").isEnabled())).isTrue();
+        refuse();
+        assertThat(Edt.call(push::isEnabled)).isTrue();
+        assertThat(Edt.call(push::getText)).isEqualTo("Push");
+    }
+
+    @Test
+    void aPanelBuiltAfterThePolicyIsKnownStartsWithPushDisabled() {
+        refuse("PUSH\toff in deployment mode Prod");
+        CommitPanel later = Edt.call(CommitPanel::new);
+        assertThat(Edt.call(() -> Swing.button(later, "Push").isEnabled())).isFalse();
+    }
+
     private JLabel changesLabel() {
         for (JLabel l : Swing.all(panel, JLabel.class)) {
             if (l.getText() != null && l.getText().contains("Changes")) {

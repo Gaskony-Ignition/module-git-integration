@@ -11,9 +11,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.operametrix.ignition.git.DesignerFixture.ds;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doReturn;
 
-/** The History panel built for real: Load More paging and the policy on Push. */
+/** The History panel built for real: Load More paging, and no Pull, Push or Fetch of its own. */
 class HistoryPanelTest {
 
     private static final String[] COLS = {"hash", "shortHash", "author", "date", "message", "refs"};
@@ -90,20 +91,11 @@ class HistoryPanelTest {
     }
 
     @Test
-    void thePolicyDisablesPushWithTheReason() {
-        refuse("PUSH\toff in deployment mode Prod");
-        AbstractButton push = Edt.call(() -> Swing.button(panel, "Push"));
-        assertThat((boolean) Edt.call(push::isEnabled)).isFalse();
-        assertThat((String) Edt.call(push::getToolTipText)).isEqualTo("Push (off in deployment mode Prod)");
-        refuse();
-        assertThat((boolean) Edt.call(push::isEnabled)).isTrue();
-        assertThat((String) Edt.call(push::getToolTipText)).isEqualTo("Push");
-    }
-
-    @Test
-    void aPanelBuiltAfterThePolicyIsKnownStartsWithPushDisabled() {
-        refuse("PUSH\toff in deployment mode Prod");
-        HistoryPanel later = Edt.call(HistoryPanel::new);
-        assertThat(Edt.call(() -> Swing.button(later, "Push").isEnabled())).isFalse();
+    void historyHasNoPullPushOrFetchOfItsOwn() {
+        // They are labelled buttons on the Commit tab: one place, not a second set of icons here.
+        for (String name : List.of("Pull", "Push", "Fetch")) {
+            assertThatThrownBy(() -> Edt.call(() -> Swing.button(panel, name))).as(name).hasRootCauseMessage("no button " + name);
+        }
+        assertThat(Edt.call(() -> Swing.button(panel, "Refresh"))).isNotNull();
     }
 }
