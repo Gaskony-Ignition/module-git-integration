@@ -3057,6 +3057,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const back = await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
     return pass(remoteOnly && ok(co) && g2.branch === CW && ok(back), `${co.status} ${co.text.slice(0, 160)} branch=${g2.branch}`);
   });
+  // The actor a resource records is the user's name on 8.3 and 'idp:<provider>:/usr:<name>' on 2027.
   await check('a person\'s change to an ignored resource is reported, and dismissed until changed again', async () => {
     const name = await holidayNow('2026-12-31T00:00:00Z');
     await waitHead(await topCommit(), 1); // let the auto-commit land
@@ -3071,7 +3072,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const ack = await api('POST', '/ignored-changes-ack', {});
     const gone = !((await api('GET', '/ignored-changes')).json.items || []).some((i) => i.resource.endsWith(`holiday/${name}`));
     await api('POST', '/ignore', { exclude: [], include: [`config/resources/core/ignition/holiday/${name}`] });
-    return pass(ok(ex) && listed && listed.actor === 'admin' && ok(ack) && gone, `exclude ${ex.status} listed=${JSON.stringify(listed)} ack ${ack.status} gone=${gone}`);
+    return pass(ok(ex) && listed && /^(admin|idp:[^:]+:[^:]+:admin)$/.test(listed.actor) && ok(ack) && gone, `exclude ${ex.status} listed=${JSON.stringify(listed)} ack ${ack.status} gone=${gone}`);
   });
 }
 
@@ -3221,13 +3222,15 @@ async function scheduled() {
   const IDB = `${DATA}/db/config.idb`;
   const sql = (s) => rsh(`docker exec -u 2003 ${E.CONTAINER} sqlite3 ${IDB} ${JSON.stringify(s)}`);
   const table = sql("SELECT name FROM sqlite_master WHERE type='table' AND lower(name)='gitusersshkeyrecord'");
-  if (!table) throw new Error('no legacy GitUserSshKeyRecord table in ' + IDB);
-  const info = sql(`PRAGMA table_info(${table})`).split('\n').map((l) => l.split('|'));
+  // The Ignition 2027 file has no SimpleORM importer, and 2027 has no SimpleORM to make the legacy table: nothing to seed.
+  const legacy = !!table;
+  if (!legacy && !/^2027/.test(E.IGNITION_VERSION || '')) throw new Error('no legacy GitUserSshKeyRecord table in ' + IDB);
+  const info = legacy ? sql(`PRAGMA table_info(${table})`).split('\n').map((l) => l.split('|')) : [];
   const col = (n) => { const c = info.find((x) => x[1].toLowerCase() === n.toLowerCase()); if (!c) throw new Error(`no ${n} column in ${table}: ${info.map((x) => x[1])}`); return c[1]; };
   const idCol = (info.find((x) => x[5] === '1') || [])[1];
   const LID = 900000 + Math.floor(Math.random() * 90000);
   const KEY_TEXT = `regtest-legacy-key-${T}`;
-  sql(`INSERT INTO ${table} (${idCol}, ${col('IgnitionUser')}, ${col('KeyName')}, ${col('SSHKey')}) VALUES (${LID}, 'admin', 'legacy-${T}', '${KEY_TEXT}')`);
+  if (legacy) sql(`INSERT INTO ${table} (${idCol}, ${col('IgnitionUser')}, ${col('KeyName')}, ${col('SSHKey')}) VALUES (${LID}, 'admin', 'legacy-${T}', '${KEY_TEXT}')`);
   // Changed while the gateway is down: only the start-up sweep can see it.
   const offline = `config/regtest-offline-${T}.txt`;
   fs.writeFileSync(path.join(E.STATE_DIR, 'offline.txt'), 'offline\n');
@@ -3259,6 +3262,12 @@ async function scheduled() {
   });
 
   await check('GitLegacyImporter: a pre-8.3 SSH key row becomes an encrypted credential resource and leaves its table', async () => {
+    if (!legacy) {
+      // 2027 file: the importer is a stub. The module started, wrote no marker and made no credential.
+      const marker = dexec(`test -f ${DATA}/.git-module-legacy-migrated && echo y || echo n`);
+      const any = (await creds()).filter((x) => x.name && x.name.startsWith('legacy-'));
+      return pass(marker === 'n' && !any.length, `2027 file, no importer: marker=${marker} legacy credentials=${any.length}`);
+    }
     const c = await until(async () => (await creds()).find((x) => x.type === 'SSH' && x.id === LID), 30000, 2000);
     const res = fileIn(`config/resources/core/com.operametrix.ignition.git/git-user-ssh-key/${LID}/config.json`);
     const left = sql(`SELECT COUNT(*) FROM ${table} WHERE ${idCol}=${LID}`);
