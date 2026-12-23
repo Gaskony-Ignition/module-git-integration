@@ -46,7 +46,7 @@ The default allows everything earlier versions allowed, any host, except
 insecure remotes. A URL with a password in it (`https://user:pass@host`) is
 refused whatever the policy; save the password as a credential.
 
-![Settings › Policy: the gateway's settings page (taken before 4.12.0, when Policy was a top tab)](images/versioning-policy.png)
+![Settings › Policy, with a setting's help open](images/versioning-policy.png)
 
 A refused action stays on screen, disabled, with the reason: on the page as
 text, in the Designer in the menu or button (for example "… (off in Prod)"). The
@@ -55,7 +55,7 @@ message, for example *Branch changes are off in Prod (Git policy).* A host
 outside the list reads *gitlab.com is not an allowed remote host in Prod (Git
 policy).*
 
-![The layout switch disabled, with the reason, in deployment mode Prod (taken before 4.12.0)](images/versioning-policy-refused.png)
+![A delivery the policy refuses, listed disabled with the reason](images/versioning-policy-refused.png)
 
 ## Per-mode policy, remote, runner, deliveries and credentials
 
@@ -79,7 +79,7 @@ to Configure** when there is more than one. Credentials work the same way in the
 say which modes override a record ("Overridden in Prod"); a record that exists only in a mode is
 marked "Only in Prod", and a new record's drawer asks which collection to create it in.
 
-![Settings › Policy on Prod's definition, with the ⋮ menu's Resource Definitions (taken before 4.12.0)](images/versioning-definition-menu.png)
+![Settings › Policy with the ⋮ menu's Resource Definitions](images/versioning-definition-menu.png)
 
 The same records can also be overridden from **Platform › Modes** or the
 gateway's `resources/copy` API; the module reads whichever value the active

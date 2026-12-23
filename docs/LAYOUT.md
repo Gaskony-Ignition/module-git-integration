@@ -60,9 +60,9 @@ status set up, under **Pull request status** on Settings › Credentials (API ba
 credential with read-only Pull requests and Commit statuses/Checks on that one repository; optional,
 and Fetch, Pull and Push never use it). `ssh.github.com` (SSH over port 443) counts as github.com.
 
-![History on a project: commit graph, branches, tags and stashes, and the commit panel (taken before 4.12.0, when this was the Graph tab)](images/versioning-graph.png)
+![History on a project: commit graph, branches, tags and stashes, and a commit's detail](images/versioning-graph.png)
 
-![Right-click on a commit: branch, tag, revert, cherry-pick, reset, copy SHA (taken before 4.12.0; the gateway repository's menu now also has Restore this version…)](images/versioning-graph-menu.png)
+![Right-click on a commit: branch, tag, revert, cherry-pick, reset, copy SHA](images/versioning-graph-menu.png)
 
 In Combined, a Designer branch switch moves config and every
 project, so it is refused, naming the files, while anything in the repository is
@@ -94,7 +94,7 @@ leave `projects/` alone. A runner release and a deleted project are each
 committed for that project's folder only. An open Designer follows a layout or
 branch switch within ten seconds, without reopening.
 
-![Configure versioning, Layout tab (taken before 4.12.0; the drawer now opens with the Set up versioning checklist until setup is done)](images/versioning-layout.png)
+![Configure versioning: delivery, then the layout switch](images/versioning-layout.png)
 
 To switch: **Versioning → Configure versioning → Layout**. It is
 refused, with nothing changed, while any project has uncommitted work.
