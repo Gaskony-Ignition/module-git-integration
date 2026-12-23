@@ -51,7 +51,11 @@ fi
 
 cleanup() {
   local rc=$?
-  if [ -z "$KEEP" ]; then
+  # --local never removes a gateway (or its git servers) this run did not start: it was kept by an
+  # earlier run, or belongs to another one.
+  if [ -n "$LOCAL" ] && [ -z "$fresh" ]; then
+    echo "left $CONTAINER and its git servers as found (not started by this run)"
+  elif [ -z "$KEEP" ]; then
     # A failed run's gateway log outlives the gateway, for the cause of a miss the suite only saw the effect of.
     if [ "$rc" -ne 0 ] && [ -n "$LOCAL" ]; then
       docker logs "$CONTAINER" > "${TMPDIR:-/tmp}/gitreg-$NAME-gateway-$(date +%Y%m%d-%H%M%S).log" 2>&1 || true
@@ -117,7 +121,11 @@ PY
 fresh=
 if [ -n "$LOCAL" ]; then
   trap cleanup EXIT INT TERM
-  if ! docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+  if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+    # Reused (an earlier --keep): only on the port it publishes, or this run would talk to another gateway.
+    had=$(docker port "$CONTAINER" 8088/tcp 2>/dev/null | sed -n '1s/.*://p')
+    [ "$had" = "$LPORT" ] || { echo "$CONTAINER publishes port ${had:-none}, not $LPORT: give that port, or remove it" >&2; exit 2; }
+  else
     umask 077; openssl rand -hex 12 > "$ST/admin"; umask 022
     docker run -d --name "$CONTAINER" -p "$LPORT:8088" --label com.gaskony.idle-stop=never --restart no \
       -e ACCEPT_IGNITION_EULA=Y -e IGNITION_EDITION=standard -e GATEWAY_ADMIN_USERNAME=admin \

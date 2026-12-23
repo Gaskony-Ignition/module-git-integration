@@ -678,7 +678,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(shown.includes('dz-a'), `title=${w.title}`);
     });
 
-    await dz('Commit panel › Discard Changes (row menu) puts the file back', async () => {
+    await dz('Commit panel › Discard Changes (row menu) puts the file back, keeping what it threw away in a backup ref', async () => {
+      const backups = () => gq(PL, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((x) => /-discard$/.test(x));
+      const before = backups();
       const t = changesTable();
       const r = changeRow(/util/);
       await rowMenu(mainTitle, colX(t, 'Resource'), r.y, 'Discard Changes');
@@ -686,7 +688,29 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       // Only the discarded resource: Ignition rewrites other resources' JSON on its own (CLAUDE.md).
       const clean = await until(async () => (gq(PL, 'status --porcelain -- ignition/script-python/util') === '' ? true : null), 20000, 1000);
       const gone = await waitFor(() => !changeRow(/util/), 20000, 'row gone').catch(() => false);
-      return pass(clean && !fileOf(PL, CODE).includes('dz-a') && gone, `status=${gq(PL, 'status --porcelain')} gone=${gone}`);
+      // As the page's Discard (4.11.1): the edit is kept under refs/gitcfg/backup/<time>-discard.
+      const made = backups().filter((x) => !before.includes(x));
+      const kept = made.length === 1 && gq(PL, `show ${made[0]}:${CODE}`).includes('dz-a');
+      return pass(clean && !fileOf(PL, CODE).includes('dz-a') && gone && kept, `status=${gq(PL, 'status --porcelain')} gone=${gone} backups=${made} kept=${kept}`);
+    });
+
+    await dz('Commit panel › Discard Changes is refused with Reset and undo off in the Git policy, and changes nothing', async () => {
+      writeFile(PL, CODE, fileOf(PL, CODE) + '\n# dz-policy\n');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
+      const r = await waitFor(() => changeRow(/util/), 20000, 'util listed');
+      const pol = await api('POST', '/policy', { resetUndo: false });
+      let said = '';
+      try {
+        await rowMenu(mainTitle, colX(changesTable(), 'Resource'), r.y, 'Discard Changes');
+        if (await waitWin('^Discard Changes$', 5000).catch(() => null)) await answer('Discard Changes', 'Yes');
+        said = await waitFor(() => { const x = texts('').join(' '); return /Reset, discard and undo are off/.test(x) && x; }, 30000, 'the refusal').catch(() => '');
+        windows().filter((w) => /error/i.test(w.title)).forEach((w) => closeWin(w.title));
+      } finally {
+        await api('POST', '/policy', {});
+      }
+      const still = fileOf(PL, CODE).includes('dz-policy');
+      g(PL, `checkout -- ${CODE}`);
+      return pass(ok(pol) && !!said && still, `policy ${pol.status} said=${!!said} still edited=${still}`);
     });
 
     await dz('Commit panel › Themes snapshots the project\'s theme into the project', async () => {
@@ -1304,6 +1328,17 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       closeErrors();
       return pass(comb && /Not done: in the Combined layout a branch switch/.test(said) && branchOf(PL) === from,
         `combined=${comb} from=${from} now=${branchOf(PL)} said ${JSON.stringify(said.slice(0, 300))}`);
+    });
+    await dz('Combined › Pull without the gateway\'s config write permission is refused, saying so, and moves nothing', async () => {
+      // A commit on the remote for the pull to bring in, were it allowed.
+      const before = cgit('.', 'rev-parse HEAD');
+      await dockTab('History');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Pull$' });
+      await waitWin('^Pull Settings$', 20000);
+      await press('^Pull Settings$', 'Pull and Import');
+      const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
+      closeErrors();
+      return pass(/Combined layout a pull/.test(said) && cgit('.', 'rev-parse HEAD') === before, `head ${before.slice(0, 7)}→${cgit('.', 'rev-parse HEAD').slice(0, 7)} said ${JSON.stringify(said.slice(0, 300))}`);
     });
     await dz('Combined › Branch popup › Create Branch without the gateway\'s config write permission is refused and creates nothing', async () => {
       await openBranches();

@@ -6,8 +6,8 @@
 # Builds three images (gitreg-gateway: Ignition 8.3.10 with git; gitreg-gitserver; gitreg-runner:
 # Node, Playwright, the docker CLI, JDK 17), rebuilding one whose Dockerfile changed. Builds the
 # module afresh, unsigned, in the runner (or takes the .modl --modl names), then runs
-# `run.sh --local` in the runner: a throwaway gateway, gitreg-docker on a free port (never
-# run.sh --local's own gitreg-local), that trusts the unsigned module through its commissioning
+# `run.sh --local` in the runner: a throwaway gateway of its own, gitreg-docker-<time>-<pid> on a free
+# port (never run.sh --local's gitreg-local, nor another run's; GITREG_NAME reuses a kept one), that trusts the unsigned module through its commissioning
 # screen, and the TLS git servers beside it. Everything runs as the calling user.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -29,13 +29,17 @@ for i in gateway gitserver runner; do
   fi
 done
 VER=$(sed -n 's/^version=//p' "$REPO/version.properties")
+# Its own gateway per run, gitreg-docker-<time>-<pid>, so two runs never share or remove each other's;
+# GITREG_NAME names one to reuse (kept by an earlier --keep run) on the port it already publishes.
+NAME=${GITREG_NAME:-docker-$(date +%s)-$$}
+PORT=$(docker port "gitreg-$NAME" 8088/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
 mkdir -p "$REPO/build/gitreg-home"
 # The repository is mounted at its own path, so the paths run.sh hands the daemon (docker cp) are the
 # same. As the calling user, with the socket's group, so build/ and the Gradle cache stay theirs.
 RUN=(docker run --rm --network host -u "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)"
   -v /var/run/docker.sock:/var/run/docker.sock -v "$REPO:$REPO" -w "$REPO"
   -e HOME="$REPO/build/gitreg-home" -e IMAGE=gitreg-gateway -e GITSERVER_IMAGE=gitreg-gitserver
-  -e TMPDIR="$REPO/build" -e LOCAL_NAME=docker)
+  -e TMPDIR="$REPO/build" -e LOCAL_NAME="$NAME")
 [ -t 1 ] && RUN+=(-t)
 if [ -n "$MODL_GIVEN" ]; then
   [ -f "$MODL_GIVEN" ] || { echo "no $MODL_GIVEN" >&2; exit 2; }
@@ -46,7 +50,7 @@ else
   "${RUN[@]}" gitreg-runner sh -c 'rm -rf build/moduleContent build/GitIntegration-*.modl && ./gradlew --no-daemon -q build -Punsigned'
   MODL=$REPO/build/GitIntegration-$VER.unsigned.modl
 fi
-# A free port, picked on the host network the gateway publishes to.
-exec "${RUN[@]}" -e MODL="$MODL" gitreg-runner sh -c \
-  'p=$(python3 -c "import socket; s=socket.socket(); s.bind((\"\", 0)); print(s.getsockname()[1])"); exec test/regression/run.sh --local "$p" "$@"' \
+# A free port, picked on the host network the gateway publishes to, unless the gateway is reused.
+exec "${RUN[@]}" -e MODL="$MODL" -e PORT="$PORT" gitreg-runner sh -c \
+  'p=${PORT:-$(python3 -c "import socket; s=socket.socket(); s.bind((\"\", 0)); print(s.getsockname()[1])")}; exec test/regression/run.sh --local "$p" "$@"' \
   run.sh "${ARGS[@]}"
