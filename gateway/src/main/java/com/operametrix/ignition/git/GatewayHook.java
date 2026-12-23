@@ -770,6 +770,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 o.addProperty("uncommitted", p.uncommitted());
                 o.addProperty("sameContents", p.sameContents());
                 o.addProperty("differingFiles", p.differingFiles());
+                JsonArray files = new JsonArray();
+                p.uncommittedFiles().forEach(files::add);
+                o.add("uncommittedFiles", files);
                 JsonArray commits = new JsonArray();
                 p.commits().forEach(commits::add);
                 o.add("commits", commits);
@@ -783,6 +786,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             o.addProperty("changed", r.changed());
             o.addProperty("discardedCommits", r.discardedCommits());
             o.addProperty("discardedChanges", r.discardedChanges());
+            if (r.backup() != null) {
+                o.addProperty("backup", r.backup());
+            }
             if (r.changed()) {
                 String[] hb = DataDirGitManager.headAndBranch();
                 String msg = "Matched the remote: discarded " + r.discardedCommits() + " local commit(s) and "

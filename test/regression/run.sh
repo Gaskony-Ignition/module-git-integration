@@ -28,8 +28,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$NAME" ] || { echo "usage: run.sh <rig-name> | --local [PORT]  [--only phases] [--keep]" >&2; exit 2; }
 VER=$(sed -n 's/^version=//p' "$REPO/version.properties")
+# A signed build, else the unsigned one (`./gradlew build -Punsigned`; --local only).
 MODL=${MODL:-$REPO/build/GitIntegration-$VER.modl}
+[ -f "$MODL" ] || MODL=$REPO/build/GitIntegration-$VER.unsigned.modl
 [ -f "$MODL" ] || { echo "no $MODL — build first" >&2; exit 2; }
+UNSIGNED=; python3 -c 'import sys, zipfile; sys.exit("certificates.p7b" in zipfile.ZipFile(sys.argv[1]).namelist())' "$MODL" && UNSIGNED=1
+if [ -n "$UNSIGNED" ] && [ -z "$LOCAL" ]; then echo "$MODL is unsigned: only --local installs it" >&2; exit 2; fi
 
 ST=$HOME/.cache/rig/gitreg-$NAME; mkdir -p "$ST"; chmod 700 "$ST"
 if [ -n "$LOCAL" ]; then
@@ -67,31 +71,43 @@ wait_running() {  # a pending module parks the gateway in commissioning while St
 }
 
 # Same as `rig modl`: accepting the certificate and licence is writing both into modules.json.
+# An unsigned build sits in user-lib/modules instead, and the gateway (started with
+# -Dignition.allowunsignedmodules=true) asks on the commissioning screen, which commission.js clicks through.
 install_local() {
-  local d=/usr/local/bin/ignition/data entries
-  entries=$(python3 -I - "$MODL" <<'PY'
+  local d=/usr/local/bin/ignition/data entries dir=/usr/local/bin/ignition/data/var/ignition/modl
+  [ -z "$UNSIGNED" ] || dir=/usr/local/bin/ignition/user-lib/modules
+  entries=$(python3 -I - "$MODL" "$dir" <<'PY'
 import sys, zipfile, zlib, hashlib, base64, re, json, os
 m = sys.argv[1]; z = zipfile.ZipFile(m)
 xml = z.read("module.xml").decode()
 mid = re.search(r"<id>([^<]+)", xml).group(1)
-pem = z.read("certificates.p7b").decode()
-der = base64.b64decode("".join(pem.split("-----")[2].split()))
-e = {"filename": "/usr/local/bin/ignition/data/var/ignition/modl/" + os.path.basename(m),
-     "onStartup": "enabled", "certFingerprint": hashlib.sha1(der).hexdigest()}
-lic = re.search(r"<license>([^<]+)", xml)
-if lic: e["licenseAgreementHash"] = zlib.crc32(z.read(lic.group(1)))
+e = {"filename": sys.argv[2] + "/" + os.path.basename(m), "onStartup": "enabled"}
+if "certificates.p7b" in z.namelist():
+    pem = z.read("certificates.p7b").decode()
+    der = base64.b64decode("".join(pem.split("-----")[2].split()))
+    e["certFingerprint"] = hashlib.sha1(der).hexdigest()
+    lic = re.search(r"<license>([^<]+)", xml)
+    if lic: e["licenseAgreementHash"] = zlib.crc32(z.read(lic.group(1)))
 print(json.dumps({mid: e}))
 PY
 )
-  docker exec "$CONTAINER" mkdir -p $d/var/ignition/modl $d/projects
-  docker cp "$MODL" "$CONTAINER:$d/var/ignition/modl/"
+  docker exec "$CONTAINER" mkdir -p $dir $d/projects
+  docker cp "$MODL" "$CONTAINER:$dir/"
   for p in Example_A Example_B; do docker cp "$HERE/fixtures/$p" "$CONTAINER:$d/projects/"; done
   docker cp "$CONTAINER:$d/modules.json" "$ST/modules.json"
   python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(json.loads(sys.argv[2])); json.dump(d, open(p,"w"), indent=2)' "$ST/modules.json" "$entries"
   docker cp "$ST/modules.json" "$CONTAINER:$d/modules.json"
   local u; u=$(docker exec "$CONTAINER" stat -c %u:%g $d)
-  docker exec -u 0 "$CONTAINER" chown -R "$u" $d/modules.json $d/var/ignition/modl $d/projects
+  docker exec -u 0 "$CONTAINER" chown -R "$u" $d/modules.json $dir $d/projects
   docker restart "$CONTAINER" >/dev/null
+  if [ -n "$UNSIGNED" ]; then
+    local end=$(( $(date +%s) + 300 ))
+    until curl -s -m3 "$GW_URL/StatusPing" | grep -q COMMISSIONING; do
+      [ "$(date +%s)" -lt "$end" ] || { echo "$CONTAINER never asked to trust the unsigned module" >&2; exit 6; }
+      sleep 3
+    done
+    node "$HERE/commission.js" "$GW_URL"
+  fi
   wait_running
 }
 
@@ -103,7 +119,7 @@ if [ -n "$LOCAL" ]; then
     docker run -d --name "$CONTAINER" -p "$LPORT:8088" --label com.gaskony.idle-stop=never --restart no \
       -e ACCEPT_IGNITION_EULA=Y -e IGNITION_EDITION=standard -e GATEWAY_ADMIN_USERNAME=admin \
       -e GATEWAY_ADMIN_PASSWORD="$(cat "$ST/admin")" -e GATEWAY_INIT_MEMORY=512m -e GATEWAY_MAX_MEMORY=2048m \
-      -e MALLOC_ARENA_MAX=2 "$IMAGE" >/dev/null
+      -e MALLOC_ARENA_MAX=2 "$IMAGE" ${UNSIGNED:+-- -Dignition.allowunsignedmodules=true} >/dev/null
     end=$(( $(date +%s) + 300 ))
     until [ "$(curl -s -m3 "$GW_URL/StatusPing")" = '{"state":"RUNNING"}' ]; do
       [ "$(date +%s)" -lt "$end" ] || { echo "$CONTAINER not healthy" >&2; exit 6; }; sleep 5
@@ -136,6 +152,7 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
   out=$({ printf 'NAME=%q PORT=%q W_PW=%q R_PW=%q\n' "$NAME" "$PORT" "$W_PW" "$R_PW"
           printf 'FIXTURES=%q\n' "$(tar -C "$HERE/fixtures" -cf - Example_A Example_B | base64 -w0)"
           printf 'GITSERVER=%q\n' "$(base64 -w0 < "$HERE/gitserver.py")"
+          printf 'IMG=%q\n' "${GITSERVER_IMAGE:-}"
           cat "$HERE/rig-servers.sh"; } | hsh) || { echo "git servers failed: $out" >&2; exit 1; }
   grep '^BR=[0-9.]*$' <<<"$out" >> "$ST/env" || { echo "git servers failed: $out" >&2; exit 1; }
   sed -n '/^CA-BEGIN$/,/^CA-END$/p' <<<"$out" | sed '1d;$d' > "$ST/ca.crt"
@@ -157,7 +174,8 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
   # fetched branches) in the gateway's own repositories.
   # The oci host's containers get no answer from the host's resolver; apt needs one.
   [ "${RIGNAME:-}" != oci ] || echo "docker exec -u 0 $CONTAINER sh -c 'echo nameserver 1.1.1.1 > /etc/resolv.conf'" | hsh >/dev/null
-  echo "docker exec -u 0 $CONTAINER sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git >/dev/null 2>&1'" | hsh
+  # (docker.sh's gateway image has it already.)
+  echo "docker exec $CONTAINER git --version >/dev/null 2>&1 || docker exec -u 0 $CONTAINER sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git >/dev/null 2>&1'" | hsh
 fi
 . "$ST/env"
 

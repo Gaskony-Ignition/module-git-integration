@@ -13,15 +13,18 @@
 set -euo pipefail
 D=/tmp/gitreg-$NAME
 V=gitreg-$NAME
-IMG=python:3.15.3-alpine
+# docker.sh passes its prepared image (gitserver.Dockerfile); else the stock one, with the tools added below.
+IMG=${IMG:-python:3.15.3-alpine}
 docker rm -f -v "gitreg-$NAME-srv" "gitreg-$NAME-sink" >/dev/null 2>&1 || true
 docker volume rm -f "$V" >/dev/null 2>&1 || true
 docker volume create "$V" >/dev/null
 for c in srv sink; do
   docker run -d --name "gitreg-$NAME-$c" --dns 1.1.1.1 --memory 256m -v "$V:$D" "$IMG" sleep 14400 >/dev/null
 done
-docker exec "gitreg-$NAME-srv" apk add -q --no-cache git git-daemon bash openssl gnupg >/dev/null
-docker exec "gitreg-$NAME-sink" apk add -q --no-cache git git-daemon >/dev/null
+for c in srv sink; do
+  docker exec "gitreg-$NAME-$c" sh -c 'command -v git >/dev/null && command -v gpg >/dev/null' \
+    || docker exec "gitreg-$NAME-$c" apk add -q --no-cache git git-daemon bash openssl gnupg >/dev/null
+done
 ip_of() { docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' "gitreg-$NAME-$1"; }
 BR=$(ip_of srv); SINK=$(ip_of sink)
 # -i only where a pipe feeds it: this script arrives on stdin, which a bare -i would swallow.

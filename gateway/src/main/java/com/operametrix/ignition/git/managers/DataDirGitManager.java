@@ -2051,15 +2051,15 @@ public class DataDirGitManager {
     /** Outcome of one {@link #replaceFromBranch} run. {@code commit} is empty when nothing was done. */
     public record ReplaceResult(boolean changed, String commit, int discardedCommits,
                                 int discardedChanges, List<String> files, boolean rolledBack,
-                                String refused, boolean firstRefusal) {
+                                String refused, boolean firstRefusal, String backup) {
         public ReplaceResult(boolean changed, String commit, int discardedCommits, int discardedChanges,
                              List<String> files, boolean rolledBack) {
-            this(changed, commit, discardedCommits, discardedChanges, files, rolledBack, null, false);
+            this(changed, commit, discardedCommits, discardedChanges, files, rolledBack, null, false, null);
         }
 
         /** Not installed: the tip is not merged through GitHub ({@code firstRefusal}: say so in the log). */
         static ReplaceResult refused(String why, boolean first) {
-            return new ReplaceResult(false, "", 0, 0, List.of(), false, why, first);
+            return new ReplaceResult(false, "", 0, 0, List.of(), false, why, first, null);
         }
     }
 
@@ -2190,8 +2190,9 @@ public class DataDirGitManager {
 
                     // Match remote keeps what it throws away, as Reset does: the old HEAD plus the
                     // uncommitted files as they are on disk, pruned after the same seven days.
+                    String backup = null;
                     if (shown != null && head != null) {
-                        PageReset.writeBackup(repo, head, uncommittedFiles(repo, git), "match-remote", who);
+                        backup = PageReset.writeBackup(repo, head, uncommittedFiles(repo, git), "match-remote", who);
                         PageReset.prune(repo, System.currentTimeMillis());
                     }
                     // Hold the auto-committer first: it must not commit the rescan's own events, or
@@ -2222,7 +2223,7 @@ public class DataDirGitManager {
                     }
                     ConfigAutoCommitter.hold(6_000);
                     return new ReplaceResult(true, tip.name(), discardedCommits, discardedChanges, files,
-                            rolledBack);
+                            rolledBack, null, false, backup);
                 }
             } catch (RuntimeException e) {
                 throw e;

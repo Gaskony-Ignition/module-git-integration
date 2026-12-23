@@ -254,14 +254,28 @@ export const useConfigRemoteActions = (
                 </>
               ) : null}
               {matchPreview?.uncommitted ? (
-                <p className="gitcfg-join-head">
-                  {matchPreview.uncommitted} uncommitted change
-                  {matchPreview.uncommitted === 1 ? "" : "s"} are discarded too.
-                </p>
+                <>
+                  <p className="gitcfg-join-head">
+                    {matchPreview.uncommitted} uncommitted change
+                    {matchPreview.uncommitted === 1 ? "" : "s"} are discarded
+                    too:
+                  </p>
+                  <ul>
+                    {(matchPreview.uncommittedFiles ?? [])
+                      .slice(0, 20)
+                      .map((f) => (
+                        <li key={f}>{f}</li>
+                      ))}
+                    {matchPreview.uncommitted > 20 ? (
+                      <li>… and {matchPreview.uncommitted - 20} more</li>
+                    ) : null}
+                  </ul>
+                </>
               ) : null}
               <p>
                 The remote is not touched. The config is re-applied to the
-                running gateway.
+                running gateway. What is discarded is kept in a backup for 7
+                days.
               </p>
               <GitCommand cmd={matchRemoteCmd(remoteBranch)} />
             </div>
@@ -279,7 +293,7 @@ export const useConfigRemoteActions = (
               record(matchRemoteCmd(remoteBranch));
               toasts.notifySuccess(
                 r.changed
-                  ? `Matched the remote: ${r.discardedCommits ?? 0} commit(s) discarded`
+                  ? `Matched the remote: ${r.discardedCommits ?? 0} commit(s) and ${r.discardedChanges ?? 0} uncommitted change(s) discarded${r.backup ? `, kept for 7 days as ${r.backup}` : ""}`
                   : "Already the same as the remote",
               );
             })

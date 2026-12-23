@@ -7,6 +7,7 @@
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
+// PLAYWRIGHT_DIR names a Playwright install (docker.sh's runner image sets it); else the toolkit's.
 const PW = process.env.PLAYWRIGHT_DIR ||
   '/Home-Claude/ignition-claude-toolkit/plugins/ignition/skills/verify-view/tool/node_modules/playwright';
 const { chromium } = require(PW);
@@ -2124,12 +2125,16 @@ async function sep3() {
       && refusedUnpushed.json.ok === false && refusedUnpushed.json.kind === 'protected' && refusedCurrent.json.kind === 'protected',
     `switch ${sw.text.slice(0, 80)}; merge ${u1.text.slice(0, 120)} p2=${second === mainTip}; again ${u2.text.slice(0, 80)}; conflict ${u3.text.slice(0, 160)} clean=${clean} mid=${mid}; delete-current ${refusedUnpushed.text.slice(0, 100)}`);
   });
-  await check('Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch', async () => {
+  await check('Delete branch: unpushed refused then forced (its commits kept in a backup ref); merged + gone is pruned on Fetch; MERGED is against the default branch', async () => {
     await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
     const byDefault = (await api('GET', '/branch-graph?repo=config')).json.pruneMergedOnFetch;
     await api('POST', '/branch-prune', { on: false });
     const unpushed = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x' });
+    const taskTip = cgit('.', 'rev-parse task-x');
     const forced = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x', force: true });
+    // The forced-away commits are kept: a backup ref on top of the old tip, named in the answer.
+    const kept = cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-delete-task-x$/.test(r)).pop() || '';
+    const keptTip = kept ? cgit('.', `rev-parse ${kept}^`) : '';
     remoteCommit('dev', 'gateway', 'git checkout -qb done-1 && echo d > config/regtest-d.md && git add -A && git commit -qm "done 1"', 'git push -q origin done-1');
     remoteCommit('dev', 'gateway', 'git merge -q --ff-only origin/done-1', 'git push -q origin HEAD:main');
     await api('POST', '/config-fetch', {});
@@ -2146,10 +2151,11 @@ async function sep3() {
     const after = (await api('GET', '/branch-graph?repo=config')).json;
     await api('POST', '/branch-prune', { on: false });
     return pass(byDefault === true && unpushed.json.ok === false && unpushed.json.kind === 'unpushed' && forced.json.ok === true
+      && kept && keptTip === taskTip && forced.json.message.includes(kept)
       && done && done.mergedInto === 'origin/main' && mainB && !mainB.mergedInto && g1.defaultBase === 'origin/main'
       && gone && gone.gone === true && f0.json.pruned.length === 0
       && ok(set) && f1.json.pruned.includes('done-1') && !after.branches.some((b) => b.name === 'done-1'),
-    `unpushed ${unpushed.text.slice(0, 100)}; forced ${forced.text.slice(0, 60)}; done=${JSON.stringify(done && done.mergedInto)} default=${g1.defaultBase}; gone=${gone && gone.gone}; fetch ${f1.text.slice(0, 120)}`);
+    `unpushed ${unpushed.text.slice(0, 100)}; forced ${forced.text.slice(0, 160)} backup ${kept} on ${keptTip.slice(0, 7)}/${taskTip.slice(0, 7)}; done=${JSON.stringify(done && done.mergedInto)} default=${g1.defaultBase}; gone=${gone && gone.gone}; fetch ${f1.text.slice(0, 120)}`);
   });
   await check('Fetch reports a deleted checked-out branch as information; pull request state says why it is off', async () => {
     remoteCommit('dev', 'gateway', 'git checkout -qb vanish && echo v > config/regtest-v.md && git add -A && git commit -qm vanish', 'git push -q origin vanish');
@@ -2780,7 +2786,11 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     return pass(late.status >= 400 && /changed since|again/i.test(late.text) && ok(again), `late ${late.status} ${late.text.slice(0, 160)} again ${again.status}`);
   });
   // Uncommitted files for Match remote to discard: written past the auto-commit, which the hold keeps off them.
-  const dirty = async (name, text) => { await api('POST', '/commit-hold', { repo: 'config' }); writeIn(`config/${name}`, text); };
+  // The hold lasts 45 s (COMMIT_HOLD_MS); a check after these waits it out, or its change is never committed.
+  let heldAt = 0;
+  const hold = async () => { heldAt = Date.now(); await api('POST', '/commit-hold', { repo: 'config' }); };
+  const holdLapsed = () => sleep(Math.max(0, heldAt + 46000 - Date.now()));
+  const dirty = async (name, text) => { await hold(); writeIn(`config/${name}`, text); };
   const backups = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-match-remote/.test(r));
   await check('Match remote with uncommitted changes: lists them, keeps the old HEAD and the files in a backup ref, then discards them', async () => {
     const T2 = Date.now();
@@ -2815,7 +2825,8 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
   await check('Match remote refuses when the remote moved after its list was shown, and leaves the branch where it was', async () => {
     const pv = await api('POST', '/config-match-remote', { confirm: false });
     const head = cgit('.', 'rev-parse HEAD');
-    asColleague(`echo moved-${Date.now()} > config/regtest-moved.txt && git add -A && git commit -qm "remote moved"`);
+    // A plain remote commit: asColleague would leave the host's protection on for the checks after.
+    remoteCommit('dev', 'gateway', `echo moved-${Date.now()} > config/regtest-moved.txt && git add -A && git commit -qm "remote moved"`);
     const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
     const after = cgit('.', 'rev-parse HEAD');
     const again = await matchRemote();
@@ -2825,7 +2836,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
   await check('Match remote: another user\'s list does not stand in for this user\'s (a file they never saw is not discarded)', async () => {
     const other = await secondUser();
     const T2 = Date.now();
-    await api('POST', '/commit-hold', { repo: 'config' });
+    await hold();
     const mine = await api('POST', '/config-match-remote', { confirm: false });
     await dirty(`zz-theirs-${T2}.txt`, 'theirs\n');
     const theirs = await apiAs(other, 'POST', '/config-match-remote', { confirm: false });
@@ -2836,15 +2847,18 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
       `mine ${mine.json.uncommitted} theirs ${theirs.json.uncommitted} confirm ${late.status} ${late.text.slice(0, 160)} kept=${kept}`);
   });
   await check('Match remote is refused while the "Reset and undo" policy is off, and the local commit stays', async () => {
+    await holdLapsed();
     await configChange();
     const head = cgit('.', 'rev-parse HEAD');
     const pv = await api('POST', '/config-match-remote', { confirm: false });
     await setPolicy({ resetUndo: false });
     const off = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
     const after = cgit('.', 'rev-parse HEAD');
+    // Saving the policy is itself a config commit, so the branch moves on; the local commit is still in it.
+    const kept = cgit('.', `merge-base --is-ancestor ${head} HEAD && echo y || echo n`) === 'y';
     await setPolicy({});
     const on = await matchRemote();
-    return pass(off.status >= 400 && /Match remote.*off/.test(off.text) && after === head && ok(on),
+    return pass(off.status >= 400 && /Match remote.*off/.test(off.text) && kept && ok(on),
       `off ${off.status} ${off.text.slice(0, 160)} head ${after.slice(0, 7)}/${head.slice(0, 7)} on ${on.status} ${on.text.slice(0, 100)}`);
   });
   await check('a change shows as pending at once, with the seconds until it is committed, and the delay is the policy\'s', async () => {

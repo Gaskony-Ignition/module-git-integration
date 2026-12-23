@@ -85,10 +85,6 @@ public final class BranchProtection {
      * network: a stale or missing host answer is refreshed in the background.
      */
     public static String why(String branch) {
-        return why(branch, true);
-    }
-
-    private static String why(String branch, boolean mayWait) {
         if (branch == null || branch.isBlank()) {
             return null;
         }
@@ -99,8 +95,10 @@ public final class BranchProtection {
         Seen s = hostSays.get(branch);
         if (s == null) {
             // Never asked: an auto-commit straight after a restart must not land on a protected
-            // branch, so wait a moment for the host's answer this once.
-            ask(branch, mayWait);
+            // branch, so wait a moment for the host's answer this once. Never while holding the
+            // gateway repository's lock: every auto-commit and Designer on the gateway waits on it.
+            // Callers there ask once before taking it (warm()).
+            ask(branch, !Thread.holdsLock(DataDirGitManager.lock()));
             s = hostSays.get(branch);
         } else if (System.currentTimeMillis() - s.at() > HOST_TTL_MS) {
             ask(branch, false);
@@ -112,13 +110,6 @@ public final class BranchProtection {
         return why(branch) != null;
     }
 
-    /**
-     * As {@link #isProtected} but never waits, even on a first ask (whose answer arrives in the
-     * background): for callers holding a lock others wait on.
-     */
-    public static boolean isProtectedNow(String branch) {
-        return why(branch, false) != null;
-    }
 
     private static void ask(String branch, boolean wait) {
         if (asking.putIfAbsent(branch, true) != null) {

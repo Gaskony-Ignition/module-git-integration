@@ -286,15 +286,14 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                     throw PullGuard.error(e);
                 }
             }
-            // The host is asked about protection before the lock: a first ask waits up to 3 s for
-            // it, which inside the lock held up every auto-commit and Designer on the gateway.
-            String asked = null;
-            boolean askedProtected = false;
+            // The host is asked about protection before the lock (a first ask waits up to 3 s for
+            // it); inside the lock the answer is read without waiting.
             try (Git git = getGit(repo.root())) {
                 com.operametrix.ignition.git.records.GitConfigRemoteRecord gw =
                         com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
-                asked = ProjectScope.pushTarget(git.getRepository(), remoteName, gw == null ? null : gw.getBranch());
-                askedProtected = com.operametrix.ignition.git.managers.BranchProtection.isProtected(asked);
+                com.operametrix.ignition.git.managers.BranchProtection.isProtected(
+                        ProjectScope.pushTarget(git.getRepository(), remoteName, gw == null ? null : gw.getBranch()));
+                com.operametrix.ignition.git.managers.BranchProtection.isProtected(git.getRepository().getBranch());
             } catch (IllegalStateException e) {
                 // Not on a branch: the same check inside the lock says so.
             }
@@ -331,8 +330,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                     // The gateway repository's Pull rule applies from the Designer too: fast-forward only
                     // when the policy says so or the host protects the branch.
                     boolean ffOnly = com.operametrix.ignition.git.records.GitPolicyRecord.get().fastForwardOnly()
-                            || (target.equals(asked) ? askedProtected
-                                : com.operametrix.ignition.git.managers.BranchProtection.isProtectedNow(target));
+                            || com.operametrix.ignition.git.managers.BranchProtection.isProtected(target);
                     MergeResult merge = git.merge().include(tip)
                             .setFastForward(ffOnly ? org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF_ONLY
                                     : org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF)

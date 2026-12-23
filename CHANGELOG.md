@@ -3,6 +3,32 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.11.1] - 2026-12-23
+
+### Fixed
+- Match remote keeps what it discards: the old branch tip and the uncommitted files go under
+  `refs/gitcfg/backup/<time>-match-remote` for 7 days, as Reset's do, and the toast names the ref.
+- Match remote compares the uncommitted files themselves with the list it showed, not their count:
+  one file swapped for another at the same count was discarded unseen. The dialog now names them.
+- Match remote's list is each user's own; another user's preview no longer stands in for it.
+- Match remote is refused if the remote's branch moved after the list was shown, so it never resets
+  to a commit nobody was shown.
+- Match remote is refused while the Git policy's Reset and undo is off, as it is a hard reset.
+- In the Combined layout a Designer's branch switch or commit checkout (which moves every project and
+  the gateway's config) needs the gateway's config write permission as well as the policy's
+  Create, switch and delete branches.
+- Asking the host whether a branch is protected (a first ask waits up to 3 s) no longer happens while
+  holding the gateway repository's lock, which held up every auto-commit and Designer meanwhile.
+- Force-deleting a branch with unpushed or unmerged commits keeps its tip under
+  `refs/gitcfg/backup/<time>-delete-<branch>` for 7 days, and says so.
+
+### Tests
+- `test/regression/docker.sh` runs the gateway and web suites with Docker alone: it builds the
+  module unsigned (`./gradlew build -Punsigned`), a gateway image with git, the git-server image and
+  a runner with Playwright, and clicks through the unsigned module's commissioning screen.
+- Match remote checks with uncommitted changes in play; GET /credentials checked for real; the
+  Designer phase waits for the imports instead of a fixed 3 s.
+
 ## [4.11.0] - 2026-12-19
 
 ### Added

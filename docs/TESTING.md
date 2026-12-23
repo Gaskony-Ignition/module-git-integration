@@ -94,7 +94,7 @@ Three phases run only with `--only`:
 | GET /commit-files | gateway | `test/regression/suite.js` "an internal user source never commits its users' password hashes" | regression |
 | GET /file-diff (path refusals included) | gateway | `test/regression/suite.js` "file-diff: absolute, .., .git and never-versioned paths refused (with and without hash)" | regression |
 | GET /remote (behind, unrelated, delivery, renameMaster) | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
-| GET /credentials | gateway | `test/regression/suite.js` "HTTPS credentials saved (writer, reader)" | regression |
+| GET /credentials (lists both by id, never a secret) | gateway | `test/regression/suite.js` "HTTPS credentials saved (writer, reader)" | regression |
 | GET /projects (ahead/behind, syncId, renameMaster) | gateway | `test/regression/suite.js` "Branch column ↑1 ↓1" | regression |
 | GET /events | gateway | `test/regression/suite.js` "Sync — pull refuses an unsigned tip, warns once, leaves the project as it was" | regression |
 | GET /runner | gateway | `test/regression/suite.js` "a named runner left in Dev by 4.4 is moved to the singleton layout at the next start" | regression |
@@ -156,7 +156,7 @@ Three phases run only with `--only`:
 | POST /config-fetch | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
 | POST /config-pull | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
 | POST /config-update-from | gateway | `test/regression/suite.js` "Update from main: merge commit, up to date, conflict undone; Delete refuses unpushed work" | regression |
-| POST /branch-delete | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
+| POST /branch-delete | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced (its commits kept in a backup ref); merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
 | POST /create-branch-at (project Separate, config repository; taken, invalid and clashing names, unknown or short SHA refused, refs unchanged) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing", "create-branch-at, create-tag-at, delete-tag on the gateway config repository" | regression |
 | POST /create-tag-at (annotated with a message, lightweight without; same refusals) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing" | regression |
 | POST /delete-tag (only that tag; missing and `../` names refused) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing" | regression |
@@ -198,9 +198,18 @@ Three phases run only with `--only`:
 | Conflict listing by resource, sides from the index stages, resolve refusals, finish (parents, author), abort (files back, backup) (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/PageMergeTest.java` | unit |
 | Ref routes refuse no session, no CSRF token, the Git policy (branch changes off) and traversal names | gateway | `test/regression/suite.js` "ref routes refuse a request with no session, one with no CSRF token, and one the Git policy forbids", "traversal project names refused" | regression |
 | Branch and tag at a commit, tag delete: name, SHA and existing-ref rules | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/RefCreateTest.java` | unit |
-| POST /branch-prune | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
+| POST /branch-prune | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced (its commits kept in a backup ref); merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
 | POST /ignored-changes-ack | gateway | `test/regression/suite.js` "a person's change to an ignored resource is reported, and dismissed until changed again" | regression |
 | POST /config-match-remote (preview and confirm) | gateway | `test/regression/suite.js` "Match remote lists what it discards, then makes local equal the remote" | regression |
+| POST /config-match-remote with uncommitted changes: listed, kept in a backup ref with the old HEAD, discarded | gateway | `test/regression/suite.js` "Match remote with uncommitted changes: lists them, keeps the old HEAD and the files in a backup ref, then discards them" | regression |
+| POST /config-match-remote refuses other uncommitted files at the same count | gateway | `test/regression/suite.js` "Match remote refuses when the uncommitted files differ from its list, even at the same count, and discards nothing" | regression |
+| POST /config-match-remote refuses after the remote moved | gateway | `test/regression/suite.js` "Match remote refuses when the remote moved after its list was shown, and leaves the branch where it was" | regression |
+| POST /config-match-remote: each user's list is their own | gateway | `test/regression/suite.js` "Match remote: another user's list does not stand in for this user's (a file they never saw is not discarded)" | regression |
+| POST /config-match-remote refused with Reset and undo off | gateway | `test/regression/suite.js` "Match remote is refused while the \"Reset and undo\" policy is off, and the local commit stays" | regression |
+| POST /config-pull asks the host about branch protection outside the repository lock | gateway | `test/regression/suite.js` "Pull asks the host whether the branch is protected before taking the repository lock: a slow first answer does not hold up other config work" | regression |
+| Match remote under the Reset and undo field (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/PolicyGateTest.java` matchRemoteFollowsResetAndUndo | unit |
+| Force delete keeps a backup ref; a merged, pushed delete keeps none (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/BranchHygieneTest.java` unpushedBranchIsRefusedWithCountThenForced, mergedAndPushedDeleteKeepsNoBackup | unit |
+| Designer branch switch or commit checkout in Combined needs the gateway's config write permission (the permission rule alone; the RPC path needs the real Designer) | designer | `gateway/src/test/java/com/operametrix/ignition/git/GatewayWriteTest.java` | unit |
 | POST /branch-prs-settings | gateway | `test/regression/suite.js` "Fetch reports a deleted checked-out branch as information; pull request state says why it is off" | regression |
 | POST /config-join | gateway | `test/regression/suite.js` "Delete versioning keeps the remote; a new repository joins the remote history" | regression |
 | POST /project-add-peek | gateway | `test/regression/suite.js` "read a repository: branches and a project name from its title" | regression |
@@ -273,6 +282,8 @@ Three phases run only with `--only`:
 | Header: Delete merged branches tick | web | `test/regression/web.js` "Header › Delete merged branches tick is saved both ways" | web |
 | Header: Match remote… (preview, confirm) | web | `test/regression/web.js` "Header › Match remote… discards local commits after the preview" | web |
 | Header: Match remote… Cancel | web | `test/regression/web.js` "Header › Match remote… › Cancel keeps the local commits" | web |
+| Header: Match remote… names each uncommitted file and keeps them in a backup | web | `test/regression/web.js` "Header › Match remote… names each uncommitted file it discards, and keeps them in a backup" | web |
+| Header: Match remote… off with Reset and undo off | web | `test/regression/web.js` "Header › Match remote… is off with Reset and undo off in the Git policy, and says why" | web |
 | Header: Remote sync (Push), confirm | web | `test/regression/web.js` "Header › Remote sync › Push sends the branch as writer" | web |
 | Header: Remote sync, Cancel | web | `test/regression/web.js` "Header › Remote sync › Cancel pushes nothing" | web |
 | Header: Abort merge… confirm | web | `test/regression/web.js` "Header › Abort merge… puts the files back" | web |

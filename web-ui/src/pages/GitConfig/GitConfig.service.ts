@@ -267,9 +267,11 @@ export interface MatchRemoteResp {
   ahead?: number;
   behind?: number;
   uncommitted?: number;
+  uncommittedFiles?: string[];
   sameContents?: boolean;
   differingFiles?: number;
   commits?: string[];
+  backup?: string;
 }
 export interface RemoteResp {
   configured: boolean;

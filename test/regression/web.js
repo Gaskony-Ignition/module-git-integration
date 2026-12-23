@@ -784,6 +784,31 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(got && onDisk('config/zz-web-match.txt'), `head=${head()} want ${tip} ${await toastText()}`);
     });
 
+    await check('Header › Match remote… names each uncommitted file it discards, and keeps them in a backup', async () => {
+      await inSync();
+      await holiday();
+      const tip = remoteCommit('dev', 'gateway', `echo m > config/zz-web-mdirty-r-${RUN}.txt && git add -A && git commit -qm "web match dirty"`);
+      await api('POST', '/config-fetch', {});
+      // Past the auto-commit, which the hold keeps off the file.
+      await api('POST', '/commit-hold', { repo: 'config' });
+      const heldAt = Date.now();
+      const f = `config/zz-web-mdirty-${RUN}.txt`;
+      dexec(`echo unsaved > ${DATA}/${f} && chown 2003:2003 ${DATA}/${f}`);
+      const refs = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-match-remote$/.test(r));
+      const before = refs();
+      await open();
+      await button('Match remote…').click();
+      const named = await modal().getByText(f, { exact: true }).waitFor({ timeout: 15000 }).then(() => true, () => false);
+      await confirm('Match remote');
+      const got = await until(async () => head() === tip, 30000);
+      const made = refs().filter((r) => !before.includes(r));
+      const kept = made.length === 1 ? cgit('.', `show ${made[0]}:${f}`) : '';
+      // The 45 s hold outlasts this check: the next one needs the auto-commit back.
+      await sleep(Math.max(0, heldAt + 46000 - Date.now()));
+      return pass(named && got && !onDisk(f) && kept === 'unsaved',
+        `named=${named} head=${head()} want ${tip} gone=${!onDisk(f)} backup=${made} kept="${kept}" ${await toastText()}`);
+    });
+
     await check('Graph › toolbar Match remote… (gateway repository) discards local commits after the preview', async () => {
       await inSync();
       await holiday();

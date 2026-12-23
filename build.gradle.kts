@@ -6,7 +6,7 @@ plugins {
 }
 
 // SDK jars to compile against (latest stable 8.3.x on IA Nexus).
-val sdk_version = "8.3.11"
+val sdk_version = "8.3.6"
 extra["sdk_version"] = sdk_version
 
 // Minimum gateway the module installs on. Decoupled from sdk_version: the migration
@@ -50,5 +50,7 @@ ignitionModule {
         "com.operametrix.ignition.git.GatewayHook" to "G"
     ))
 
-    skipModlSigning.set(false)
+    // -Punsigned builds GitIntegration-<ver>.unsigned.modl with no signing key, for a test gateway
+    // started with -Dignition.allowunsignedmodules=true (test/regression/docker.sh).
+    skipModlSigning.set(providers.gradleProperty("unsigned").isPresent)
 }
