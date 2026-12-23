@@ -539,6 +539,29 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         && opened && await tabSelected('Settings') && await tabSelected('Remote'), `steps "${steps}" opened=${opened}`);
     });
 
+    await check('Set up versioning › on Changes, the credential step\'s Settings › Remote link opens Settings › Remote', async () => {
+      await open('Changes');
+      const card = setupCard().first();
+      await card.waitFor({ timeout: 15000 });
+      // The second step's link (Set the remote) and the third's (Add its credential) read the same.
+      const links = card.getByRole('button', { name: 'Settings › Remote', exact: true });
+      const count = await links.count();
+      await card.locator('li').filter({ hasText: 'Add its credential' }).getByRole('button', { name: 'Settings › Remote', exact: true }).click();
+      const opened = await pg.locator('#cfg-uri-input').waitFor({ timeout: 15000 }).then(() => true, () => false);
+      return pass(count === 2 && opened && await tabSelected('Settings') && await tabSelected('Remote'), `links=${count} opened=${opened}`);
+    });
+
+    await check('Set up versioning › Configure versioning\'s Changes › Push link closes the drawer and opens Changes', async () => {
+      await open('Logs');
+      await button('Configure versioning').click();
+      const region = drawer().getByRole('region', { name: 'Set up versioning' });
+      await region.waitFor({ timeout: 15000 });
+      await region.getByRole('button', { name: 'Changes › Push', exact: true }).click();
+      const closed = await pg.locator('.MuiDrawer-paper').waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false);
+      const onChanges = await until(async () => ((await tabSelected('Changes')) ? true : null), 10000, 500);
+      return pass(closed && !!onChanges && !(await tabSelected('Logs')), `drawer closed=${closed} changes=${!!onChanges}`);
+    });
+
     await check('Configure versioning › Open Settings › Remote', async () => {
       await open('Changes');
       await button('Configure versioning').click();
@@ -832,7 +855,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(got && anc === 'y', `file=${got} ancestor=${anc} ${await toastText()}`);
     });
 
-    await check('Changes › What changed shows an uncommitted resource\'s change line by line; Commit there records it; then Nothing to commit', async () => {
+    await check('Changes › What changed shows an uncommitted resource\'s change line by line and Hide closes it; Commit there records it; then Nothing to commit', async () => {
       await inSync();
       const { name } = await holiday();
       await waitSettled();
@@ -847,6 +870,12 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await d.locator('.gitcfg-diff-rows').waitFor({ timeout: 15000 });
       const shown = await d.innerText();
       const diff = /2026-12-24/.test(shown) && /2026-10-31/.test(shown);
+      // The same button, reading Hide while the change is open, closes it.
+      const toggle = panelRow(HOL(name)).getByRole('button', { name: `What changed in ${HOL(name)}` });
+      const hideLabel = (await toggle.innerText()).trim();
+      await toggle.click();
+      const hidden = await d.waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false);
+      const again = (await toggle.innerText()).trim();
       await panelRow(HOL(name)).locator('input[type="checkbox"]').check();
       await panel().getByLabel('Commit message').fill(`web changes ${RUN}`);
       await panel().getByRole('button', { name: /^Commit \d/ }).click();
@@ -855,7 +884,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const nothing = await pg.getByText(/^Nothing to commit/).waitFor({ timeout: 30000 }).then(() => true, () => false);
       // The 45 s hold outlasts this check: the next one needs the auto-commit back.
       await until(async () => (await remote()).holdMs === 0, 60000, 1000);
-      return pass(diff && done && nothing, `diff=${diff} committed=${!!done} nothing=${nothing} ${await toastText()}`);
+      return pass(diff && hideLabel === 'Hide' && hidden && again === 'What changed' && done && nothing,
+        `diff=${diff} button "${hideLabel}"→"${again}" hidden=${hidden} committed=${!!done} nothing=${nothing} ${await toastText()}`);
     });
 
     await check('Settings › Policy › Delete merged branches tick is saved both ways', async () => {

@@ -103,7 +103,7 @@
   margin-bottom: var(--gitcfg-space-3);
 }
 
-// Remote sync status text in the header — bold, slightly larger, no chip background.
+// The ahead/behind status text in the header — bold, slightly larger, no chip background.
 .gitcfg-sync-status {
   font-weight: var(--font-weight-bold);
   font-size: var(--gitcfg-text-lg);

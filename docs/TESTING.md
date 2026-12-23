@@ -314,7 +314,7 @@ definitions those phases would trip over. The three:
 | Page tabs open (Changes, History, Projects, Settings and its Remote, Credentials, Policy, Runner and Git ignore, Logs, Help) | web | `test/regression/web.js` "Configure versioning › Open Settings › Remote", "Tabs › Changes, History, Projects, Settings, Logs and Help; Settings holds Remote, Credentials, Policy, Runner and Git ignore" | web |
 | Changes toolbar: Fetch | web | `test/regression/web.js` "Changes › toolbar Fetch updates origin and changes no files" | web |
 | Changes toolbar: Pull | web | `test/regression/web.js` "Changes › toolbar Pull merges the remote branch in" | web |
-| Changes: What changed (diff of an uncommitted resource), Commit there, Nothing to commit | web | `test/regression/web.js` "Changes › What changed shows an uncommitted resource's change line by line; Commit there records it; then Nothing to commit" | web |
+| Changes: What changed (diff of an uncommitted resource) and Hide, Commit there, Nothing to commit | web | `test/regression/web.js` "Changes › What changed shows an uncommitted resource's change line by line and Hide closes it; Commit there records it; then Nothing to commit" | web |
 | Header: no Fetch, Pull, Match remote or Push (they are on the toolbar) | web | `test/regression/web.js` "Header › only the state, Abort merge and Configure versioning: no Fetch, Pull, Match remote or Push" | web |
 | Settings › Policy: Delete merged branches tick | web | `test/regression/web.js` "Settings › Policy › Delete merged branches tick is saved both ways" | web |
 | Changes toolbar: Match remote… (preview, confirm) | web | `test/regression/web.js` "Changes › toolbar Match remote… discards local commits after the preview" | web |
@@ -332,47 +332,49 @@ definitions those phases would trip over. The three:
 | Header: Configure versioning button (opens drawer) | web | `test/regression/web.js` "History › Set the gateway remote opens Configure versioning" | web |
 | Configure versioning drawer: Open Settings › Remote | web | `test/regression/web.js` "Configure versioning › Open Settings › Remote" | web |
 | First-run checklist (Changes and Configure versioning): initialise, remote, credential, first push, each ticking itself off | web | `test/regression/web.js` "Set up versioning › the checklist ticks off initialise, remote, credential and first push, and goes once all four are done" | web |
+| First-run checklist on Changes: the credential step's Settings › Remote link | web | `test/regression/web.js` "Set up versioning › on Changes, the credential step's Settings › Remote link opens Settings › Remote" | web |
+| First-run checklist in Configure versioning: Changes › Push link (closes the drawer) | web | `test/regression/web.js` "Set up versioning › Configure versioning's Changes › Push link closes the drawer and opens Changes" | web |
 | Configure versioning drawer: Delivery select, branch, interval, Save | web | `test/regression/web.js` "Configure versioning › Delivery saved (Sync — replace, branch, interval)" | web |
 | Configure versioning drawer: Sync now | web | `test/regression/web.js` "Configure versioning › Sync now brings the branch in" | web |
 | Configure versioning drawer: Cancel | web | `test/regression/web.js` "Configure versioning › Cancel saves nothing" | web |
 | Configure versioning drawer: policy-refused deliveries disabled | web | `test/regression/web.js` "Configure versioning › Delivery refused by the policy is listed disabled and cannot be picked" | web |
 | Configure versioning drawer: Delivery Sync — pull (Combined) | web | `test/regression/web.js` "Configure versioning (Combined) › Delivery Sync — pull saved" | web |
-| Layout tab: Switch to Combined… confirm | web | `test/regression/web.js` "Configure versioning › Layout › Switch to Combined…" | web |
-| Layout tab: Switch to Combined… Cancel | web | `test/regression/web.js` "Configure versioning › Layout › Switch to Combined… › Cancel keeps the layout" | web |
-| Layout tab: Switch to Separate… confirm, restore history ticked | web | `test/regression/web.js` "Configure versioning › Layout › Switch to Separate… with earlier history restored" | web |
-| Layout tab: Restore history unticked | web | `test/regression/web.js` "Configure versioning › Layout › Restore history unticked gives each project a new repository" | web |
-| Layout tab: Archive leftover .git ticked | web | `test/regression/web.js` "Configure versioning › Layout › Archive leftovers ticked moves a project's own .git to var/git-archive" | web |
-| Layout tab: Archive leftover .git unticked | web | `test/regression/web.js` "Configure versioning › Layout › Archive leftovers unticked: a project's own .git refuses the switch and stays" | web |
-| Delete tab: Delete versioning confirm (keeps remote) | web | `test/regression/web.js` "Configure versioning › Delete versioning keeps the saved remote" | web |
-| Delete tab: Also remove the saved remote tick | web | `test/regression/web.js` "Configure versioning › Delete versioning with Also remove the saved remote" | web |
-| Delete tab: Cancel | web | `test/regression/web.js` "Configure versioning › Delete › Cancel keeps versioning" | web |
-| Remote tab: Save Changes (URI, branch, username, token) | web | `test/regression/web.js` "Remote › Save Changes stores the URI, branch, username and token" | web |
-| Remote tab: Save Changes with referenced secret (provider, secret name) | web | `test/regression/web.js` "Remote › Save Changes with a Referenced secret authenticates with the provider's secret" | web |
-| Remote tab: Test connection | web | `test/regression/web.js` "Remote › Test connection reaches the server with the token" | web |
-| Remote tab: Create token on GitHub | web | `test/regression/web.js` "Remote › Create token on GitHub opens the host's token page" | web |
-| Remote tab: Remove remote… confirm | web | `test/regression/web.js` "Remote › Remove remote… (confirmed)" | web |
-| Remote tab: Remove remote… Cancel | web | `test/regression/web.js` "Remote › Remove remote… › Cancel keeps the remote" | web |
-| Remote tab: Remove remote… on the blank page | web | `test/regression/web.js` "Remote › Remove remote… on the blank page (remote kept by Delete versioning)" | web |
-| Credentials: Add credential, HTTPS typed token | web | `test/regression/web.js` "Credentials › Add credential (HTTPS, typed token)" | web |
-| Credentials: Add credential, HTTPS stored secret | web | `test/regression/web.js` "Credentials › Add credential (HTTPS, stored secret) authenticates with the provider's secret" | web |
-| Credentials: Add credential, SSH key | web | `test/regression/web.js` "Credentials › Add credential (SSH key, typed)" | web |
-| Credentials: Add credential Cancel | web | `test/regression/web.js` "Credentials › Add credential › Cancel stores nothing" | web |
-| Credentials: Edit (rename) | web | `test/regression/web.js` "Credentials › Edit keeps the credential and renames it" | web |
-| Credentials: Edit Cancel | web | `test/regression/web.js` "Credentials › Edit › Cancel keeps the name" | web |
-| Credentials: Remove confirm | web | `test/regression/web.js` "Credentials › Remove (confirmed)" | web |
-| Credentials: Remove Cancel | web | `test/regression/web.js` "Credentials › Remove › Cancel keeps it" | web |
-| Credentials: Check | web | `test/regression/web.js` "Credentials › Check asks the remote with the stored token" | web |
-| Credentials: Pull request status Save | web | `test/regression/web.js` "Credentials › Pull request status saved" | web |
-| Credentials: Edit ⋮ Create Override confirm | web | `test/regression/web.js` "Credentials › Edit › ⋮ Create Override in Dev" | web |
-| Credentials: Edit ⋮ Create Override Cancel | web | `test/regression/web.js` "Credentials › Edit › ⋮ Create Override › Cancel creates nothing" | web |
-| Credentials: Edit ⋮ Remove Override confirm | web | `test/regression/web.js` "Credentials › Edit › pick the Dev definition › ⋮ Remove Override › Cancel keeps it" | web |
-| Credentials: Edit ⋮ Remove Override Cancel | web | `test/regression/web.js` "Credentials › Edit › pick the Dev definition › ⋮ Remove Override › Cancel keeps it" | web |
-| Runner tab: Save Changes (enable, new token) | web | `test/regression/web.js` "Runner › Save Changes turns deliveries on and issues a token that works" | web |
-| Runner tab: Copy token | web | `test/regression/web.js` "Runner › Copy puts the token on the clipboard" | web |
-| Policy tab: Save Changes (every setting) | web | `test/regression/web.js` "Policy › Save Changes stores every setting" | web |
-| Policy tab: ? help | web | `test/regression/web.js` "Policy › ? shows what a setting allows" | web |
-| Policy tab: Audit log Edit, Save | web | `test/regression/web.js` "Policy › Audit log › Edit saves the profile choice" | web |
-| Policy tab: Audit log Edit, Cancel | web | `test/regression/web.js` "Policy › Audit log › Edit › Cancel keeps the profile choice" | web |
+| Configure versioning drawer, layout: Switch to Combined… confirm | web | `test/regression/web.js` "Configure versioning › Layout › Switch to Combined…" | web |
+| Configure versioning drawer, layout: Switch to Combined… Cancel | web | `test/regression/web.js` "Configure versioning › Layout › Switch to Combined… › Cancel keeps the layout" | web |
+| Configure versioning drawer, layout: Switch to Separate… confirm, restore history ticked | web | `test/regression/web.js` "Configure versioning › Layout › Switch to Separate… with earlier history restored" | web |
+| Configure versioning drawer, layout: Restore history unticked | web | `test/regression/web.js` "Configure versioning › Layout › Restore history unticked gives each project a new repository" | web |
+| Configure versioning drawer, layout: Archive leftover .git ticked | web | `test/regression/web.js` "Configure versioning › Layout › Archive leftovers ticked moves a project's own .git to var/git-archive" | web |
+| Configure versioning drawer, layout: Archive leftover .git unticked | web | `test/regression/web.js` "Configure versioning › Layout › Archive leftovers unticked: a project's own .git refuses the switch and stays" | web |
+| Configure versioning drawer, delete: Delete versioning confirm (keeps remote) | web | `test/regression/web.js` "Configure versioning › Delete versioning keeps the saved remote" | web |
+| Configure versioning drawer, delete: Also remove the saved remote tick | web | `test/regression/web.js` "Configure versioning › Delete versioning with Also remove the saved remote" | web |
+| Configure versioning drawer, delete: Cancel | web | `test/regression/web.js` "Configure versioning › Delete › Cancel keeps versioning" | web |
+| Settings › Remote: Save Changes (URI, branch, username, token) | web | `test/regression/web.js` "Remote › Save Changes stores the URI, branch, username and token" | web |
+| Settings › Remote: Save Changes with referenced secret (provider, secret name) | web | `test/regression/web.js` "Remote › Save Changes with a Referenced secret authenticates with the provider's secret" | web |
+| Settings › Remote: Test connection | web | `test/regression/web.js` "Remote › Test connection reaches the server with the token" | web |
+| Settings › Remote: Create token on GitHub | web | `test/regression/web.js` "Remote › Create token on GitHub opens the host's token page" | web |
+| Settings › Remote: Remove remote… confirm | web | `test/regression/web.js` "Remote › Remove remote… (confirmed)" | web |
+| Settings › Remote: Remove remote… Cancel | web | `test/regression/web.js` "Remote › Remove remote… › Cancel keeps the remote" | web |
+| Settings › Remote: Remove remote… on the blank page | web | `test/regression/web.js` "Remote › Remove remote… on the blank page (remote kept by Delete versioning)" | web |
+| Settings › Credentials: Add credential, HTTPS typed token | web | `test/regression/web.js` "Credentials › Add credential (HTTPS, typed token)" | web |
+| Settings › Credentials: Add credential, HTTPS stored secret | web | `test/regression/web.js` "Credentials › Add credential (HTTPS, stored secret) authenticates with the provider's secret" | web |
+| Settings › Credentials: Add credential, SSH key | web | `test/regression/web.js` "Credentials › Add credential (SSH key, typed)" | web |
+| Settings › Credentials: Add credential Cancel | web | `test/regression/web.js` "Credentials › Add credential › Cancel stores nothing" | web |
+| Settings › Credentials: Edit (rename) | web | `test/regression/web.js` "Credentials › Edit keeps the credential and renames it" | web |
+| Settings › Credentials: Edit Cancel | web | `test/regression/web.js` "Credentials › Edit › Cancel keeps the name" | web |
+| Settings › Credentials: Remove confirm | web | `test/regression/web.js` "Credentials › Remove (confirmed)" | web |
+| Settings › Credentials: Remove Cancel | web | `test/regression/web.js` "Credentials › Remove › Cancel keeps it" | web |
+| Settings › Credentials: Check | web | `test/regression/web.js` "Credentials › Check asks the remote with the stored token" | web |
+| Settings › Credentials: Pull request status Save | web | `test/regression/web.js` "Credentials › Pull request status saved" | web |
+| Settings › Credentials: Edit ⋮ Create Override confirm | web | `test/regression/web.js` "Credentials › Edit › ⋮ Create Override in Dev" | web |
+| Settings › Credentials: Edit ⋮ Create Override Cancel | web | `test/regression/web.js` "Credentials › Edit › ⋮ Create Override › Cancel creates nothing" | web |
+| Settings › Credentials: Edit ⋮ Remove Override confirm | web | `test/regression/web.js` "Credentials › Edit › pick the Dev definition › ⋮ Remove Override › Cancel keeps it" | web |
+| Settings › Credentials: Edit ⋮ Remove Override Cancel | web | `test/regression/web.js` "Credentials › Edit › pick the Dev definition › ⋮ Remove Override › Cancel keeps it" | web |
+| Settings › Runner: Save Changes (enable, new token) | web | `test/regression/web.js` "Runner › Save Changes turns deliveries on and issues a token that works" | web |
+| Settings › Runner: Copy token | web | `test/regression/web.js` "Runner › Copy puts the token on the clipboard" | web |
+| Settings › Policy: Save Changes (every setting) | web | `test/regression/web.js` "Policy › Save Changes stores every setting" | web |
+| Settings › Policy: ? help | web | `test/regression/web.js` "Policy › ? shows what a setting allows" | web |
+| Settings › Policy: Audit log Edit, Save | web | `test/regression/web.js` "Policy › Audit log › Edit saves the profile choice" | web |
+| Settings › Policy: Audit log Edit, Cancel | web | `test/regression/web.js` "Policy › Audit log › Edit › Cancel keeps the profile choice" | web |
 | Projects: Edit, version a project local-only | web | `test/regression/web.js` "Projects › Edit › version a project local-only" | web |
 | Projects: Edit, version a project with remote and credential | web | `test/regression/web.js` "Projects › Edit › version a project with a remote and credential" | web |
 | Projects: Edit, change remote URL and credential | web | `test/regression/web.js` "Projects › Edit › change a project's remote URL and credential" | web |
@@ -402,8 +404,8 @@ definitions those phases would trip over. The three:
 | History: double-click a branch only on the remote | web | `test/regression/web.js` "History › double-click a branch only on the remote switches to it" | web |
 | History: double-click, Cancel (project) | web | `test/regression/web.js` "History › double-click › Cancel stays on the branch" | web |
 | History: double-click, Cancel (remote branch) | web | `test/regression/web.js` "History › Switch › Cancel stays on the branch" | web |
-| History: checkout refused on a dirty tree | web | `test/regression/web.js` "History › double-click on a dirty tree is refused with the files and moves nothing" | web |
-| History: checkout refused for unrelated history | web | `test/regression/web.js` "History › Switch to a branch with no history in common is refused and deletes nothing" | web |
+| History: Switch refused on a dirty tree | web | `test/regression/web.js` "History › double-click on a dirty tree is refused with the files and moves nothing" | web |
+| History: Switch refused for unrelated history | web | `test/regression/web.js` "History › Switch to a branch with no history in common is refused and deletes nothing" | web |
 | History: graph label click switches | web | `test/regression/web.js` "History › a branch label in the graph switches to it" | web |
 | History: commit detail and Copy SHA | web | `test/regression/web.js` "History › a commit opens its detail; Copy SHA puts the SHA on the clipboard" | web |
 | History: commit detail resource diff | web | `test/regression/web.js` "History › a changed resource in the commit detail shows its old and new content" | web |
@@ -464,10 +466,10 @@ definitions those phases would trip over. The three:
 | History: sidebar tag Delete confirm | web | `test/regression/web.js` "History › sidebar › Delete a tag (confirmed) deletes only that tag; the confirm says a pushed copy stays on the remote" | web |
 | History: sidebar tag Delete Cancel | web | `test/regression/web.js` "History › sidebar › Delete a tag › Cancel keeps it" | web |
 | History: commit menu and create/delete dialogs at 1366×640 (menu inside the window, no page scroll) | web | `test/regression/web.js` "History › the commit menu and the create and delete dialogs fit at 1366×640 with no page scroll" | web |
-| History (Combined): checkout switches every project | web | `test/regression/web.js` "History (Combined) › checking out a branch switches every project" | web |
+| History (Combined): Switch switches every project | web | `test/regression/web.js` "History (Combined) › checking out a branch switches every project" | web |
 | History (Combined): a project's search and commit detail | web | `test/regression/web.js` "History (Combined) › a project's search and commit detail see only that project, paths project-relative" | web |
 | History (Combined): right-click › Create tag here… on a project | web | `test/regression/web.js` "History (Combined) › right-click › Create tag here… on a project tags the gateway repository at that commit" | web |
-| History toolbar: Remote sync (gateway repository), with a tag | web | `test/regression/web.js` "History › toolbar Push (gateway repository) pushes the branch and a new tag as writer" | web |
+| History toolbar: Push (gateway repository), with a tag | web | `test/regression/web.js` "History › toolbar Push (gateway repository) pushes the branch and a new tag as writer" | web |
 | History toolbar: Fetch and Pull (gateway repository) | web | `test/regression/web.js` "History › toolbar Fetch (gateway repository) shows ↓1 and changes no files; Pull brings the commit in and draws it" | web |
 | History toolbar: Match remote… (gateway repository) | web | `test/regression/web.js` "History › toolbar Match remote… (gateway repository) discards local commits after the preview" | web |
 | History toolbar: Join remote history… (gateway repository) | web | `test/regression/web.js` "History › toolbar Join remote history… (gateway repository) puts this gateway on top of an unrelated remote" | web |
@@ -479,35 +481,35 @@ definitions those phases would trip over. The three:
 | Graph toolbar (Combined): a project's toolbar acts on the gateway repository | web | `test/regression/web.js` "History (Combined) › a project's toolbar says it acts on the gateway repository; Push pushes it as writer" | web |
 | History: Reset… opens on Hard; Soft and Mixed behind Advanced | web | `test/regression/web.js` "History › Reset… opens on Hard, saying what it keeps in a backup; Soft and Mixed are only behind Advanced; Cancel changes nothing" | web |
 | History: Switch button on a local and a remote-only branch row | web | `test/regression/web.js` "History › Switch on a local branch row switches to it (gateway repository); Switch on a remote-only row makes a tracking branch" | web |
-| History: a gateway commit's resources (the Gateway history tab before 4.12.0) | web | `test/regression/web.js` "History › a gateway commit lists its resources" | web |
+| History: a gateway commit's resources | web | `test/regression/web.js` "History › a gateway commit lists its resources" | web |
 | History: a gateway commit's resource diff | web | `test/regression/web.js` "History › a gateway commit's resource opens its diff" | web |
 | History: commit menu Restore this version…, confirm | web | `test/regression/web.js` "History › right-click › Restore this version… brings a deleted resource back, as a new commit on the branch" | web |
 | History: Show older commits (200 more, up to 500) | web | `test/regression/web.js` "History › Show older commits draws the next 200 (the Gateway history tab's Load older commits)" | web |
 | History: Restore this version… Cancel | web | `test/regression/web.js` "History › right-click › Restore this version… › Cancel changes nothing" | web |
-| Git ignore: tick/untick a file, Save | web | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web |
-| Git ignore: re-tick, Save | web | `test/regression/web.js` "Git ignore › ticking it again and Save versions it" | web |
-| Git ignore: Search box | web | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web |
-| Git ignore: Edit .gitignore (raw text) Save | web | `test/regression/web.js` "Git ignore › Edit .gitignore saves the raw text" | web |
-| Git ignore: switch view with unsaved ticks, Discard | web | `test/regression/web.js` "Git ignore › switching view with unsaved ticks › Discard drops them" | web |
-| Git ignore: switch view with unsaved ticks, Keep editing | web | `test/regression/web.js` "Git ignore › switching view with unsaved ticks › Keep editing keeps them" | web |
-| Git ignore: Discard my edit and reload | web | `test/regression/web.js` "Git ignore › an open edit notices the gateway's .gitignore changed by a pull elsewhere; Discard my edit and reload follows it" | web |
-| Git ignore: Collapse | web | `test/regression/web.js` "Git ignore › Collapse shows only the top level" | web |
-| Git ignore: open a folder (twisty) | web | `test/regression/web.js` "Git ignore › a folder opens to its contents" | web |
-| Git ignore: Expand | web | `test/regression/web.js` "Git ignore › Expand opens three levels" | web |
-| Git ignore: Show excluded tick | web | `test/regression/web.js` "Git ignore › Show excluded off hides excluded rows" | web |
-| Git ignore: Jump to | web | `test/regression/web.js` "Git ignore › Jump to opens just that folder" | web |
-| Git ignore: ? what is not versioned | web | `test/regression/web.js` "Git ignore › ? explains what is not versioned" | web |
+| Settings › Git ignore: tick/untick a file, Save | web | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web |
+| Settings › Git ignore: re-tick, Save | web | `test/regression/web.js` "Git ignore › ticking it again and Save versions it" | web |
+| Settings › Git ignore: Search box | web | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web |
+| Settings › Git ignore: Edit .gitignore (raw text) Save | web | `test/regression/web.js` "Git ignore › Edit .gitignore saves the raw text" | web |
+| Settings › Git ignore: switch view with unsaved ticks, Discard | web | `test/regression/web.js` "Git ignore › switching view with unsaved ticks › Discard drops them" | web |
+| Settings › Git ignore: switch view with unsaved ticks, Keep editing | web | `test/regression/web.js` "Git ignore › switching view with unsaved ticks › Keep editing keeps them" | web |
+| Settings › Git ignore: Discard my edit and reload | web | `test/regression/web.js` "Git ignore › an open edit notices the gateway's .gitignore changed by a pull elsewhere; Discard my edit and reload follows it" | web |
+| Settings › Git ignore: Collapse | web | `test/regression/web.js` "Git ignore › Collapse shows only the top level" | web |
+| Settings › Git ignore: open a folder (twisty) | web | `test/regression/web.js` "Git ignore › a folder opens to its contents" | web |
+| Settings › Git ignore: Expand | web | `test/regression/web.js` "Git ignore › Expand opens three levels" | web |
+| Settings › Git ignore: Show excluded tick | web | `test/regression/web.js` "Git ignore › Show excluded off hides excluded rows" | web |
+| Settings › Git ignore: Jump to | web | `test/regression/web.js` "Git ignore › Jump to opens just that folder" | web |
+| Settings › Git ignore: ? what is not versioned | web | `test/regression/web.js` "Git ignore › ? explains what is not versioned" | web |
 | Ignored changes notice: Git ignore link and Dismiss | web | `test/regression/web.js` "Ignored changes › Git ignore link and Dismiss" | web |
 | Logs: Clear | web | `test/regression/web.js` "Logs › lists the events and Clear empties them" | web |
-| Remote tab: Use a different username tick | web | `test/regression/web.js` "Remote › Use a different username: unticked sends \"git\", ticked sends the name typed" | web |
-| Policy, Remote and Runner tabs: Resource Definitions menu Create Override / Move Definition / Remove Override and the Collection / Select Definition pickers | web | `test/regression/web.js` "Policy/Remote/Runner › ⋮ Create Override, Collection Dev", "… Move Definition, Collection Prod", "… Remove Override" | web |
-| Credentials: Snippet copy button | web | `test/regression/web.js` "Runner › Copy puts the token on the clipboard" (the Snippet is only rendered on the Runner tab) | web |
+| Settings › Remote: Use a different username tick | web | `test/regression/web.js` "Remote › Use a different username: unticked sends \"git\", ticked sends the name typed" | web |
+| Settings › Policy, Remote and Runner: Resource Definitions menu Create Override / Move Definition / Remove Override and the Collection / Select Definition pickers | web | `test/regression/web.js` "Policy/Remote/Runner › ⋮ Create Override, Collection Dev", "… Move Definition, Collection Prod", "… Remove Override" | web |
+| Settings › Credentials: Snippet copy button | web | `test/regression/web.js` "Runner › Copy puts the token on the clipboard" (the Snippet is only rendered on the Runner tab) | web |
 | Projects drawer: Authenticate as select | web | `test/regression/web.js` "Projects › Edit › Authenticate as another user is refused and saves nothing" | web |
 | Git command: commit panel (git add + git commit --only, ticked resource), run by git in a copy: same commit | web | `test/regression/web.js` "Git command › commit panel shows git add and git commit --only for the ticked resource; git running it gives the same commit" | web |
 | Git command: Amend (git commit --amend --reset-author --only) | web | `test/regression/web.js` "Git command › Amend shows git commit --amend --reset-author --only; git running it gives the same commit" | web |
 | Git command: Revert… confirm (git revert --no-edit) | web | `test/regression/web.js` "Git command › Revert… shows git revert --no-edit <sha>; git running it gives the same tree" | web |
 | Git command: Cherry-pick… confirm (git cherry-pick) | web | `test/regression/web.js` "Git command › Cherry-pick… shows git cherry-pick <sha>; git running it gives the same tree" | web |
-| Git command: Reset… dialog, each mode (git reset --soft / --mixed / --hard) | web | `test/regression/web.js` "Git command › Reset… Soft …", "… Mixed …", "… Hard shows git reset --<mode> <sha>; git running it leaves the same branch, index and files" | web |
+| Git command: Reset… dialog, each mode (git reset --soft / --mixed / --hard) | web | `test/regression/web.js` "Git command › Reset… Soft shows git reset --soft <sha>; git running it leaves the same branch, index and files", "Git command › Reset… Mixed shows git reset --mixed <sha>; git running it leaves the same branch, index and files", "Git command › Reset… Hard shows git reset --hard <sha>; git running it leaves the same branch, index and files" | web |
 | Git command: Discard… confirm (git restore + git clean) | web | `test/regression/web.js` "Git command › Discard… shows git restore for the edited resource and git clean for the new one; git running them leaves the same files" | web |
 | Git command: Create branch here… and Create tag here… (git branch, git tag -a) | web | `test/regression/web.js` "Git command › Create branch here… and Create tag here… (with a message) show git branch and git tag -a; git running them makes the same refs" | web |
 | Git command: Delete a tag, Delete a branch (git tag -d, git branch -d) | web | `test/regression/web.js` "Git command › Delete a tag and Delete a branch show git tag -d and git branch -d; git running them removes the same refs" | web |
@@ -552,7 +554,7 @@ definitions those phases would trip over. The three:
 | Actions palette: Undo… (Undo stash…: the stash comes off, the change is back) | web | `test/regression/web.js` "Actions palette › chosen on a project: Create tag at main…, Search commits, Push…, Pull, Stash… and Undo stash… each do what their own control does" | web |
 | Actions palette: Pull on the gateway repository | web | `test/regression/web.js` "Actions palette › chosen on the gateway repository: Pull, Merge this branch in, Push, Match remote… and Join remote history… each do what their own button does" | web |
 | Actions palette: Merge this branch in | web | `test/regression/web.js` "Actions palette › chosen on the gateway repository: Pull, Merge this branch in, Push, Match remote… and Join remote history… each do what their own button does" | web |
-| Actions palette: Remote sync | web | `test/regression/web.js` "Actions palette › chosen on the gateway repository: Pull, Merge this branch in, Push, Match remote… and Join remote history… each do what their own button does" | web |
+| Actions palette: Push | web | `test/regression/web.js` "Actions palette › chosen on the gateway repository: Pull, Merge this branch in, Push, Match remote… and Join remote history… each do what their own button does" | web |
 | Actions palette: Match remote… | web | `test/regression/web.js` "Actions palette › chosen on the gateway repository: Pull, Merge this branch in, Push, Match remote… and Join remote history… each do what their own button does" | web |
 | Actions palette: Join remote history… | web | `test/regression/web.js` "Actions palette › chosen on the gateway repository: Pull, Merge this branch in, Push, Match remote… and Join remote history… each do what their own button does" | web |
 | Git command: project toolbar Pull (git fetch + git merge of the upstream) | web | `test/regression/web.js` "History › toolbar Pull on a project brings the remote commit in and the graph reloads (↓0)" | web |
@@ -562,8 +564,8 @@ definitions those phases would trip over. The three:
 | Git command: Merge this branch in (git fetch + git merge origin/<branch>), run by git in a clone: same tree and parents | web | `test/regression/web.js` "History › Merge this branch in" | web |
 | Git command: gateway toolbar Fetch (git fetch --prune origin) | web | `test/regression/web.js` "History › toolbar Fetch (gateway repository) shows ↓1 and changes no files; Pull brings the commit in and draws it" | web |
 | Git command: gateway toolbar Pull (git fetch + git merge of the upstream) | web | `test/regression/web.js` "History › toolbar Fetch (gateway repository) shows ↓1 and changes no files; Pull brings the commit in and draws it" | web |
-| Git command: gateway toolbar Remote sync (git push to the upstream; the last action names the tags the remote received) | web | `test/regression/web.js` "History › toolbar Push (gateway repository) pushes the branch and a new tag as writer" | web |
-| Git command: gateway Remote sync with changes still pending (git add -A and git commit before the push) | web | `test/regression/web.js` "History › toolbar Push (gateway repository) with a change still pending shows git add -A and git commit before the push, and pushes that commit" | web |
+| Git command: gateway toolbar Push (git push to the upstream; the last action names the tags the remote received) | web | `test/regression/web.js` "History › toolbar Push (gateway repository) pushes the branch and a new tag as writer" | web |
+| Git command: gateway Push with changes still pending (git add -A and git commit before the push) | web | `test/regression/web.js` "History › toolbar Push (gateway repository) with a change still pending shows git add -A and git commit before the push, and pushes that commit" | web |
 | Git command: gateway toolbar Match remote… (git fetch, git reset --hard, git clean -fd) | web | `test/regression/web.js` "History › toolbar Match remote… (gateway repository) discards local commits after the preview" | web |
 | Git command: gateway toolbar Join remote history… (git fetch, git reset --soft, git add -A, git commit) | web | `test/regression/web.js` "History › toolbar Join remote history… (gateway repository) puts this gateway on top of an unrelated remote" | web |
 | Git command: stash Apply (git stash apply), run by git in a copy: same files and stash | web | `test/regression/web.js` "Git command › sidebar stash › Actions › Apply shows git stash apply and Drop… shows git stash drop; git running each gives the same files and stash" | web |

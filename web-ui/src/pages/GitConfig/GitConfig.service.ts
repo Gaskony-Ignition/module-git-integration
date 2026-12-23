@@ -311,7 +311,7 @@ export interface RemoteResp {
   secretName?: string;
   // Local commits not yet on the remote (0 = up to date).
   ahead?: number;
-  // Remote sync pushes the checked-out branch (pushFrom) to pushTo on the remote.
+  // Push pushes the checked-out branch (pushFrom) to pushTo on the remote.
   pushFrom?: string;
   pushTo?: string;
   lastPush?: { time: number; ok: boolean; error?: string };
