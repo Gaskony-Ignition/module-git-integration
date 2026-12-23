@@ -8,6 +8,22 @@ java {
     }
 }
 
+// The 2027 file (-Ptarget2027) has no SimpleORM: the legacy importer and its record classes are swapped
+// for a stub that does nothing (src/2027). The default 8.3 build compiles the real ones.
+if (rootProject.extra["target2027"] == true) {
+    sourceSets.main {
+        java.exclude(
+            "**/records/legacy/GitLegacyImporter.java",
+            "**/records/legacy/LegacyProjectsConfig.java",
+            "**/records/legacy/LegacyReposUsers.java",
+            "**/records/legacy/LegacyRemoteCredentials.java",
+            "**/records/legacy/LegacyUserSshKey.java",
+            "**/records/legacy/LegacyUserHttpsCredential.java"
+        )
+        java.srcDir("src/2027/java") // the stub sits outside its package path: the excludes above match by path
+    }
+}
+
 dependencies {
     api(project(":common"))
 

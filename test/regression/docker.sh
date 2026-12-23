@@ -21,11 +21,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 # Each image is labelled with its Dockerfile's hash, so an edited Dockerfile rebuilds it.
+# IGNITION=<tag> picks the gateway's Ignition version (default 8.3.10; 2027.2.0-beta4 for 2027): its
+# image is gitreg-gateway:<tag>, so both versions can be built and kept.
+IGNITION=${IGNITION:-8.3.10}
 for i in gateway gitserver runner; do
   f=$HERE/docker/$i.Dockerfile
   h=$(sha256sum "$f" | cut -c1-16)
-  if [ -n "$REBUILD" ] || [ "$(docker image inspect -f '{{index .Config.Labels "gitreg.hash"}}' "gitreg-$i" 2>/dev/null)" != "$h" ]; then
-    docker build -q --label "gitreg.hash=$h" -t "gitreg-$i" -f "$f" "$HERE/docker" >/dev/null
+  img=gitreg-$i; BA=()
+  if [ "$i" = gateway ]; then img=gitreg-gateway:$IGNITION; BA=(--build-arg "IGNITION=$IGNITION"); fi
+  if [ -n "$REBUILD" ] || [ "$(docker image inspect -f '{{index .Config.Labels "gitreg.hash"}}' "$img" 2>/dev/null)" != "$h" ]; then
+    docker build -q --label "gitreg.hash=$h" "${BA[@]}" -t "$img" -f "$f" "$HERE/docker" >/dev/null
   fi
 done
 VER=$(sed -n 's/^version=//p' "$REPO/version.properties")
@@ -38,7 +43,7 @@ mkdir -p "$REPO/build/gitreg-home"
 # same. As the calling user, with the socket's group, so build/ and the Gradle cache stay theirs.
 RUN=(docker run --rm --network host -u "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)"
   -v /var/run/docker.sock:/var/run/docker.sock -v "$REPO:$REPO" -w "$REPO"
-  -e HOME="$REPO/build/gitreg-home" -e IMAGE=gitreg-gateway -e GITSERVER_IMAGE=gitreg-gitserver
+  -e HOME="$REPO/build/gitreg-home" -e IMAGE=gitreg-gateway:$IGNITION -e IGNITION_VERSION=$IGNITION -e GITSERVER_IMAGE=gitreg-gitserver
   -e TMPDIR="$REPO/build" -e LOCAL_NAME="$NAME")
 [ -t 1 ] && RUN+=(-t)
 if [ -n "$MODL_GIVEN" ]; then

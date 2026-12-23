@@ -814,7 +814,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       remoteCommit('dev', 'gateway', `echo m > config/zz-web-m20-r-${RUN}.txt && git add -A && git commit -qm "web match twenty"`);
       await api('POST', '/config-fetch', {});
       await api('POST', '/commit-hold', { repo: 'config' });
-      dexec(`mkdir -p ${DATA}/config/zz-web-m20-${RUN} && for i in $(seq 20); do echo $i > ${DATA}/config/zz-web-m20-${RUN}/f$i.txt; done && chown -R 2003:2003 ${DATA}/config/zz-web-m20-${RUN}`);
+      dexec(`mkdir -p ${DATA}/config/zz-web-m20-${RUN} && ${Array.from({ length: 20 }, (_, n) => `echo ${n + 1} > ${DATA}/config/zz-web-m20-${RUN}/f${n + 1}.txt`).join(' && ')} && chown -R 2003:2003 ${DATA}/config/zz-web-m20-${RUN}`);
       let out = {};
       try {
         await open();
