@@ -971,7 +971,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(done && headOf(PL) === head && !exists(PL, 'dz-fetched.txt'), `origin/main=${gq(PL, 'rev-parse refs/remotes/origin/main').slice(0, 7)} remote=${(fetched || '').slice(0, 7)}`);
     });
 
-    const PS = '^Pull Settings$';
+    const PS = '^Pull$';
     const openPull = async () => {
       await dockTab('Commit');
       await press(MAIN(), 'Pull', { cls: '^JButton ' });
@@ -985,7 +985,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(headOf(PL) === head && !exists(PL, 'dz-fetched.txt'), 'head moved');
     });
 
-    await dz('Pull popup › Pull and Import merges the remote branch and imports the ticked tags, theme and images', async () => {
+    await dz('Pull popup › Pull merges the remote branch and imports the ticked tags, theme and images', async () => {
       const TAG = `DzTag_${RUN}`;
       const THEME = `dz-theme-${RUN}`;
       const IMG = `dz-${RUN}`;
@@ -1005,7 +1005,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         const c = find(PS, 'JCheckBox', exact(b))[0];
         if (!c.selected) await press(PS, b, { cls: 'JCheckBox' });
       }
-      await press(PS, 'Pull and Import');
+      await press(PS, 'Pull');
       const merged = await until(async () => (gq(PL, `merge-base --is-ancestor ${remoteHead} HEAD && echo y`) === 'y' ? true : null), 60000, 1000);
       // The imports land after the merge: wait for all four, not a fixed time.
       let tagged = '', themed = '', imaged = '', intoExisting = '';
@@ -1037,7 +1037,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     async function pullIntoConflict() {
       await openPull();
       await choose(PS, 0, '^origin$');
-      await press(PS, 'Pull and Import');
+      await press(PS, 'Pull');
       await waitWin(MC, 60000);
       return waitFor(() => { const t = conflictRows(); return t && t.rows.length === 2 && t; }, 10000, 'conflict rows');
     }

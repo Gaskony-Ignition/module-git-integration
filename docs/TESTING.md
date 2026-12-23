@@ -227,7 +227,7 @@ Three phases run only with `--only`:
 | POST /branch-rename-master (gateway repository) | gateway | `test/regression/web.js` "Header › Rename local master to main (offered when the automatic rename failed)" | web |
 | POST /branch-rename-master (project) | gateway | `test/regression/web.js` "Projects › Rename to main (offered when the automatic rename failed)" | web |
 | GET /tree-search | gateway | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web |
-| RPC pull (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Pull popup › Pull and Import merges the remote branch and imports the ticked tags, theme and images" | designer |
+| RPC pull (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Pull popup › Pull merges the remote branch and imports the ticked tags, theme and images" | designer |
 | RPC push (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Push popup › Push sends the branch to the remote picked" | designer |
 | RPC commit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Commit commits only the ticked file, with the message typed" | designer |
 | RPC getUncommitedChanges (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Refresh lists a change made on the gateway at once" | designer |
@@ -589,7 +589,7 @@ Three phases run only with `--only`:
 | History panel: row opens Commit Detail popup (real Designer) | designer | `test/regression/designer.js` "History › double-click a commit opens Commit Detail with the files it changed" | designer |
 | Commit Detail popup: file diff, Checkout, Revert Commit (real Designer) | designer | `test/regression/designer.js` "Commit Detail › double-click a file shows its diff…", "… Revert Commit…", "… Checkout…" | designer |
 | Diff viewer popup opens (real Designer) | designer | `test/regression/designer.js` "Diff viewer popup opens on a double-click of a change" | designer |
-| Pull popup: Images/Themes/Tags ticks, Pull and Import, Cancel (real Designer) | designer | `test/regression/designer.js` "Pull popup › Pull and Import merges the remote branch and imports the ticked tags, theme and images", "Pull popup › Cancel pulls nothing" | designer |
+| Pull popup (titled Pull): Images/Themes/Tags ticks, Pull, Cancel (real Designer) | designer | `test/regression/designer.js` "Pull popup › Pull merges the remote branch and imports the ticked tags, theme and images", "Pull popup › Cancel pulls nothing" | designer |
 | Push popup: remote pick, Push, Cancel (real Designer) | designer | `test/regression/designer.js` "Push popup › Push sends the branch to the remote picked", "Push popup › Cancel pushes nothing" | designer |
 | Fetch popup: remote pick, Fetch, Cancel (real Designer) | designer | `test/regression/designer.js` "Fetch popup › Fetch brings the remote branch in and changes no files", "Fetch popup › Cancel fetches nothing" | designer |
 | Create Branch popup: Create, Cancel (real Designer) | designer | `test/regression/designer.js` "Branch popup › Create Branch creates the branch and checks it out", "Branch popup › Create Branch Cancel creates nothing" | designer |
