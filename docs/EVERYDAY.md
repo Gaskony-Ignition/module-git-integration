@@ -82,7 +82,8 @@ waiting to be committed.
 
 **In the Designer**
 
-Use the Designer's **Pull** and **Push**. After a Pull the Designer reloads the project, so the
+Use the **Pull** and **Push** buttons on the Designer's **Commit** tab (**Fetch** is beside them).
+After a Pull the Designer reloads the project, so the
 pulled changes show. A Designer pull is refused while it has unsaved edits, and lists them: save
 them, then pull again.
 
@@ -135,8 +136,9 @@ them, then pull again.
 
 **In the Designer**
 
-On the **Commit** tab, right-click a resource › **Discard**. In the **History** tab, right-click a
-commit to revert it.
+On the **Commit** tab, right-click a resource › **Discard Changes**. The changes are kept in a
+backup for 7 days, and the message that follows offers **Undo**, which puts them back. In the
+**History** tab, right-click a commit to revert it.
 
 **When it goes wrong**
 
