@@ -20,8 +20,8 @@ Clear `build/moduleContent` first or old jars ship. Prettier violations fail web
 `node_modules/.bin/prettier --write "src/**/*.{ts,tsx}"` in `web-ui/`.
 
 Tests: `./gradlew test` covers the pure branch, layout, Git ignore, policy and
-origin logic (`gateway/src/test`); the gateway side is `test/regression/run.sh`
-(docs/TESTING.md); `./gradlew :designer:test` covers the Designer's panels and actions
+origin logic (`gateway/src/test`); the gateway side is `test/regression/run.sh`,
+or with only Docker `test/regression/docker.sh` (docs/TESTING.md; `-Punsigned` builds without a keystore); `./gradlew :designer:test` covers the Designer's panels and actions
 headless against a mocked RPC. Popups and dialogs need the real Designer (docs/TESTING.md).
 
 ## Architecture

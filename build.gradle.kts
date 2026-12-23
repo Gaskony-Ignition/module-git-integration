@@ -50,5 +50,7 @@ ignitionModule {
         "com.operametrix.ignition.git.GatewayHook" to "G"
     ))
 
-    skipModlSigning.set(false)
+    // -Punsigned builds GitIntegration-<ver>.unsigned.modl with no signing key, for a test gateway
+    // started with -Dignition.allowunsignedmodules=true (test/regression/docker.sh).
+    skipModlSigning.set(providers.gradleProperty("unsigned").isPresent)
 }

@@ -10,7 +10,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 module.exports = (h) => {
-  const { E, GW, SRV, BR, D, DATA, CODE, VIEW, api, plat, ok, check: hcheck, pass, until, sleep, rsh, cgit, dexec,
+  const { E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, VIEW, api, plat, ok, check: hcheck, pass, until, sleep, rsh, cgit, dexec,
     remoteCommit, bareRev, logLines, events, project, topCommit, q, commitFiles, remoteFiles, viewText, parentsOf } = h;
   // A failed check leaves a screenshot and the page's text behind, outside the state folder the run
   // removes, for the cause of a miss the detail only shows the effect of.
@@ -390,11 +390,12 @@ g update-ref refs/heads/${branch} "$p"`);
   const takeText = (paths, side) => (side === 'merged' ? '' : `git checkout --${side} -- ${paths.join(' ')}\n`)
     + `git add -- ${paths.join(' ')}`;
   // true when nothing in loc scrolls or is off screen; otherwise the first element that does, to say which.
-  const inside = (loc) => loc.evaluate((root) => {
+  // allowed: a selector for an element meant to scroll inside the dialog (a long list in its box).
+  const inside = (loc, allowed = '') => loc.evaluate((root, ok) => {
     for (const el of [root, ...root.querySelectorAll('*')]) {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      const scrolls = /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
+      const scrolls = !(ok && el.matches(ok)) && /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
         && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
       const on = !r.width || !r.height || (r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight);
       if (scrolls || !on) {
@@ -403,7 +404,7 @@ g update-ref refs/heads/${branch} "$p"`);
       }
     }
     return true;
-  });
+  }, allowed);
   // The practice project, its origin, and the Practice tab's steps ("edit=true commit=false …").
   const PR = 'projects/Git_Practice';
   const PO = 'git-practice/origin.git';
@@ -444,7 +445,7 @@ g update-ref refs/heads/${branch} "$p"`);
     const r = await remote();
     if (r.unrelated) {
       const p = await api('POST', '/config-match-remote', { confirm: false });
-      await api('POST', '/config-match-remote', { confirm: true, head: p.json.head });
+      await api('POST', '/config-match-remote', { confirm: true, head: p.json.head, previewId: p.json.previewId });
     } else if (r.behind > 0) {
       await api('POST', '/config-pull', {});
     }
@@ -481,9 +482,10 @@ g update-ref refs/heads/${branch} "$p"`);
     dexec(`rm -f ${DATA}/config/zz-web-*.txt`);
     // An earlier run's projects: a dirty one refuses the layout switch.
     dexec(`rm -rf ${DATA}/projects/WebA_* ${DATA}/projects/WebB_* ${DATA}/projects/WebAdd_*`);
-    rsh(`cd ${D} && for r in dev prod; do rm -rf $r/gateway.git && git init -q --bare -b main $r/gateway.git && git -C $r/gateway.git config http.receivepack true; done && chmod -R a+rwX dev prod`);
+    srv(`cd ${D} && for r in dev prod; do rm -rf $r/gateway.git && git init -q --bare -b main $r/gateway.git && git -C $r/gateway.git config http.receivepack true; done && chmod -R a+rwX dev prod`);
     // From the fixtures rig-servers.sh unpacked beside the git servers.
-    rsh(`docker cp ${D}/work/Example_A ${E.CONTAINER}:${DATA}/projects/${PA} && docker cp ${D}/work/Example_B ${E.CONTAINER}:${DATA}/projects/${PB}
+    rsh(`${fromSrv(`${D}/work/Example_A`, `${DATA}/projects/${PA}`)}
+${fromSrv(`${D}/work/Example_B`, `${DATA}/projects/${PB}`)}
 docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA}/projects/${PB}`);
     await plat('POST', '/scan/projects');
     if (!(await until(async () => (await project(PA)) && (await project(PB)), 60000, 2000))) throw new Error(`${PA}/${PB} not picked up`);
@@ -783,6 +785,65 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(got && onDisk('config/zz-web-match.txt'), `head=${head()} want ${tip} ${await toastText()}`);
     });
 
+    await check('Header › Match remote… names each uncommitted file it discards, and keeps them in a backup', async () => {
+      await inSync();
+      await holiday();
+      const tip = remoteCommit('dev', 'gateway', `echo m > config/zz-web-mdirty-r-${RUN}.txt && git add -A && git commit -qm "web match dirty"`);
+      await api('POST', '/config-fetch', {});
+      // Past the auto-commit, which the hold keeps off the file.
+      await api('POST', '/commit-hold', { repo: 'config' });
+      const f = `config/zz-web-mdirty-${RUN}.txt`;
+      dexec(`echo unsaved > ${DATA}/${f} && chown 2003:2003 ${DATA}/${f}`);
+      const refs = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-match-remote$/.test(r));
+      const before = refs();
+      await open();
+      await button('Match remote…').click();
+      const named = await modal().getByText(f, { exact: true }).waitFor({ timeout: 15000 }).then(() => true, () => false);
+      await confirm('Match remote');
+      const got = await until(async () => head() === tip, 30000);
+      const made = refs().filter((r) => !before.includes(r));
+      const kept = made.length === 1 ? cgit('.', `show ${made[0]}:${f}`) : '';
+      // The 45 s hold outlasts this check: the next one needs the auto-commit back.
+      await until(async () => (await remote()).holdMs === 0, 60000, 1000);
+      return pass(named && got && !onDisk(f) && kept === 'unsaved',
+        `named=${named} head=${head()} want ${tip} gone=${!onDisk(f)} backup=${made} kept="${kept}" ${await toastText()}`);
+    });
+
+    await check('Header › Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: three named, and 17 more, Show all lists the 20 in a box that scrolls; Cancel keeps them', async () => {
+      await inSync();
+      await holiday();
+      remoteCommit('dev', 'gateway', `echo m > config/zz-web-m20-r-${RUN}.txt && git add -A && git commit -qm "web match twenty"`);
+      await api('POST', '/config-fetch', {});
+      await api('POST', '/commit-hold', { repo: 'config' });
+      let out = {};
+      try {
+        const dir = `${DATA}/config/zz-web-m20-${RUN}`;
+        dexec(`mkdir -p ${dir} && ${Array.from({ length: 20 }, (_, i) => `echo ${i + 1} > ${dir}/f${i + 1}.txt`).join(' && ')} && chown -R 2003:2003 ${dir}`);
+        await open();
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await button('Match remote…').click();
+        const list = modal().getByRole('list', { name: 'Uncommitted changes discarded' });
+        await list.waitFor({ timeout: 15000 });
+        out = { named: await list.locator('code').count(), more: await list.getByText('and 17 more').count(), inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+        // Show all: every file, in a box that scrolls inside the dialog, which still fits.
+        await button('Show all 20', modal()).click();
+        const all = modal().getByRole('list', { name: 'Uncommitted changes discarded' });
+        out.all = await all.locator('code').count();
+        out.boxScrolls = await all.evaluate((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto');
+        // The list scrolls by design here; everything else in the dialog must sit inside the window.
+        out.insideAll = await inside(modal(), '.gitcfg-scroll-list');
+        out.pageAll = (await scrolls(1366, 640)).page;
+        await cancelModal();
+        out.kept = dexec(`ls ${DATA}/config/zz-web-m20-${RUN} | wc -l`) === '20';
+      } finally {
+        dexec(`rm -rf ${DATA}/config/zz-web-m20-${RUN}`);
+        await until(async () => (await remote()).holdMs === 0, 60000, 1000);
+      }
+      // The page behind (the history grid) may scroll on its own; the dialog must fit and the page not scroll.
+      return pass(out.named === 3 && out.more === 1 && out.inside === true && !out.page.length
+        && out.all === 20 && out.boxScrolls && out.insideAll === true && !out.pageAll.length && out.kept, JSON.stringify(out));
+    });
+
     await check('Graph › toolbar Match remote… (gateway repository) discards local commits after the preview', async () => {
       await inSync();
       await holiday();
@@ -827,6 +888,19 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await modal().getByText(/are discarded/).first().waitFor({ timeout: 15000 });
       await cancelModal();
       return pass(head() === before && !onDisk('config/zz-web-match-cancel.txt'), `head ${before}→${head()} file=${onDisk('config/zz-web-match-cancel.txt')}`);
+    });
+
+    await check('Header › Match remote… is off with Reset and undo off in the Git policy, and says why', async () => {
+      const r = await api('POST', '/policy', { resetUndo: false });
+      let off = false, why = '';
+      try {
+        await open();
+        const b = button('Match remote…');
+        await b.waitFor({ timeout: 15000 });
+        off = !!(await until(async () => b.isDisabled(), 15000, 500));
+        why = (await b.getAttribute('title')) || '';
+      } finally { await api('POST', '/policy', {}); }
+      return pass(ok(r) && off && /^Match remote .*off/.test(why), `policy ${r.status}; off=${off} "${why}"`);
     });
 
     await check('Header › Abort merge… › Cancel leaves the merge open', async () => {
@@ -1062,7 +1136,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await confirm('Switch');
       const refused = await pg.getByText(/shares no history/).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
       const after = { users: onDisk(users), local: onDisk('config/local'), head: head(), branch: branchOf() };
-      rsh(`git -C ${D}/dev/gateway.git branch -qD web-orphan`);
+      srv(`git -C ${D}/dev/gateway.git branch -qD web-orphan`);
       await api('POST', '/config-fetch', {});
       return pass(refused && before.users && before.local && after.users && after.local
         && after.head === before.head && after.branch === 'main', `before=${JSON.stringify(before)} after=${JSON.stringify(after)} ${await toastText()}`);
@@ -1178,7 +1252,7 @@ rm -rf ${eqo} ${eqm}`);
       cgit('.', `tag web-cfg-tag-${RUN}`);
       const br = branchOf();
       const { branch: up } = await upstreamOf();
-      const remoteTags = () => rsh(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname:short)' refs/tags`).split('\n').filter(Boolean);
+      const remoteTags = () => srv(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname:short)' refs/tags`).split('\n').filter(Boolean);
       const tagsBefore = new Set(remoteTags());
       await graph(undefined, local);
       const n = logLines().length;
@@ -1283,7 +1357,7 @@ rm -rf ${eqo} ${eqm}`);
 
     await check('Graph › Open pull request opens the host\'s compare page', async () => {
       // A GitHub-shaped remote (owner/repo) on a host the policy names as GitHub.
-      rsh(`ln -sfn . ${D}/dev/web`);
+      srv(`ln -sfn . ${D}/dev/web`);
       const synced = await inSync();
       await ensureRemote(`${SRV.dev}/web/gateway.git`);
       // A branch cut from an empty remote holds no config at all: switching the gateway to it makes
@@ -2855,7 +2929,7 @@ with zipfile.ZipFile(out, 'w') as z:
       cgit(RA, `commit -q --allow-empty -m "eq push ${RUN}"`);
       cgit(RA, `tag eq-pt-${RUN}`);
       const local = head(RA);
-      const remoteTags = () => rsh(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname:short)' refs/tags`).split('\n').filter(Boolean);
+      const remoteTags = () => srv(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname:short)' refs/tags`).split('\n').filter(Boolean);
       const before = new Set(remoteTags());
       await graph(PA, local);
       await button('Push…', toolbar()).click();
@@ -3811,7 +3885,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
     await check('Practice › with a project named Git_Practice that is not the practice project, the tab says so and offers no Create, POST /practice/create is refused, and the folder is left as it was', async () => {
       // Someone else's project under the name: Example_B's copy, no repository, no practice origin.
       asGw(`rm -rf ${DATA}/${PR} ${DATA}/git-practice`);
-      rsh(`docker cp ${D}/work/Example_B ${E.CONTAINER}:${DATA}/${PR}
+      rsh(`${fromSrv(`${D}/work/Example_B`, `${DATA}/${PR}`)}
 docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/${PR}`);
       await plat('POST', '/scan/projects');
       const out = {};

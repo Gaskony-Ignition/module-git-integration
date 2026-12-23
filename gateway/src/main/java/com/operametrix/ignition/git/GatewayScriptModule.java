@@ -14,7 +14,12 @@ import com.inductiveautomation.ignition.common.BasicDataset;
 import com.inductiveautomation.ignition.common.Dataset;
 import com.inductiveautomation.ignition.common.util.DatasetBuilder;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
+import com.inductiveautomation.ignition.common.auth.permissions.PermissionsConfig;
+import com.inductiveautomation.ignition.common.auth.security.level.SecurityLevelConfig;
+import com.inductiveautomation.ignition.common.tags.model.SecurityContext;
+import com.inductiveautomation.ignition.common.user.AuthenticatedUser;
 import com.inductiveautomation.ignition.gateway.clientcomm.ClientReqSession;
+import com.inductiveautomation.ignition.gateway.model.GatewaySystemProperties;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 import com.inductiveautomation.ignition.gateway.rpc.RpcContext;
 import com.inductiveautomation.ignition.gateway.rpc.RpcDelegate;
@@ -98,6 +103,58 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             throw new IllegalArgumentException("There is no project '" + projectName + "' on this gateway.");
         }
         return projectName;
+    }
+
+    /**
+     * Combined layout: a branch switch, create or delete from the Designer acts on the gateway
+     * repository, which holds every project and the gateway's config, so the Designer user needs
+     * the gateway's config write permission (Security › General) as well as the policy's branch
+     * changes (Nigel, 22/12/2026; create and delete by the lead's review, 23/12/2026). A gateway
+     * route has already required it.
+     */
+    private void requireGatewayWrite(String what) {
+        RpcContext rpc = designerRpc();
+        if (rpc == null) {
+            return;
+        }
+        PermissionsConfig write = context.getSystemPropertiesManager()
+                .getPropertyValue(GatewaySystemProperties.WritePermissions);
+        refuseWithoutWrite(write, levelsOf(rpc.session().getAttribute(ClientReqSession.SESSION_USER)),
+                caller(null), what);
+    }
+
+    /**
+     * The security levels of a Designer session's user. On 8.3 the session's {@code authUser}
+     * attribute is a {@link ClientReqSession.User} (the gateway's own RPC routes cast it so);
+     * an {@link AuthenticatedUser} is read too. Null when neither: the caller logs that and refuses
+     * with that reason rather than as if the user lacked the permission.
+     */
+    static com.google.common.collect.ImmutableCollection<SecurityLevelConfig> levelsOf(Object user) {
+        if (user instanceof ClientReqSession.User u) {
+            return u.getSecurityLevels();
+        }
+        if (user instanceof AuthenticatedUser a) {
+            return SecurityContext.fromAuthenticatedUser(a).getSecurityLevels();
+        }
+        return null;
+    }
+
+    /** Throws unless {@code levels} meet the gateway's config write permission. */
+    static void refuseWithoutWrite(PermissionsConfig write,
+                                   com.google.common.collect.ImmutableCollection<SecurityLevelConfig> levels,
+                                   String user, String what) {
+        if (levels == null) {
+            LoggerEx.newBuilder().build(GatewayScriptModule.class).warnf("Combined %s from the Designer refused: the session of %s carries no user this module"
+                    + " can read security levels from.", what, user);
+            throw new SecurityException("Not done: in the Combined layout " + what + " needs the gateway's config"
+                    + " write permission, and this Designer session's user (" + user + ") could not be read."
+                    + " The gateway log has the detail.");
+        }
+        if (write == null || !write.isAuthorized(levels)) {
+            throw new SecurityException("Not done: in the Combined layout " + what + " moves the whole gateway"
+                    + " repository (every project and the gateway's config), which needs the gateway's config"
+                    + " write permission. " + user + " does not have it. Ask a gateway administrator.");
+        }
     }
 
     /** Refuses a credential id that is not the caller's own; 0 means none. */
@@ -232,11 +289,18 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                            boolean importTheme,
                            boolean importImages) throws Exception {
 
+        RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        if (repo.scoped()) {
+            // Combined: the pull merges into the gateway repository, every project and the config,
+            // so it is gated as the page's Pull is (the policy's Sync — pull) and needs the gateway
+            // write permission like a branch switch (the lead's review, 23/12/2026).
+            PolicyGate.checkDelivery("pull");
+            requireGatewayWrite("a pull");
+        }
         if (!projectHasRemote(projectName)) {
             throw new RuntimeException("No remote repository configured. Add a remote before pulling.");
         }
 
-        RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
             org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
             // The network fetch runs outside the gateway repository's lock, so a slow remote does
@@ -249,6 +313,17 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                 } catch (GitAPIException e) {
                     throw PullGuard.error(e);
                 }
+            }
+            // The host is asked about protection before the lock (a first ask waits up to 3 s for
+            // it); inside the lock the answer is read without waiting.
+            try (Git git = getGit(repo.root())) {
+                com.operametrix.ignition.git.records.GitConfigRemoteRecord gw =
+                        com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
+                com.operametrix.ignition.git.managers.BranchProtection.isProtected(
+                        ProjectScope.pushTarget(git.getRepository(), remoteName, gw == null ? null : gw.getBranch()));
+                com.operametrix.ignition.git.managers.BranchProtection.isProtected(git.getRepository().getBranch());
+            } catch (IllegalStateException e) {
+                // Not on a branch: the same check inside the lock says so.
             }
             synchronized (GitManager.lockFor(repo)) {
                 // Config's own pending changes are committed first, as the auto-committer would
@@ -1065,7 +1140,13 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     protected boolean createBranchImpl(String projectName, String branchName) throws Exception {
         projectName = project(projectName);
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
-        return GitManager.createBranch(root(projectName), branchName);
+        RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        if (repo.scoped()) {
+            requireGatewayWrite("creating a branch");
+        }
+        synchronized (GitManager.lockFor(repo)) {
+            return GitManager.createBranch(root(projectName), branchName);
+        }
     }
 
     @Override
@@ -1074,6 +1155,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
+            requireGatewayWrite("a branch switch");
             org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
             boolean result;
             synchronized (GitManager.lockFor(repo)) {
@@ -1104,8 +1186,15 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     protected String deleteBranchImpl(String projectName, String branchName, boolean force) throws Exception {
         projectName = project(projectName);
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
-        BranchHygiene.Result r = GitManager.deleteBranch(root(projectName), branchName, force,
-                protectedBranches(projectName));
+        RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        if (repo.scoped()) {
+            requireGatewayWrite("deleting a branch");
+        }
+        BranchHygiene.Result r;
+        // A forced delete writes and prunes backup refs: under the repository's lock, as the page's.
+        synchronized (GitManager.lockFor(repo)) {
+            r = GitManager.deleteBranch(root(projectName), branchName, force, protectedBranches(projectName));
+        }
         return r.ok() ? "" : BranchDeleteResult.encode(r.kind(), r.count(), r.message());
     }
 
@@ -1129,14 +1218,20 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     protected Dataset cleanupBranchesImpl(String projectName, List<String> branchNames) throws Exception {
         projectName = project(projectName);
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
+        RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        if (repo.scoped()) {
+            requireGatewayWrite("deleting branches");
+        }
         DatasetBuilder builder = new DatasetBuilder();
         builder.colNames(List.of("branch", "ok", "reason"));
         builder.colTypes(List.of(String.class, Boolean.class, String.class));
         Map<String, String> guarded = protectedBranches(projectName);
         for (String name : branchNames) {
             try {
-                BranchHygiene.Result r = GitManager.deleteBranch(root(projectName), name, false,
-                        guarded);
+                BranchHygiene.Result r;
+                synchronized (GitManager.lockFor(repo)) {
+                    r = GitManager.deleteBranch(root(projectName), name, false, guarded);
+                }
                 builder.addRow(name, r.ok(), r.ok() ? "" : r.message());
             } catch (Exception e) {
                 builder.addRow(name, false, String.valueOf(e.getMessage()));
@@ -1242,10 +1337,36 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     @Override
     protected boolean discardChangesImpl(String projectName, List<String> paths) {
         projectName = project(projectName);
+        // As the page's Discard: the policy's Reset and undo, and what is thrown away kept first in a
+        // backup ref (refs/gitcfg/backup/<time>-discard, 7 days).
+        PolicyGate.check(PolicyGate.Action.RESET_UNDO);
+        String who = caller(null);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        List<String> repoPaths = paths.stream().map(repo::toRepoPath).toList();
         boolean result;
         synchronized (GitManager.lockFor(repo)) {
-            result = GitManager.discardChanges(repo.root(), paths.stream().map(repo::toRepoPath).toList());
+            try (Git git = getGit(repo.root())) {
+                org.eclipse.jgit.api.Status st = git.status().call();
+                java.util.Set<String> dirty = new java.util.TreeSet<>();
+                dirty.addAll(st.getModified());
+                dirty.addAll(st.getChanged());
+                dirty.addAll(st.getAdded());
+                dirty.addAll(st.getRemoved());
+                dirty.addAll(st.getMissing());
+                dirty.addAll(st.getUntracked());
+                List<String> kept = dirty.stream().filter(f -> repoPaths.stream()
+                        .anyMatch(p -> f.equals(p) || f.startsWith(p + "/"))).toList();
+                org.eclipse.jgit.lib.ObjectId head = git.getRepository().resolve(org.eclipse.jgit.lib.Constants.HEAD);
+                if (head != null && !kept.isEmpty()) {
+                    PageReset.writeBackup(git.getRepository(), head, kept, "discard", who);
+                    PageReset.prune(git.getRepository(), System.currentTimeMillis());
+                }
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+            }
+            result = GitManager.discardChanges(repo.root(), repoPaths);
         }
         if (result) {
             GitProjectManager.importProject(projectName);
@@ -1259,6 +1380,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
+            requireGatewayWrite("checking out a commit");
             org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
             boolean result;
             synchronized (GitManager.lockFor(repo)) {
@@ -1555,33 +1677,54 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     protected boolean resolveConflictImpl(String projectName, String filePath, String stage) {
         projectName = project(projectName);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
-        return GitManager.resolveConflict(repo.root(),
-                repo.toRepoPath(filePath, GitManager.getConflictingFiles(repo.root())), stage);
+        // A leading "/" names a file outside this project (config, another project) in the gateway
+        // repository: resolving it changes what the whole gateway gets, so it needs the gateway's
+        // config write permission, as a Combined switch or pull does.
+        if (repo.scoped() && filePath != null && filePath.startsWith("/")) {
+            requireGatewayWrite("resolving a conflict outside this project");
+        }
+        synchronized (GitManager.lockFor(repo)) {
+            return GitManager.resolveConflict(repo.root(),
+                    repo.toRepoPath(filePath, GitManager.getConflictingFiles(repo.root())), stage);
+        }
     }
 
     @Override
     protected boolean abortMergeImpl(String projectName) {
         projectName = project(projectName);
+        String who = caller(null);
+        // As the page's Abort merge: the policy's Reset and undo, and the merge's state kept in a
+        // backup ref before the files go back (PageMerge.abort).
+        PolicyGate.check(PolicyGate.Action.RESET_UNDO);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
-            org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
-            boolean result;
+            requireGatewayWrite("aborting a merge");
             synchronized (GitManager.lockFor(repo)) {
                 ConfigAutoCommitter.hold(30_000);
-                result = GitManager.abortMerge(repo.root());
+                abortKeepingBackup(repo.root(), who);
             }
             // HEAD does not move, but the conflicted files on disk go back to it, config included.
             afterGatewayWide(projectName, null);
-            return result;
+            return true;
         }
-        boolean result;
         synchronized (GitManager.lockFor(repo)) {
-            result = GitManager.abortMerge(getProjectFolderPath(projectName));
+            abortKeepingBackup(getProjectFolderPath(projectName), who);
         }
-        if (result) {
-            GitProjectManager.importProject(projectName);
+        GitProjectManager.importProject(projectName);
+        return true;
+    }
+
+    private static void abortKeepingBackup(java.nio.file.Path root, String who) {
+        try (Git git = getGit(root)) {
+            PageMerge.Aborted a = PageMerge.abort(git, who);
+            GitAudit.record(GitAudit.MERGE_ABORT, who, null, git.getRepository().getBranch(),
+                    git.getRepository().resolve("HEAD").name(), "aborted the merge, " + a.changed().size()
+                            + " file(s) put back; backup " + a.backup() + "; from the Designer");
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
         }
-        return result;
     }
 
     @Override
@@ -1591,6 +1734,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
+            requireGatewayWrite("finishing a merge");
             boolean result;
             synchronized (GitManager.lockFor(repo)) {
                 result = GitManager.completeMergeCommit(repo.root(), projectName, userName);

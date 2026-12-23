@@ -20,6 +20,7 @@ import {
   pullCmd,
   pushCmd,
 } from "./commands";
+import { ShortList } from "./CommitPanel";
 
 // Fetch, Pull (or Join remote history), Match remote and Remote sync for the gateway repository,
 // with their refusals and confirm dialogs. The page header and the Graph tab's toolbar both place
@@ -42,6 +43,7 @@ export const useConfigRemoteActions = (
   const [matchPreview, setMatchPreview] = useState<MatchRemoteResp | null>(
     null,
   );
+  const [showAllFiles, setShowAllFiles] = useState(false);
   const [confirmPush, setConfirmPush] = useState(false);
 
   const layoutCombined = status?.layout === "combined";
@@ -49,8 +51,11 @@ export const useConfigRemoteActions = (
   const pushRefused = status?.policy?.refused?.PUSH;
   const switchRefused = status?.policy?.refused?.BRANCH_SWITCH;
   const pullRefused = status?.policy?.refused?.["delivery:pull"];
-  // Match remote replaces the branch's files, so the policy's replace delivery gates it.
-  const replaceRefused = status?.policy?.refused?.["delivery:replace"];
+  // Match remote replaces the branch's files, so the policy's replace delivery gates it; being a
+  // hard reset, so does Reset and undo.
+  const replaceRefused =
+    status?.policy?.refused?.["delivery:replace"] ??
+    status?.policy?.refused?.MATCH_REMOTE;
 
   const configured = !!(remote && remote.configured);
   const ahead = remote?.ahead ?? 0;
@@ -153,7 +158,10 @@ export const useConfigRemoteActions = (
       onClick={() =>
         matchRemote({ confirm: false })
           .unwrap()
-          .then(setMatchPreview)
+          .then((p) => {
+            setShowAllFiles(false);
+            setMatchPreview(p);
+          })
           .catch(errorToast(toasts, "Could not compare with the remote"))
       }
     >
@@ -234,31 +242,60 @@ export const useConfigRemoteActions = (
                     {matchPreview.ahead === 1 ? "" : "s"} on this gateway, not
                     on the remote, are discarded:
                   </p>
-                  <ul>
-                    {(matchPreview.commits ?? []).map((c, i) => (
-                      <li key={i}>{c}</li>
-                    ))}
-                    {matchPreview.ahead >
-                    (matchPreview.commits?.length ?? 0) ? (
-                      <li>
-                        … and{" "}
-                        {matchPreview.ahead -
-                          (matchPreview.commits?.length ?? 0)}{" "}
-                        more
-                      </li>
-                    ) : null}
-                  </ul>
+                  <ShortList
+                    label="Commits discarded"
+                    items={matchPreview.commits ?? []}
+                    total={matchPreview.ahead}
+                    max={3}
+                  />
                 </>
               ) : null}
               {matchPreview?.uncommitted ? (
-                <p className="gitcfg-join-head">
-                  {matchPreview.uncommitted} uncommitted change
-                  {matchPreview.uncommitted === 1 ? "" : "s"} are discarded too.
-                </p>
+                <>
+                  <p className="gitcfg-join-head">
+                    {matchPreview.uncommitted} uncommitted change
+                    {matchPreview.uncommitted === 1 ? "" : "s"} are discarded
+                    too:{" "}
+                    {!showAllFiles &&
+                    (matchPreview.uncommittedFiles?.length ?? 0) > 3 ? (
+                      <button
+                        type="button"
+                        className="gitcfg-linkbtn"
+                        onClick={() => setShowAllFiles(true)}
+                      >
+                        {`Show all ${matchPreview.uncommittedFiles?.length}`}
+                      </button>
+                    ) : null}
+                  </p>
+                  {/* Three, then "and N more", so the dialog fits 1366×640; Show all lists every
+                      one in a box that scrolls inside the dialog. */}
+                  {showAllFiles ? (
+                    <ul
+                      className="gitcfg-short-list gitcfg-scroll-list"
+                      aria-label="Uncommitted changes discarded"
+                    >
+                      {(matchPreview.uncommittedFiles ?? []).map((f) => (
+                        <li key={f}>
+                          <code>{f}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <>
+                      <ShortList
+                        label="Uncommitted changes discarded"
+                        items={matchPreview.uncommittedFiles ?? []}
+                        total={matchPreview.uncommitted}
+                        max={3}
+                      />
+                    </>
+                  )}
+                </>
               ) : null}
               <p>
                 The remote is not touched. The config is re-applied to the
-                running gateway.
+                running gateway. What is discarded is kept in a backup for 7
+                days.
               </p>
               <GitCommand cmd={matchRemoteCmd(remoteBranch)} />
             </div>
@@ -270,13 +307,17 @@ export const useConfigRemoteActions = (
         onClose={() => setMatchPreview(null)}
         onConfirm={() => {
           setMatchPreview(null);
-          matchRemote({ confirm: true, head: matchPreview?.head })
+          matchRemote({
+            confirm: true,
+            head: matchPreview?.head,
+            previewId: matchPreview?.previewId,
+          })
             .unwrap()
             .then((r) => {
               record(matchRemoteCmd(remoteBranch));
               toasts.notifySuccess(
                 r.changed
-                  ? `Matched the remote: ${r.discardedCommits ?? 0} commit(s) discarded`
+                  ? `Matched the remote: ${r.discardedCommits ?? 0} commit(s) and ${r.discardedChanges ?? 0} uncommitted change(s) discarded${r.backup ? `, kept for 7 days as ${r.backup}` : ""}`
                   : "Already the same as the remote",
               );
             })

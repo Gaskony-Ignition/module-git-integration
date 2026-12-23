@@ -7,6 +7,7 @@
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
+// PLAYWRIGHT_DIR names a Playwright install (docker.sh's runner image sets it); else the toolkit's.
 const PW = process.env.PLAYWRIGHT_DIR ||
   '/Home-Claude/ignition-claude-toolkit/plugins/ignition/skills/verify-view/tool/node_modules/playwright';
 const { chromium } = require(PW);
@@ -29,6 +30,16 @@ function rsh(script, { allowFail = false } = {}) {
   if (r.status !== 0 && !allowFail) throw new Error(`rig sh failed (${r.status}): ${(r.stderr || '') + (r.stdout || '')}`.slice(0, 600));
   return (r.stdout || '').trim();
 }
+// A script run in the git servers' srv sidecar, where their repositories, log and signing key live
+// (the Docker volume rig-servers.sh mounts at D): never on the docker host's own disk.
+function srv(script, opts) {
+  return rsh(`docker exec -i gitreg-${NAME}-srv bash -s <<'SRV_EOF'\nset -e\n${script}\nSRV_EOF`, opts);
+}
+// Shell that copies src (a path in the srv sidecar) into the gateway container as dest, replacing it.
+function fromSrv(src, dest) {
+  const dir = path.posix.dirname(src), base = path.posix.basename(src);
+  return `set -o pipefail; docker exec gitreg-${NAME}-srv tar -C ${dir} -cf - ${base} | docker exec -i -u 0 ${E.CONTAINER} sh -c 'rm -rf ${dest} /tmp/xfer && mkdir -p /tmp/xfer ${path.posix.dirname(dest)} && tar -C /tmp/xfer -xf - && mv /tmp/xfer/${base} ${dest}'`;
+}
 // docker cp of a file from this machine: through the rig's shell, since a rig has no copy of the path.
 function cpIn(local, dest) {
   const tmp = `${D}/cp-${path.basename(local)}`;
@@ -42,8 +53,7 @@ function cgit(rel, args) {
 // A copy of a bare repository from the host inside the container, for a fetch by path.
 function bare(server, repo) {
   const c = `/tmp/bare/${server}/${repo}.git`;
-  rsh(`docker exec -u 0 ${E.CONTAINER} sh -c 'rm -rf ${c} && mkdir -p /tmp/bare/${server}'
-docker cp ${D}/${server}/${repo}.git ${E.CONTAINER}:/tmp/bare/${server}/
+  rsh(`${fromSrv(`${D}/${server}/${repo}.git`, c)}
 docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 /tmp/bare`);
   return c;
 }
@@ -55,15 +65,15 @@ function remoteCommit(server, repo, script, push = 'git push -q origin HEAD', si
   const sign = signed ? `export GNUPGHOME=${D}/gnupg
 git config user.signingkey "$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')"
 git config commit.gpgsign true` : '';
-  return rsh(`W=$(mktemp -d); git clone -q ${D}/${server}/${repo}.git $W/c; cd $W/c
+  return srv(`W=$(mktemp -d); git clone -q ${D}/${server}/${repo}.git $W/c; cd $W/c
 git config user.name remote-dev; git config user.email remote@example.com
 ${sign}
 ${script}
 ${push}
 git rev-parse HEAD; rm -rf $W`);
 }
-const bareRev = (server, repo, ref) => rsh(`git -C ${D}/${server}/${repo}.git rev-parse ${ref} 2>/dev/null || true`);
-const logLines = () => rsh(`cat ${D}/requests.log 2>/dev/null || true`).split('\n').filter(Boolean);
+const bareRev = (server, repo, ref) => srv(`git -C ${D}/${server}/${repo}.git rev-parse ${ref} 2>/dev/null || true`);
+const logLines = () => srv(`cat ${D}/requests.log 2>/dev/null || true`).split('\n').filter(Boolean);
 
 // ── gateway session ────────────────────────────────────────────────────────────────────────────
 let browser, ctx, csrf;
@@ -140,6 +150,21 @@ async function configChange() {
   const files = (await api('GET', '/commit-files?hash=' + c.hash)).json.files || [];
   return { name, commit: c, files };
 }
+// The auto-committer has tried to commit since now: with no hold left, a flush was scheduled
+// (commitInMs >= 0), then ran and either declined (-1: a protected branch, an open merge's retry
+// unscheduled) or rescheduled itself (commitInMs grew). What it did is for the check to read.
+async function flushRan(ms = 90000) {
+  const rem = async () => (await api('GET', '/remote')).json;
+  const scheduled = await until(async () => { const r = await rem(); return r.holdMs === 0 && r.commitInMs >= 0 ? r : null; }, ms, 500);
+  if (!scheduled) return false;
+  let last = scheduled.commitInMs;
+  return !!(await until(async () => {
+    const c = (await rem()).commitInMs;
+    const ran = c === -1 || c > last;
+    last = c;
+    return ran;
+  }, ms, 300));
+}
 async function project(name) { return ((await api('GET', '/projects')).json.projects || []).find((p) => p.name === name); }
 const fileIn = (rel) => dexec(`cat ${DATA}/${rel} 2>/dev/null || true`);
 // As the gateway's own user, so the gateway can later change or delete what it writes.
@@ -195,7 +220,7 @@ async function heldSyncNow(repo, route, body, waitLine) {
   const waits = () => +rsh(`docker logs ${E.CONTAINER} 2>&1 | grep -cF ${JSON.stringify(waitLine)} || true`);
   const w0 = waits(); const n0 = logLines().length;
   const fetches = () => logLines().slice(n0).filter((l) => l.includes(`/${repo}.git/info/refs?service=git-upload-pack`) && / GET .* 200$/.test(l));
-  rsh(`touch ${D}/hold-${repo}`);
+  srv(`touch ${D}/hold-${repo}`);
   let r1, r2, p1, p2, held = false, before = '';
   try {
     p1 = api('POST', route, body).then((r) => (r1 = r));
@@ -205,7 +230,7 @@ async function heldSyncNow(repo, route, body, waitLine) {
       await until(async () => (r1 && r2) || waits() > w0, 60000, 500);
       before = `answered while held: ${[r1 && 'first', r2 && 'second'].filter(Boolean).join(', ') || 'none'}`;
     }
-  } finally { rsh(`rm -f ${D}/hold-${repo}`); }
+  } finally { srv(`rm -f ${D}/hold-${repo}`); }
   await p1; if (p2) await p2;
   const results = [r1, r2].map((r) => r && (r.json.result || r.text.slice(0, 160)));
   return { held, r1, r2, results, waited: waits() - w0, fetches: fetches().length, before,
@@ -464,7 +489,13 @@ async function sep1() {
     const w = await api('POST', '/credentials', { type: 'HTTPS', host: BR, username: 'writer', mode: 'inline', password: E.W_PW });
     const rd = await api('POST', '/credentials', { type: 'HTTPS', host: BR, username: 'reader', mode: 'inline', password: E.R_PW });
     credId.writer = w.json.id; credId.reader = rd.json.id;
-    return pass(ok(w) && ok(rd) && credId.writer && credId.reader, `${w.status} ${rd.status}`);
+    // GET /credentials lists both, by id, with no secret in the answer.
+    const list = await api('GET', '/credentials');
+    const listed = (list.json.credentials || []).filter((c) => c.id === credId.writer || c.id === credId.reader);
+    const secret = list.text.includes(E.W_PW) || list.text.includes(E.R_PW);
+    return pass(ok(w) && ok(rd) && credId.writer && credId.reader && ok(list) && listed.length === 2
+      && listed.every((c) => c.type === 'HTTPS' && /writer|reader/.test(JSON.stringify(c))) && !secret,
+      `${w.status} ${rd.status}; GET ${list.status} listed ${JSON.stringify(listed).slice(0, 200)} secret shown=${secret}`);
   });
   await check('config remote: push goes main → main, as writer, to dev', async () => {
     const n = logLines().length;
@@ -501,14 +532,14 @@ async function sep1() {
 
   await check('config push sends the tags on the pushed commits; a tag the remote has elsewhere refuses it and changes nothing', async () => {
     const T = Date.now().toString(36).slice(-5);
-    const refs = () => rsh(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname) %(objectname)'`);
+    const refs = () => srv(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname) %(objectname)'`);
     await configChange();
     cgit('.', `tag cfg-t-${T}`);
     const old = cgit('.', 'rev-parse HEAD~1');
     cgit('.', `tag cfg-old-${T} ${old}`);
     const p = await api('POST', '/push', {});
     const sent = { t: bareRev('dev', 'gateway', `refs/tags/cfg-t-${T}`), old: bareRev('dev', 'gateway', `refs/tags/cfg-old-${T}`) };
-    rsh(`git -C ${D}/dev/gateway.git tag cfg-clash-${T} ${old}`);
+    srv(`git -C ${D}/dev/gateway.git tag cfg-clash-${T} ${old}`);
     await configChange();
     cgit('.', `tag cfg-clash-${T}`);
     const before = refs();
@@ -668,8 +699,8 @@ async function sep1() {
     const t0 = gwMs();
     const h = await api('POST', '/commit-hold', { repo: 'config' });
     asGw(`echo hold > ${DATA}/${rel}`);
-    // Two sweeps and their 2 s quiet period, with the hold still on.
-    await sleep(32000);
+    // Two sweeps and their 2 s quiet period, with the hold still on: 32 s of the 45 s by the gateway's clock.
+    await until(async () => (await api('GET', '/remote')).json.holdMs <= 13000, 40000, 1000);
     const held = cgit('.', `status --porcelain -- ${rel}`) === `?? ${rel}` && cgit('.', `log --format=%H -- ${rel}`) === '';
     const at = await until(async () => +(cgit('.', `log -1 --diff-filter=A --format=%ct -- ${rel}`) || 0) * 1000, 60000, 1000);
     const by = at ? cgit('.', `log -1 --diff-filter=A --format=%an -- ${rel}`) : '';
@@ -1060,7 +1091,7 @@ async function sep1() {
   });
   await check('pull of a deleted remote branch says so', async () => {
     await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-pull', branch: 'feature-1', intervalSeconds: 3600 });
-    rsh(`git -C ${D}/dev/example-a.git branch -D feature-1 >/dev/null`);
+    srv(`git -C ${D}/dev/example-a.git branch -D feature-1 >/dev/null`);
     const s = await api('POST', '/sync-now', { project: 'Example_A' });
     await api('POST', '/delivery', { project: 'Example_A', delivery: 'off' });
     const b = await api('POST', '/branch-checkout', { project: 'Example_A', branch: 'main' });
@@ -1160,7 +1191,7 @@ async function sep1() {
     remoteCommit('dev', 'example-a', 'echo again >> NOTES.md && git add NOTES.md && git commit -qm "move branch"');
     const s2 = await api('POST', '/sync-now', { project: 'Example_A' });
     const took = md5();
-    const theirs = rsh(`git -C ${D}/dev/example-a.git show main:ignition/global-props/data.bin | md5sum | cut -c1-32`);
+    const theirs = srv(`git -C ${D}/dev/example-a.git show main:ignition/global-props/data.bin | md5sum | cut -c1-32`);
     const e2 = ((await events())[0] || {}).message || '';
     const keep2 = (await project('Example_A')).keepProjectProperties;
     await api('POST', '/delivery', { project: 'Example_A', delivery: 'off', keepProjectProperties: true });
@@ -1169,6 +1200,24 @@ async function sep1() {
       && e1.some((m) => /name no identity provider; the branch's name 'default'/.test(m))
       && /took the project properties from the branch/i.test(e2),
     `sync1 ${s1.text.slice(0, 80)} md5 ${ours}/${kept}; sync2 ${s2.text.slice(0, 80)} md5 ${took}/${theirs}; keep ${keep1}/${keep2}; events ${JSON.stringify(e1).slice(0, 300)} | ${e2.slice(0, 120)}`);
+  });
+  await check('Sync — replace on a project keeps the local commit and the uncommitted edit it discards in a backup ref', async () => {
+    const R = 'projects/Example_A';
+    const T = Date.now();
+    const tip = remoteCommit('dev', 'example-a', `echo theirs > NOTES-repl-${T}.md && git add -A && git commit -qm "replace over local work"`);
+    const mine = commitFiles(R, { [`NOTES-mine-${T}.md`]: 'local only\n' }, `local only ${T}`);
+    dexec(`echo unsaved >> ${DATA}/${R}/NOTES-mine-${T}.md`);
+    const refs = () => cgit(R, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-sync-replace$/.test(r));
+    const before = refs();
+    const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-replace', branch: 'main', intervalSeconds: 3600 });
+    const s = await api('POST', '/sync-now', { project: 'Example_A' });
+    await api('POST', '/delivery', { project: 'Example_A', delivery: 'off', keepProjectProperties: true });
+    const made = refs().filter((r) => !before.includes(r));
+    const parent = made.length === 1 ? cgit(R, `rev-parse ${made[0]}^`) : '';
+    const edit = made.length === 1 ? cgit(R, `show ${made[0]}:NOTES-mine-${T}.md`) : '';
+    const head = cgit(R, 'rev-parse HEAD');
+    return pass(ok(d) && ok(s) && made.length === 1 && parent === mine && /local only\nunsaved/.test(edit) && head === tip,
+      `sync ${s.text.slice(0, 120)} backups ${made} parent ${parent.slice(0, 7)}/${mine.slice(0, 7)} edit ${JSON.stringify(edit)} head ${head.slice(0, 7)}/${tip.slice(0, 7)}`);
   });
   await check('a project on a lone master behind a remote main is renamed by itself', async () => {
     cgit('projects/Example_B', 'branch -m main master');
@@ -1244,7 +1293,7 @@ with zipfile.ZipFile(out, 'w') as z:
 // dev/example-a with admin's writer credential; Example_B, local-only.
 async function projectRemote() {
   const R = 'projects/Example_A';
-  const remoteRefs = () => rsh(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname) %(objectname)'`);
+  const remoteRefs = () => srv(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname) %(objectname)'`);
   const localTag = (t) => cgit(R, `rev-parse refs/tags/${t}`);
   const T = Date.now().toString(36).slice(-5);
   await check('project-push sends the branch and the tags on its commits the remote lacks, as the project\'s credential', async () => {
@@ -1262,7 +1311,7 @@ async function projectRemote() {
     const lines = logLines().slice(n);
     const got = { main: bareRev('dev', 'example-a', 'refs/heads/main'), light: bareRev('dev', 'example-a', `refs/tags/pp-light-${T}`),
       ann: bareRev('dev', 'example-a', `refs/tags/pp-ann-${T}`),
-      off: rsh(`git -C ${D}/dev/example-a.git rev-parse -q --verify refs/tags/pp-off-${T} || true`) };
+      off: srv(`git -C ${D}/dev/example-a.git rev-parse -q --verify refs/tags/pp-off-${T} || true`) };
     const again = await api('POST', '/project-push', { project: 'Example_A' });
     cgit(R, `branch -D pp-side-${T}`);
     cgit(R, `tag -d pp-off-${T}`);
@@ -1275,7 +1324,7 @@ async function projectRemote() {
   });
   await check('project-push refuses a tag the remote has at another commit and changes nothing on the remote', async () => {
     const old = cgit(R, 'rev-parse HEAD~1');
-    rsh(`git -C ${D}/dev/example-a.git tag pp-clash-${T} ${old}`);
+    srv(`git -C ${D}/dev/example-a.git tag pp-clash-${T} ${old}`);
     cgit(R, `commit -q --allow-empty -m "pp three ${T}"`);
     cgit(R, `tag pp-clash-${T}`);
     cgit(R, `tag pp-new-${T}`);
@@ -1328,7 +1377,7 @@ async function projectRemote() {
     const add = await api('POST', '/project-remote', { project: 'Example_B', url: `${SRV.dev}/example-b.git` });
     const issue = (await project('Example_B')).remoteUserIssue || '';
     for (const r of routes) out['noCred ' + r] = await api('POST', r, { project: 'Example_B' });
-    const bBefore = rsh(`git -C ${D}/dev/example-b.git for-each-ref --format='%(refname) %(objectname)'`);
+    const bBefore = srv(`git -C ${D}/dev/example-b.git for-each-ref --format='%(refname) %(objectname)'`);
     cgit('projects/Example_B', 'remote remove origin');
     for (const r of routes) {
       out['bad ' + r] = await api('POST', r, { project: '../Example_A' });
@@ -1357,7 +1406,7 @@ async function projectRemote() {
     const sync = await api('POST', '/project-pull', { project: 'Example_A' });
     const push = await api('POST', '/project-push', { project: 'Example_A' });
     return pass(ok(add) && !wrong.length && words && unchanged && notPulled
-      && rsh(`git -C ${D}/dev/example-b.git for-each-ref --format='%(refname) %(objectname)'`) === bBefore && ok(sync) && ok(push),
+      && srv(`git -C ${D}/dev/example-b.git for-each-ref --format='%(refname) %(objectname)'`) === bBefore && ok(sync) && ok(push),
     `not as expected: ${wrong.join('; ') || 'none'}; messages ok=${words} (issue "${issue}"); remote unchanged by refusals=${unchanged}; pulled anyway=${!notPulled}; tidy ${sync.status} ${push.status}`);
   });
   await check('project routes refuse a request with no session and one with no CSRF token', async () => {
@@ -1519,7 +1568,12 @@ async function conflictsSeparate() {
 const OTHER = 'regtest-op';
 let otherSession;
 async function secondUser() {
-  if (otherSession) return otherSession;
+  // A gateway restart (modes, scheduled) closes the session made before it: sign in again then.
+  if (otherSession) {
+    const alive = await apiAs(otherSession, 'GET', '/status').then((r) => r.status === 200, () => false);
+    if (alive) return otherSession;
+    otherSession = null;
+  }
   const f = `${DATA}/config/resources/core/ignition/user-source/default/users.json`;
   const users = JSON.parse(dexec(`cat ${f}`));
   if (!users.users.some((u) => u.username === OTHER)) {
@@ -1848,7 +1902,7 @@ async function comb() {
       `pull ${p.status} ${p.text.slice(0, 120)}; abort ${a.status} ${a.text.slice(0, 160)}; ${JSON.stringify(out)}`);
   });
   await check('project-fetch, -pull and -push in Combined refuse, naming the gateway repository; nothing moves', async () => {
-    const refs = () => rsh(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname) %(objectname)'`) + rsh(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname) %(objectname)'`);
+    const refs = () => srv(`git -C ${D}/dev/gateway.git for-each-ref --format='%(refname) %(objectname)'`) + srv(`git -C ${D}/dev/example-a.git for-each-ref --format='%(refname) %(objectname)'`);
     const before = refs();
     const out = [];
     for (const r of ['/project-fetch', '/project-pull', '/project-push']) out.push(await api('POST', r, { project: 'Example_A' }));
@@ -1891,19 +1945,19 @@ async function comb() {
     const left = dexec(`cd ${DATA} && ls -d db ignition.conf .gitignore 2>/dev/null; true`).trim().split('\n').filter(Boolean);
     const after = cgit('.', 'rev-parse HEAD');
     await api('POST', '/config-delivery', { mode: 'off', branch: 'main', intervalSeconds: 3600 });
-    rsh(`git -C ${D}/dev/gateway.git branch -D ${BB} >/dev/null`);
+    srv(`git -C ${D}/dev/gateway.git branch -D ${BB} >/dev/null`);
     return pass(ok(d) && /no \.gitignore/.test(s.text) && left.length === 3 && after === before,
       `sync ${s.text.slice(0, 200)} left=${left.join(',')} head ${before.slice(0, 7)}→${after.slice(0, 7)}`);
   });
   await check('Update from remote refuses a branch with no .gitignore and leaves the gateway\'s data alone', async () => {
-    const orig = rsh(`git -C ${D}/dev/gateway.git rev-parse main`).trim();
+    const orig = srv(`git -C ${D}/dev/gateway.git rev-parse main`).trim();
     // A commit on main that deletes .gitignore: shared history, so only the guard stands in the way.
     remoteCommit('dev', 'gateway', `git rm -q .gitignore && git commit -qm "no .gitignore"`);
     const before = cgit('.', 'rev-parse HEAD');
     const u = await api('POST', '/update-from-remote', {});
     const left = dexec(`cd ${DATA} && ls -d db ignition.conf .gitignore config/resources/core/ignition/user-source/*/users.json 2>/dev/null; true`).trim().split('\n').filter(Boolean);
     const after = cgit('.', 'rev-parse HEAD');
-    rsh(`git -C ${D}/dev/gateway.git update-ref refs/heads/main ${orig}`);
+    srv(`git -C ${D}/dev/gateway.git update-ref refs/heads/main ${orig}`);
     await api('POST', '/config-fetch', {});
     return pass(/no \.gitignore/.test(u.text) && ['db', 'ignition.conf', '.gitignore'].every((p) => left.includes(p)) && left.some((p) => p.endsWith('/users.json')) && after === before,
       `${u.status} ${u.text.slice(0, 200)} left=${left.join(',')} head ${before.slice(0, 7)}→${after.slice(0, 7)}`);
@@ -2061,10 +2115,10 @@ async function sep3() {
     const groups = ((await api('GET', '/conflicts?repo=config')).json.conflicts || []).map((g) => `${g.path}:${g.files.join('+')}`).join(',');
     const r1 = await api('POST', '/resolve-conflict', { repo: 'config', paths: [`${HP}/config.json`], take: 'theirs' });
     const r2 = await api('POST', '/resolve-conflict', { repo: 'config', paths: [MC], take: 'merged', content: 'both\n' });
-    // Everything resolved: a commit now would complete the merge. The pull's own hold (30 s) and the
-    // 15 s sweep both run out before this looks again.
+    // Everything resolved: a commit now would complete the merge. The pull's own hold runs out and the
+    // auto-committer tries the waiting change before this looks again.
     asGw(`echo waiting > ${DATA}/${MID}`);
-    await sleep(52000);
+    await flushRan();
     const held = { head: cgit('.', 'rev-parse HEAD') === ours, merge: refAt('.', 'MERGE_HEAD') === tip, mid: cgit('.', `status --porcelain -- ${MID}`) };
     const f = await api('POST', '/merge-finish', { repo: 'config' });
     const m = cgit('.', 'rev-parse HEAD');
@@ -2109,12 +2163,16 @@ async function sep3() {
       && refusedUnpushed.json.ok === false && refusedUnpushed.json.kind === 'protected' && refusedCurrent.json.kind === 'protected',
     `switch ${sw.text.slice(0, 80)}; merge ${u1.text.slice(0, 120)} p2=${second === mainTip}; again ${u2.text.slice(0, 80)}; conflict ${u3.text.slice(0, 160)} clean=${clean} mid=${mid}; delete-current ${refusedUnpushed.text.slice(0, 100)}`);
   });
-  await check('Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch', async () => {
+  await check('Delete branch: unpushed refused then forced (its commits kept in a backup ref); merged + gone is pruned on Fetch; MERGED is against the default branch', async () => {
     await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
     const byDefault = (await api('GET', '/branch-graph?repo=config')).json.pruneMergedOnFetch;
     await api('POST', '/branch-prune', { on: false });
     const unpushed = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x' });
+    const taskTip = cgit('.', 'rev-parse task-x');
     const forced = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x', force: true });
+    // The forced-away commits are kept: a backup ref on top of the old tip, named in the answer.
+    const kept = cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-delete-task-x$/.test(r)).pop() || '';
+    const keptTip = kept ? cgit('.', `rev-parse ${kept}^`) : '';
     remoteCommit('dev', 'gateway', 'git checkout -qb done-1 && echo d > config/regtest-d.md && git add -A && git commit -qm "done 1"', 'git push -q origin done-1');
     remoteCommit('dev', 'gateway', 'git merge -q --ff-only origin/done-1', 'git push -q origin HEAD:main');
     await api('POST', '/config-fetch', {});
@@ -2131,10 +2189,11 @@ async function sep3() {
     const after = (await api('GET', '/branch-graph?repo=config')).json;
     await api('POST', '/branch-prune', { on: false });
     return pass(byDefault === true && unpushed.json.ok === false && unpushed.json.kind === 'unpushed' && forced.json.ok === true
+      && kept && keptTip === taskTip && forced.json.message.includes(kept)
       && done && done.mergedInto === 'origin/main' && mainB && !mainB.mergedInto && g1.defaultBase === 'origin/main'
       && gone && gone.gone === true && f0.json.pruned.length === 0
       && ok(set) && f1.json.pruned.includes('done-1') && !after.branches.some((b) => b.name === 'done-1'),
-    `unpushed ${unpushed.text.slice(0, 100)}; forced ${forced.text.slice(0, 60)}; done=${JSON.stringify(done && done.mergedInto)} default=${g1.defaultBase}; gone=${gone && gone.gone}; fetch ${f1.text.slice(0, 120)}`);
+    `unpushed ${unpushed.text.slice(0, 100)}; forced ${forced.text.slice(0, 160)} backup ${kept} on ${keptTip.slice(0, 7)}/${taskTip.slice(0, 7)}; done=${JSON.stringify(done && done.mergedInto)} default=${g1.defaultBase}; gone=${gone && gone.gone}; fetch ${f1.text.slice(0, 120)}`);
   });
   await check('Fetch reports a deleted checked-out branch as information; pull request state says why it is off', async () => {
     remoteCommit('dev', 'gateway', 'git checkout -qb vanish && echo v > config/regtest-v.md && git add -A && git commit -qm vanish', 'git push -q origin vanish');
@@ -2585,7 +2644,7 @@ async function modes() {
     const dv = await api('POST', '/remote?saveTo=Dev', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
     const pr = await api('POST', '/remote?saveTo=Prod', { uri: `${SRV.prod}/gateway.git`, branch: 'main', mode: 'inline', username: 'reader', password: E.R_PW });
     const po = await api('POST', '/policy?saveTo=Prod', LOCKED_POLICY);
-    rsh(`git -C ${D}/dev/gateway.git push -q ${D}/prod/gateway.git main`);
+    srv(`git -C ${D}/dev/gateway.git push -q ${D}/prod/gateway.git main`);
     const r = (await api('GET', '/remote')).json;
     return pass(ok(dv) && ok(pr) && ok(po) && r.from === 'core' && (r.defined || []).includes('Prod'), `dev ${dv.status} prod ${pr.status} ${pr.text.slice(0, 100)} policy ${po.status} from=${r.from} defined=${r.defined}`);
   });
@@ -2670,13 +2729,13 @@ async function sync() {
   // Match remote as the page does it: list, then confirm with the list's head.
   const matchRemote = async () => {
     const pv = await api('POST', '/config-match-remote', { confirm: false });
-    return api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    return api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
   };
   const waitHead = async (before, ms = 40000) => until(async () => { const t = await topCommit(); return t && t.hash !== before.hash ? t : null; }, ms);
   await setPolicy({});
   // The host refuses direct pushes to main while the flag file says "on", as a protected branch does.
   const FLAG = `${D}/dev/protect-main`;
-  const hook = (on) => rsh(`H=${D}/dev/gateway.git/hooks/pre-receive
+  const hook = (on) => srv(`H=${D}/dev/gateway.git/hooks/pre-receive
 cat > $H <<'EOF'
 #!/bin/sh
 while read o n ref; do
@@ -2687,7 +2746,7 @@ EOF
 chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
   // What the gateway remembers of a refused push: written directly, where the push itself is not the point.
   const learned = (on) => { try { dexec(`if [ -d ${DATA}/.git ]; then echo '${on ? `{"main": ${Date.now()}}` : '{}'}' > ${DATA}/.git/git-module-protected.json; fi`); } catch (e) { /* not initialised yet */ } };
-  const asColleague = (script) => { rsh(`echo off > ${FLAG}`); const r = remoteCommit('dev', 'gateway', script); rsh(`echo on > ${FLAG}`); return r; };
+  const asColleague = (script) => { srv(`echo off > ${FLAG}`); const r = remoteCommit('dev', 'gateway', script); srv(`echo on > ${FLAG}`); return r; };
   hook(false);
   learned(false);
 
@@ -2710,6 +2769,34 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const h = heads();
     return pass(ok(r) && ok(pr) && h.local === h.remote, `remote ${r.status} push ${pr.status} ${pr.text.slice(0, 100)} ${h.local.slice(0, 7)}/${h.remote.slice(0, 7)} ${c.commit.hash.slice(0, 7)}`);
   });
+  await check('Pull asks the host whether the branch is protected before taking the repository lock: a slow first answer does not hold up other config work', async () => {
+    // A GitHub-shaped remote (owner/repo) on a branch never asked about, the branch API on the git
+    // server, and that API holding its answer: the first ask waits up to 3 s for it.
+    const B = `prot-${Date.now().toString(36)}`;
+    srv(`ln -sfn . ${D}/dev/web && git -C ${D}/dev/gateway.git branch -f ${B} main`);
+    const rem0 = await api('POST', '/remote', { uri: `${SRV.dev}/web/gateway.git`, branch: B, mode: 'inline', username: 'writer', password: E.W_PW });
+    const prs = await api('POST', '/branch-prs-settings', { provider: 'github', apiBase: `${SRV.dev}/api/v3`, credentialId: credId.writer });
+    const n = logLines().length;
+    srv(`touch ${D}/hold-api`);
+    let waited = -1, held = false, st = null, p = null;
+    try {
+      const pull = api('POST', '/config-pull', {});
+      held = !!(await until(async () => logLines().slice(n).some((l) => / HOLD \/api\/v3\/repos\/web\/gateway\/branches\//.test(l)), 15000, 100));
+      const s0 = Date.now();
+      st = await api('GET', '/status');
+      waited = Date.now() - s0;
+      srv(`rm -f ${D}/hold-api`);
+      p = await pull;
+    } finally {
+      srv(`rm -f ${D}/hold-api`);
+      await api('POST', '/branch-prs-settings', { provider: 'github', apiBase: '', credentialId: 0 });
+      await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+      // What this check made on the git server goes too: the GitHub-shaped path and the branch.
+      srv(`rm -f ${D}/dev/web && git -C ${D}/dev/gateway.git branch -D ${B} >/dev/null 2>&1 || true`);
+    }
+    return pass(ok(rem0) && ok(prs) && held && ok(st) && waited < 1500,
+      `remote ${rem0.status} prs ${prs.status} ${prs.text.slice(0, 100)} held=${held} status took ${waited} ms; pull ${p && p.status} ${p && p.text.slice(0, 100)}`);
+  });
   await check('ahead: Pull says nothing to pull and offers Remote sync or Match remote', async () => {
     await configChange();
     const p = await api('POST', '/config-pull', {});
@@ -2722,7 +2809,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const before = heads();
     const stillAhead = (await rem()).ahead;
     const noHead = await api('POST', '/config-match-remote', { confirm: true });
-    const m = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    const m = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const after = heads();
     const r = await rem();
     return pass(ok(pv) && noHead.status >= 400 && pv.json.ahead === 1 && (pv.json.commits || []).length === 1 && pv.json.sameContents === false && stillAhead === 1
@@ -2734,9 +2821,127 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const pv = await api('POST', '/config-match-remote', { confirm: false });
     await holidayNow('2026-12-23T00:00:00Z');
     await waitHead(await topCommit(), 40000);
-    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head });
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const again = await matchRemote();
     return pass(late.status >= 400 && /changed since|again/i.test(late.text) && ok(again), `late ${late.status} ${late.text.slice(0, 160)} again ${again.status}`);
+  });
+  // Uncommitted files for Match remote to discard: written past the auto-commit, which the hold keeps off them.
+  // The hold lasts 45 s (COMMIT_HOLD_MS); a check after these waits until GET /remote says it is over,
+  // or its change is never committed.
+  const hold = () => api('POST', '/commit-hold', { repo: 'config' });
+  const holdLapsed = () => until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
+  const dirty = async (name, text) => { await hold(); writeIn(`config/${name}`, text); };
+  const backups = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-match-remote/.test(r));
+  await check('Match remote with uncommitted changes: lists them, keeps the old HEAD and the files in a backup ref, then discards them', async () => {
+    const T2 = Date.now();
+    await configChange();
+    await dirty(`zz-match-${T2}.txt`, `kept ${T2}\n`);
+    const before = backups();
+    const head = cgit('.', 'rev-parse HEAD');
+    const pv = await api('POST', '/config-match-remote', { confirm: false });
+    const m = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
+    const made = backups().filter((r) => !before.includes(r));
+    const b = made[0] || 'none';
+    const parent = made.length ? cgit('.', `rev-parse ${b}^`) : '';
+    const saved = made.length ? cgit('.', `show ${b}:config/zz-match-${T2}.txt`) : '';
+    const gone = fileIn(`config/zz-match-${T2}.txt`) === '';
+    const h = heads();
+    return pass(ok(pv) && pv.json.uncommitted >= 1 && ok(m) && m.json.discardedChanges >= 1 && made.length === 1 && parent === head
+      && saved === `kept ${T2}` && gone && h.local === h.remote,
+      `preview ${pv.text.slice(0, 160)} match ${m.text.slice(0, 160)} backups ${made} parent ${parent.slice(0, 7)}/${head.slice(0, 7)} saved "${saved}" gone=${gone}`);
+  });
+  await check('Match remote refuses when the uncommitted files differ from its list, even at the same count, and discards nothing', async () => {
+    const T2 = Date.now();
+    await dirty(`zz-shown-${T2}.txt`, 'shown\n');
+    const pv = await api('POST', '/config-match-remote', { confirm: false });
+    dexec(`rm -f ${DATA}/config/zz-shown-${T2}.txt`);
+    await dirty(`zz-unseen-${T2}.txt`, 'unseen\n');
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
+    const kept = fileIn(`config/zz-unseen-${T2}.txt`).trim() === 'unseen';
+    dexec(`rm -f ${DATA}/config/zz-unseen-${T2}.txt`);
+    return pass(pv.json.uncommitted === 1 && late.status >= 400 && /uncommitted changes differ/.test(late.text) && kept,
+      `preview ${pv.json.uncommitted} confirm ${late.status} ${late.text.slice(0, 160)} kept=${kept}`);
+  });
+  await check('Match remote refuses when the remote moved after its list was shown, and leaves the branch where it was', async () => {
+    const pv = await api('POST', '/config-match-remote', { confirm: false });
+    const head = cgit('.', 'rev-parse HEAD');
+    // A plain remote commit: asColleague would leave the host's protection on for the checks after.
+    remoteCommit('dev', 'gateway', `echo moved-${Date.now()} > config/regtest-moved.txt && git add -A && git commit -qm "remote moved"`);
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
+    const after = cgit('.', 'rev-parse HEAD');
+    const again = await matchRemote();
+    return pass(ok(pv) && late.status >= 400 && /moved since the list was shown/.test(late.text) && after === head && ok(again),
+      `confirm ${late.status} ${late.text.slice(0, 160)} head ${after.slice(0, 7)}/${head.slice(0, 7)} again ${again.status}`);
+  });
+  await check('Match remote: another user\'s list does not stand in for this user\'s (a file they never saw is not discarded)', async () => {
+    const other = await secondUser();
+    const T2 = Date.now();
+    await hold();
+    const mine = await api('POST', '/config-match-remote', { confirm: false });
+    await dirty(`zz-theirs-${T2}.txt`, 'theirs\n');
+    const theirs = await apiAs(other, 'POST', '/config-match-remote', { confirm: false });
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: mine.json.head, previewId: mine.json.previewId });
+    const kept = fileIn(`config/zz-theirs-${T2}.txt`).trim() === 'theirs';
+    dexec(`rm -f ${DATA}/config/zz-theirs-${T2}.txt`);
+    return pass(mine.json.uncommitted === 0 && theirs.json.uncommitted === 1 && late.status >= 400 && kept,
+      `mine ${mine.json.uncommitted} theirs ${theirs.json.uncommitted} confirm ${late.status} ${late.text.slice(0, 160)} kept=${kept}`);
+  });
+  await check('Match remote: two sessions of the same user each confirm their own list (a file only the second saw is not discarded by the first\'s confirm), and a refused list cannot be confirmed again', async () => {
+    const tab2 = await session('admin', E.GW_PASS);
+    const T2 = Date.now();
+    await hold();
+    const first = await api('POST', '/config-match-remote', { confirm: false });
+    await dirty(`zz-tab2-${T2}.txt`, 'tab two\n');
+    const second = await apiAs(tab2, 'POST', '/config-match-remote', { confirm: false });
+    const late = await api('POST', '/config-match-remote', { confirm: true, head: first.json.head, previewId: first.json.previewId });
+    const kept = fileIn(`config/zz-tab2-${T2}.txt`).trim() === 'tab two';
+    // The refused list is gone: the same id again is not taken.
+    const again = await api('POST', '/config-match-remote', { confirm: true, head: first.json.head, previewId: first.json.previewId });
+    // Without an id, nothing is confirmed.
+    const none = await api('POST', '/config-match-remote', { confirm: true, head: second.json.head });
+    const keptStill = fileIn(`config/zz-tab2-${T2}.txt`).trim() === 'tab two';
+    dexec(`rm -f ${DATA}/config/zz-tab2-${T2}.txt`);
+    await tab2.ctx.close();
+    return pass(first.json.uncommitted === 0 && second.json.uncommitted === 1 && first.json.previewId && second.json.previewId
+      && first.json.previewId !== second.json.previewId && late.status >= 400 && /uncommitted changes differ/.test(late.text) && kept
+      && again.status >= 400 && /Open Match remote again/.test(again.text) && none.status >= 400 && keptStill,
+    `first ${first.json.uncommitted} second ${second.json.uncommitted} ids ${first.json.previewId}/${second.json.previewId}; confirm ${late.status} ${late.text.slice(0, 120)} kept=${kept}; again ${again.status} ${again.text.slice(0, 80)}; no id ${none.status}; kept=${keptStill}`);
+  });
+  await check('Sync — replace keeps the local commit it discards in a backup ref', async () => {
+    const T = Date.now();
+    const tip = remoteCommit('dev', 'gateway', `echo theirs > config/regtest-repl-theirs-${T}.txt && git add -A && git commit -qm "replace over a local commit"`);
+    const mine = commitFiles('.', { [`config/regtest-repl-${T}.txt`]: 'local only\n' }, `local only ${T}`);
+    const refs = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-sync-replace$/.test(r));
+    const before = refs();
+    const d = await api('POST', '/config-delivery', { mode: 'replace', branch: 'main', intervalSeconds: 3600 });
+    const s = await api('POST', '/config-sync-now', {});
+    await api('POST', '/config-delivery', { mode: 'off', branch: 'main', intervalSeconds: 3600 });
+    const made = refs().filter((r) => !before.includes(r));
+    const parent = made.length === 1 ? cgit('.', `rev-parse ${made[0]}^`) : '';
+    // The branch is the remote's now (an auto-commit may follow the rescan), and the local commit left it.
+    const onTip = cgit('.', `merge-base --is-ancestor ${tip} HEAD && echo y || echo n`) === 'y';
+    const mineGone = cgit('.', `merge-base --is-ancestor ${mine} HEAD && echo y || echo n`) === 'n';
+    return pass(ok(d) && ok(s) && made.length === 1 && parent === mine && onTip && mineGone,
+      `sync ${s.text.slice(0, 160)} backups ${made} parent ${parent.slice(0, 7)} want ${mine.slice(0, 7)} on tip=${onTip} local gone=${mineGone}`);
+  });
+  await check('Match remote is refused while the "Reset and undo" policy is off, the local commit stays, and the refused list is gone', async () => {
+    await holdLapsed();
+    await configChange();
+    const head = cgit('.', 'rev-parse HEAD');
+    const pv = await api('POST', '/config-match-remote', { confirm: false });
+    await setPolicy({ resetUndo: false });
+    const off = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
+    const after = cgit('.', 'rev-parse HEAD');
+    // Saving the policy is itself a config commit, so the branch moves on; the local commit is still in it.
+    const kept = cgit('.', `merge-base --is-ancestor ${head} HEAD && echo y || echo n`) === 'y';
+    await setPolicy({});
+    // The policy's refusal dropped the list as well: with the policy back on, it is not taken.
+    const stale = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
+    const on = await matchRemote();
+    // Refused as an unknown list, not for the branch having moved since (saving the policy moved it).
+    return pass(off.status >= 400 && /Match remote.*off/.test(off.text) && kept && stale.status >= 400
+      && stale.json.error === 'Open Match remote again to see what it would discard.' && ok(on),
+      `off ${off.status} ${off.text.slice(0, 160)} stale ${stale.status} ${stale.text.slice(0, 80)} head ${after.slice(0, 7)}/${head.slice(0, 7)} on ${on.status} ${on.text.slice(0, 100)}`);
   });
   await check('a change shows as pending at once, with the seconds until it is committed, and the delay is the policy\'s', async () => {
     const sv = await setPolicy({ commitQuietSeconds: 8 });
@@ -2772,7 +2977,8 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     await matchRemote();
     const top = await topCommit();
     await holidayNow('2026-12-27T00:00:00Z');
-    await sleep(20000);
+    // The auto-committer has looked at the change (and, the branch held, left it).
+    await flushRan();
     const r = await rem();
     const still = await topCommit();
     asColleague('mkdir -p config; echo hi > config/remote-note.txt; git add -A; git commit -qm "remote change"');
@@ -2971,7 +3177,8 @@ async function scheduled() {
     // The followed branch starts as this gateway's own HEAD, so following it changes nothing else.
     const FB = `follow-${T}`;
     cgit('.', 'bundle create /tmp/sched.bundle HEAD');
-    rsh(`docker cp ${E.CONTAINER}:/tmp/sched.bundle ${D}/sched.bundle && git -C ${D}/dev/gateway.git fetch -q ${D}/sched.bundle HEAD:refs/heads/${FB} && rm -f ${D}/sched.bundle`);
+    rsh(`docker exec ${E.CONTAINER} cat /tmp/sched.bundle | docker exec -i gitreg-${NAME}-srv sh -c 'cat > ${D}/sched.bundle'`);
+    srv(`git -C ${D}/dev/gateway.git fetch -q ${D}/sched.bundle HEAD:refs/heads/${FB} && rm -f ${D}/sched.bundle`);
     const f = `config/regtest-follow-${T}.txt`;
     remoteCommit('dev', 'gateway', `git checkout -q ${FB} && echo one > ${f} && git add -A && git commit -qm "follow one"`, `git push -q origin ${FB}`);
     const s = await api('POST', '/config-delivery', { mode: 'replace', branch: FB, intervalSeconds: 30 });
@@ -3114,9 +3321,9 @@ async function scheduled() {
   dexec(`cp /tmp/older.gitignore ${DATA}/.gitignore && chown 2003:2003 ${DATA}/.gitignore && rm -f ${DATA}/${rootFile} ${DATA}/${offline} ${DATA}/config/regtest-sweep-${T}.txt`);
 }
 
-const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, CODE, VIEW, commitFiles, remoteFiles, viewText, parentsOf, api, plat, call, ok, check, pass, until, sleep, rsh, cgit,
+const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, VIEW, commitFiles, remoteFiles, viewText, parentsOf, api, plat, call, ok, check, pass, until, sleep, rsh, cgit,
   dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, ctx: () => ctx, setPhase: (p) => { phase = p; } });
-const designer = require('./designer.js')({ E, GW, SRV, BR, D, DATA, CODE, api, plat, call, ok, check, pass, until, sleep, rsh,
+const designer = require('./designer.js')({ E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, api, plat, call, session, ok, check, pass, until, sleep, rsh,
   cgit, dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, setPhase: (p) => { phase = p; } });
 
 (async () => {

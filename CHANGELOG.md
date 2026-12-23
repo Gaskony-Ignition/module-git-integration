@@ -3,6 +3,98 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.11.1] - 2026-12-23
+
+### Fixed
+- Match remote keeps what it discards: the old branch tip and the uncommitted files go under
+  `refs/gitcfg/backup/<time>-match-remote` for 7 days, as Reset's do, and the toast names the ref.
+- Match remote compares the uncommitted files themselves with the list it showed, not their count:
+  one file swapped for another at the same count was discarded unseen. The dialog now names them
+  (three, then how many more, and so for the commits), fitting 1366×640; Show all lists every file
+  in a box that scrolls inside the dialog.
+- Match remote's list has its own id, which the confirm must send: another user's preview, or the
+  same user's in another tab, no longer stands in for it. A list is confirmed once, expires after
+  10 minutes, and is dropped when its confirm is refused.
+- Match remote is refused if the remote's branch moved after the list was shown, so it never resets
+  to a commit nobody was shown.
+- Match remote is refused while the Git policy's Reset and undo is off, as it is a hard reset.
+- In the Combined layout a Designer's branch switch, commit checkout, branch create or delete (which act
+  on the gateway repository: every project and the gateway's config) needs the gateway's config write
+  permission as well as the policy's Create, switch and delete branches. The Designer session's user
+  is read as the gateway's own RPC routes read it; when it cannot be read the call is refused saying
+  so, and logged.
+- Asking the host whether a branch is protected (a first ask waits up to 3 s) no longer happens while
+  holding the gateway repository's lock, which held up every auto-commit and Designer meanwhile.
+  Callers ask before the lock; one that did not (a branch never asked about) treats the branch as
+  held until the answer arrives, so pending config is never committed onto a protected branch.
+- The auto-commit checks again, under the repository lock, that the branch is not held and no commit
+  hold is running: a switch to a protected branch that began while it was about to commit no longer
+  has its pending config committed there.
+- In the Combined layout a Designer's Pull, Abort merge and Finish merge need the gateway's config
+  write permission too; its Pull follows the policy's Sync — pull, as the page's Pull does. A
+  Designer's Abort merge follows Reset and undo and keeps the merge's state in a backup ref, as the
+  page's does; so does Discard Changes (`refs/gitcfg/backup/<time>-discard`).
+- Sync — replace, the gateway repository's and a project's, keeps the local commits and uncommitted
+  files it discards under `refs/gitcfg/backup/<time>-sync-replace` for 7 days, as Match remote does.
+- In the Combined layout, resolving a conflict in a file outside the open project (config, another
+  project) from the Designer needs the gateway's config write permission.
+- A Designer action the gateway refused through a call that declares no exception (Discard
+  Changes, Abort merge, resolving a conflict, Commit and others) said "Failed to discard changes:
+  null": the client wraps the gateway's error, and its own message is empty. The Designer now shows
+  the gateway's reason, such as "Reset, discard and undo are off on this gateway (Git policy)."
+- A loose file at a project's root (a README, a .gitattributes) was imported as an empty folder
+  resource of that name. In the Combined layout, after a Designer checkout or Abort merge reloaded the
+  projects, the Designer held each one as an unsaved edit and refused its next Pull or Checkout until
+  it was saved. Root files are no longer imported; only files below a module folder are resources.
+  4.11.0 has the same import code (since 4.0), so this is not new in 4.11.1.
+- Force-deleting a branch with unpushed or unmerged commits keeps its tip under
+  `refs/gitcfg/backup/<time>-delete-<branch>` for 7 days, and says so. A Designer's delete in Combined
+  takes the gateway repository's lock, as the page's does.
+
+### Tests
+- `test/regression/docker.sh` runs the gateway and web suites with Docker alone: it builds the
+  module unsigned (`./gradlew build -Punsigned`) each run, a gateway image with git, the git-server
+  image and a runner with Playwright, gives each run its own gateway on a free port, runs as the
+  calling user, and clicks through the unsigned module's commissioning screen.
+- The gateway's unit tests no longer read the developer's ~/.gitconfig (one with commit.gpgsign
+  failed 122 of them).
+- Match remote checks with uncommitted changes in play, per-list ids, two sessions of one user and
+  a 20-file dialog at 1366×640; GET /credentials checked for real; hold waits poll the gateway
+  (holdMs, commitInMs) instead of sleeping; the Designer phase waits for the imports instead of a
+  fixed 3 s, and has checks for the Combined write permission and Discard's backup, which need a
+  real Designer to run.
+- Release run, docker.sh on 23/12/2026 with an unsigned build of the final code (`./gradlew build
+  -Punsigned` from that commit, given with `--modl`: the sandbox's runner could not reach Maven to
+  build its own): gateway phases 194 of 194, web phase 233 of 233. The Designer phase was not run
+  here (no Designer): its checks for the Combined write permission, Discard's backup and the
+  Combined conflict resolve await a run on a real Designer.
+- Break-checks, each run separately and seen failing, then restored: no Match remote backup; a count
+  instead of the file list; no pinned remote tip; one shared preview; previews keyed by user, not by
+  id; no Reset and undo gate; a list kept after a policy refusal; the host asked inside the lock; no
+  force-delete backup; no Sync — replace backup, the gateway repository's and a project's; the Match
+  remote file list removed, all 20 files listed, Show all removed, the Reset and undo gate removed
+  from the button; GatewayWriteTest with the Designer's user type ignored; BranchProtectionTest with
+  a cold branch answered "not protected"; the unit tests with the developer's ~/.gitconfig read (122
+  of 269 failed).
+- The Designer checks for the Combined write permission now withhold it by pointing it at a role
+  only a second user (dz-gwwrite) holds, which runs the config scans: withheld from admin, it also
+  refused admin's scan that should have given it back, so later checks failed with 403. Setup that
+  needs the permission (a remote, a push, the branch to check out) runs before it is withheld; git
+  status polls use `--no-optional-locks`, so they no longer take the index lock from the gateway.
+  New Designer checks: Complete Merge and Abort Merge refused in Combined without the permission,
+  and a README at a project root kept through a Designer checkout and Abort merge, the next Pull
+  going through. The Merge Conflicts popup stays open between the resolve and Complete/Abort checks
+  (closing it asks Abort Merge, whose prompt took the next check's clicks).
+- Run on 24/12/2026 on a signed build of the final code (`run.sh gitreg --rig oci`): default
+  phases 194 of 194, web 233 of 233, Designer 76 of 76.
+- Designer break-checks, each a signed build run on its own and seen failing, then restored: no Reset
+  and undo gate on Discard, and no write check on Pull, Abort merge, branch delete and branch switch
+  (Discard, Checkout, Delete and Pull checks failed); the loose-root-file fix reverted and no write
+  check on branch create (Create and README checks failed); no write check on resolving a conflict
+  outside the project (resolve check failed); no write check on Abort merge alone, and on Finish
+  merge alone (the Complete/Abort check failed each time). A pre-fix build showed "Failed to discard
+  changes: null" in the Discard check.
+
 ## [4.11.0] - 2026-12-19
 
 ### Added

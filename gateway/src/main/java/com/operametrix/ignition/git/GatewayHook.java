@@ -760,16 +760,20 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             boolean confirm = body != null && body.has("confirm") && body.get("confirm").getAsBoolean();
             JsonObject o = new JsonObject();
             if (!confirm) {
-                DataDirGitManager.MatchPreview p = DataDirGitManager.matchRemotePreview();
+                DataDirGitManager.MatchPreview p = DataDirGitManager.matchRemotePreview(who);
                 o.addProperty("ok", true);
                 o.addProperty("local", p.local());
                 o.addProperty("remote", p.remote());
                 o.addProperty("head", p.head());
+                o.addProperty("previewId", p.id());
                 o.addProperty("ahead", p.ahead());
                 o.addProperty("behind", p.behind());
                 o.addProperty("uncommitted", p.uncommitted());
                 o.addProperty("sameContents", p.sameContents());
                 o.addProperty("differingFiles", p.differingFiles());
+                JsonArray files = new JsonArray();
+                p.uncommittedFiles().forEach(files::add);
+                o.add("uncommittedFiles", files);
                 JsonArray commits = new JsonArray();
                 p.commits().forEach(commits::add);
                 o.add("commits", commits);
@@ -778,11 +782,15 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             if (!body.has("head") || body.get("head").isJsonNull() || body.get("head").getAsString().isBlank()) {
                 throw new IllegalArgumentException("Match remote needs the head from its list: open it again.");
             }
-            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote(body.get("head").getAsString());
+            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote(optString(body, "previewId"),
+                    body.get("head").getAsString(), who);
             o.addProperty("ok", true);
             o.addProperty("changed", r.changed());
             o.addProperty("discardedCommits", r.discardedCommits());
             o.addProperty("discardedChanges", r.discardedChanges());
+            if (r.backup() != null) {
+                o.addProperty("backup", r.backup());
+            }
             if (r.changed()) {
                 String[] hb = DataDirGitManager.headAndBranch();
                 String msg = "Matched the remote: discarded " + r.discardedCommits() + " local commit(s) and "
@@ -2569,6 +2577,11 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
 
             BranchSwitch.Result r;
+            // The host is asked about protection before the lock: under it the first answer is not
+            // awaited, and a branch not yet known is held rather than committed onto.
+            if (gateway) {
+                DataDirGitManager.protectedReason();
+            }
             // Separate: the project's own lock, which its Designer and sync timer take too.
             synchronized (gateway ? DataDirGitManager.lock() : GitManager.lockFor(GitManager.repoFor(project.trim()))) {
                 if (gateway) {
@@ -2863,6 +2876,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 o.addProperty("pending", DataDirGitManager.getStatus().size());
                 o.addProperty("autoCommitHeld", DataDirGitManager.autoCommitHeld());
                 o.addProperty("commitInMs", ConfigAutoCommitter.commitInMs());
+                // A commit hold still running (the commit panel's, a pull's): the suite waits it out by this.
+                o.addProperty("holdMs", ConfigAutoCommitter.holdMs());
                 o.addProperty("quietSeconds", GitPolicyRecord.get().quietSeconds());
                 o.addProperty("protectedReason", DataDirGitManager.protectedReason());
                 DataDirGitManager.Relation rel = DataDirGitManager.relation();

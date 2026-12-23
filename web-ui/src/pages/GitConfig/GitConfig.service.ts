@@ -267,9 +267,13 @@ export interface MatchRemoteResp {
   ahead?: number;
   behind?: number;
   uncommitted?: number;
+  uncommittedFiles?: string[];
+  // The id of this list: confirming names it, once (4.11.1).
+  previewId?: string;
   sameContents?: boolean;
   differingFiles?: number;
   commits?: string[];
+  backup?: string;
 }
 export interface RemoteResp {
   configured: boolean;
@@ -971,7 +975,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
     // confirm false: what Match remote would discard. true: do it.
     matchRemote: builder.mutation<
       MatchRemoteResp,
-      { confirm: boolean; head?: string }
+      { confirm: boolean; head?: string; previewId?: string }
     >({
       query: (body) => ({
         url: `${BASE}/config-match-remote`,

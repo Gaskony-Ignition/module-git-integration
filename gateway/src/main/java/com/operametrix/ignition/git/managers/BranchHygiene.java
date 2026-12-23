@@ -115,8 +115,17 @@ public final class BranchHygiene {
                         + (n == 1 ? "" : "s") + " not merged into the current branch.");
             }
         }
+        // Forcing past unpushed or unmerged work: keep the tip under a backup ref first (pruned after
+        // seven days with the Reset backups), so the commits can be found again.
+        String kept = null;
+        if (info.ahead() > 0 || !info.merged()) {
+            ObjectId tip = repo.exactRef(Constants.R_HEADS + name).getObjectId();
+            kept = PageReset.writeBackup(repo, tip, List.of(), "delete-" + name.replaceAll("[^A-Za-z0-9._-]", "-"), null);
+            PageReset.prune(repo, System.currentTimeMillis());
+        }
         git.branchDelete().setBranchNames(name).setForce(true).call();
-        return new Result(name, true, null, 0, "Deleted '" + name + "'.");
+        return new Result(name, true, null, 0, "Deleted '" + name + "'."
+                + (kept == null ? "" : " Its commits are kept for 7 days as " + kept + "."));
     }
 
     /**

@@ -33,6 +33,28 @@ regression suite covers those in the real Designer.
 
 ## Regression suite
 
+With only Docker (Linux):
+
+```bash
+test/regression/docker.sh                    # sep1 … sync
+test/regression/docker.sh --only web         # the Versioning page, clicked
+```
+
+`docker.sh` builds three images, each labelled with its Dockerfile's hash so an edited Dockerfile
+rebuilds it (`--rebuild` forces all three): `gitreg-gateway` (Ignition 8.3.10 with git),
+`gitreg-gitserver` (the TLS git servers' tools) and `gitreg-runner` (Node, Playwright 1.63.0's
+Chromium, the docker CLI, JDK 17, curl, unzip, ssh-keygen). It builds the module afresh, unsigned
+(`./gradlew build -Punsigned`), in the runner every time; `--modl <file>` tests that file instead.
+Then it runs `run.sh --local` in the runner as the calling user, on the host network with the
+Docker socket: a throwaway gateway of its own, `gitreg-docker-<time>-<pid>` on a free port (so it never
+meets `run.sh --local`'s `gitreg-local` on 8097 or another run's; `GITREG_NAME=<name>` reuses one an
+earlier `--keep` run left, on the port it publishes, and a run never removes a gateway it did not start), started with `-Dignition.allowunsignedmodules=true`,
+which `commission.js` trusts through the commissioning screen (Trust Unsigned Module, then the
+licence). `--only` and `--keep` pass through to `run.sh`. Mounting the Docker socket gives the runner
+root on the host: run it on a machine where that is acceptable, as for any Docker-in-Docker test.
+
+With the rig tool and a signed build:
+
 ```bash
 rm -rf build/moduleContent && ./gradlew build
 test/regression/run.sh gitreg            # any free rig slot name
@@ -47,8 +69,8 @@ Their test CA goes into the gateway JVM's truststore. Every request is logged wi
 server and user, which is how the suite proves a credential reached only its own server.
 
 `--local` does the same with a stock gateway container `gitreg-local` on this machine (port
-8097) and the git servers on the local docker bridge; use it when the rig cannot reach the
-servers (the oci rig's firewall only lets 22 in).
+8097) and the git servers on the local docker bridge; it is the last resort, for when every rig is
+full.
 
 It then runs `suite.js`. By default: `sep1` (Separate), `comb` (Combined), `sep2` (Separate
 again, history restored), `sep3`, `audit`, `merged`, `modes` (core, then a restart in `Dev`,
@@ -94,7 +116,7 @@ Three phases run only with `--only`:
 | GET /commit-files | gateway | `test/regression/suite.js` "an internal user source never commits its users' password hashes" | regression |
 | GET /file-diff (path refusals included) | gateway | `test/regression/suite.js` "file-diff: absolute, .., .git and never-versioned paths refused (with and without hash)" | regression |
 | GET /remote (behind, unrelated, delivery, renameMaster) | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
-| GET /credentials | gateway | `test/regression/suite.js` "HTTPS credentials saved (writer, reader)" | regression |
+| GET /credentials (lists both by id, never a secret) | gateway | `test/regression/suite.js` "HTTPS credentials saved (writer, reader)" | regression |
 | GET /projects (ahead/behind, syncId, renameMaster) | gateway | `test/regression/suite.js` "Branch column ↑1 ↓1" | regression |
 | GET /events | gateway | `test/regression/suite.js` "Sync — pull refuses an unsigned tip, warns once, leaves the project as it was" | regression |
 | GET /runner | gateway | `test/regression/suite.js` "a named runner left in Dev by 4.4 is moved to the singleton layout at the next start" | regression |
@@ -156,7 +178,7 @@ Three phases run only with `--only`:
 | POST /config-fetch | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
 | POST /config-pull | gateway | `test/regression/suite.js` "Fetch shows the remote ahead; Pull brings it in" | regression |
 | POST /config-update-from | gateway | `test/regression/suite.js` "Update from main: merge commit, up to date, conflict undone; Delete refuses unpushed work" | regression |
-| POST /branch-delete | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
+| POST /branch-delete | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced (its commits kept in a backup ref); merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
 | POST /create-branch-at (project Separate, config repository; taken, invalid and clashing names, unknown or short SHA refused, refs unchanged) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing", "create-branch-at, create-tag-at, delete-tag on the gateway config repository" | regression |
 | POST /create-tag-at (annotated with a message, lightweight without; same refusals) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing" | regression |
 | POST /delete-tag (only that tag; missing and `../` names refused) | gateway | `test/regression/suite.js` "create-branch-at, create-tag-at, delete-tag on a project (Separate): refs at the commit, refusals change nothing" | regression |
@@ -198,9 +220,25 @@ Three phases run only with `--only`:
 | Conflict listing by resource, sides from the index stages, resolve refusals, finish (parents, author), abort (files back, backup) (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/PageMergeTest.java` | unit |
 | Ref routes refuse no session, no CSRF token, the Git policy (branch changes off) and traversal names | gateway | `test/regression/suite.js` "ref routes refuse a request with no session, one with no CSRF token, and one the Git policy forbids", "traversal project names refused" | regression |
 | Branch and tag at a commit, tag delete: name, SHA and existing-ref rules | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/RefCreateTest.java` | unit |
-| POST /branch-prune | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced; merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
+| POST /branch-prune | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced (its commits kept in a backup ref); merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
 | POST /ignored-changes-ack | gateway | `test/regression/suite.js` "a person's change to an ignored resource is reported, and dismissed until changed again" | regression |
 | POST /config-match-remote (preview and confirm) | gateway | `test/regression/suite.js` "Match remote lists what it discards, then makes local equal the remote" | regression |
+| Sync — replace on a project (Separate) keeps the discarded local commit and edit in a backup ref | gateway | `test/regression/suite.js` "Sync — replace on a project keeps the local commit and the uncommitted edit it discards in a backup ref" | regression |
+| Sync — replace (scheduled delivery, Sync now) keeps a discarded local commit in a backup ref | gateway | `test/regression/suite.js` "Sync — replace keeps the local commit it discards in a backup ref" | regression |
+| POST /config-match-remote with uncommitted changes: listed, kept in a backup ref with the old HEAD, discarded | gateway | `test/regression/suite.js` "Match remote with uncommitted changes: lists them, keeps the old HEAD and the files in a backup ref, then discards them" | regression |
+| POST /config-match-remote refuses other uncommitted files at the same count | gateway | `test/regression/suite.js` "Match remote refuses when the uncommitted files differ from its list, even at the same count, and discards nothing" | regression |
+| POST /config-match-remote refuses after the remote moved | gateway | `test/regression/suite.js` "Match remote refuses when the remote moved after its list was shown, and leaves the branch where it was" | regression |
+| POST /config-match-remote: each user's list is their own | gateway | `test/regression/suite.js` "Match remote: another user's list does not stand in for this user's (a file they never saw is not discarded)" | regression |
+| POST /config-match-remote: each list has its own id, used once; two sessions of one user confirm only their own | gateway | `test/regression/suite.js` "Match remote: two sessions of the same user each confirm their own list (a file only the second saw is not discarded by the first's confirm), and a refused list cannot be confirmed again" | regression |
+| BranchProtection under the repository lock: a branch never asked about is held, not committed onto, and nothing waits (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/BranchProtectionTest.java` aBranchNeverAskedAboutIsHeldUnderTheLockWithoutWaiting | unit |
+| POST /config-match-remote refused with Reset and undo off | gateway | `test/regression/suite.js` "Match remote is refused while the \"Reset and undo\" policy is off, the local commit stays, and the refused list is gone" | regression |
+| POST /config-pull asks the host about branch protection outside the repository lock | gateway | `test/regression/suite.js` "Pull asks the host whether the branch is protected before taking the repository lock: a slow first answer does not hold up other config work" | regression |
+| Match remote under the Reset and undo field (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/PolicyGateTest.java` matchRemoteFollowsResetAndUndo | unit |
+| Force delete keeps a backup ref; a merged, pushed delete keeps none (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/BranchHygieneTest.java` unpushedBranchIsRefusedWithCountThenForced, mergedAndPushedDeleteKeepsNoBackup | unit |
+| Designer Pull, Abort merge and Finish merge in Combined need the gateway's config write permission; Pull follows the policy's Sync — pull; Abort merge and Discard Changes follow Reset and undo and keep a backup ref as the page's do; a refusal shows the gateway's reason | designer | `test/regression/designer.js` "Combined › Pull without the gateway's config write permission is refused, saying so, and moves nothing", "Combined › Merge Conflicts › resolving a config file (outside the project) without the gateway's config write permission is refused and leaves it in conflict", "Combined › Merge Conflicts › Complete Merge and Abort Merge without the gateway's config write permission are refused, saying so, and leave the merge in progress", "Commit panel › Discard Changes (row menu) puts the file back, keeping what it threw away in a backup ref", "Commit panel › Discard Changes is refused with Reset and undo off in the Git policy, and changes nothing" | designer |
+| Designer branch switch, create and delete in Combined need the gateway's config write permission | designer | `test/regression/designer.js` "Combined › Branch popup › local Checkout without the gateway's config write permission is refused, saying so, and moves nothing", "Combined › Branch popup › Create Branch without the gateway's config write permission is refused and creates nothing", "Combined › Branch popup › Delete without the gateway's config write permission is refused and keeps the branch", "Combined › with the gateway's config write permission, Checkout, Create Branch and Delete in the Branch popup act on the gateway repository"; also `gateway/src/test/java/com/operametrix/ignition/git/GatewayWriteTest.java` | designer |
+| A loose file at a project's root is not imported as a resource; after a Designer checkout and Abort merge in Combined it stays, and the Designer's next Pull goes through | designer | `test/regression/designer.js` "Combined › a README at the project root stays put through a Designer checkout and Abort Merge, and the next Designer Pull goes through"; also `gateway/src/test/java/com/operametrix/ignition/git/managers/LooseRootFileTest.java` | designer |
+| A refusal on a Designer RPC with no throws clause keeps the gateway's reason (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/RpcReasonsTest.java` | designer-unit |
 | POST /branch-prs-settings | gateway | `test/regression/suite.js` "Fetch reports a deleted checked-out branch as information; pull request state says why it is off" | regression |
 | POST /config-join | gateway | `test/regression/suite.js` "Delete versioning keeps the remote; a new repository joins the remote history" | regression |
 | POST /project-add-peek | gateway | `test/regression/suite.js` "read a repository: branches and a project name from its title" | regression |
@@ -242,7 +280,7 @@ Three phases run only with `--only`:
 | RPC getCommitHistory (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History › Load More loads the next page of commits" | designer |
 | RPC getCommitFiles (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History › double-click a commit opens Commit Detail with the files it changed" | designer |
 | RPC getCommitFileDiff (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit Detail › double-click a file shows its diff at that commit" | designer |
-| RPC discardChanges (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back" | designer |
+| RPC discardChanges (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back, keeping what it threw away in a backup ref" | designer |
 | RPC initializeLocalProject (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Init Repo › No, initialize locally › Initialize makes the repository and its first commit" | designer |
 | RPC checkoutCommit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History row menu › Checkout Commit detaches the repository at that commit" | designer |
 | RPC revertCommit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History row menu › Revert Commit makes a commit that undoes it" | designer |
@@ -273,6 +311,9 @@ Three phases run only with `--only`:
 | Header: Delete merged branches tick | web | `test/regression/web.js` "Header › Delete merged branches tick is saved both ways" | web |
 | Header: Match remote… (preview, confirm) | web | `test/regression/web.js` "Header › Match remote… discards local commits after the preview" | web |
 | Header: Match remote… Cancel | web | `test/regression/web.js` "Header › Match remote… › Cancel keeps the local commits" | web |
+| Header: Match remote… names each uncommitted file and keeps them in a backup | web | `test/regression/web.js` "Header › Match remote… names each uncommitted file it discards, and keeps them in a backup" | web |
+| Header: Match remote… with 20 uncommitted files fits 1366×640 (three named, the rest counted; Show all in a scrolling box) | web | `test/regression/web.js` "Header › Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: three named, and 17 more, Show all lists the 20 in a box that scrolls; Cancel keeps them" | web |
+| Header: Match remote… off with Reset and undo off | web | `test/regression/web.js` "Header › Match remote… is off with Reset and undo off in the Git policy, and says why" | web |
 | Header: Remote sync (Push), confirm | web | `test/regression/web.js` "Header › Remote sync › Push sends the branch as writer" | web |
 | Header: Remote sync, Cancel | web | `test/regression/web.js` "Header › Remote sync › Cancel pushes nothing" | web |
 | Header: Abort merge… confirm | web | `test/regression/web.js` "Header › Abort merge… puts the files back" | web |
@@ -566,7 +607,7 @@ Three phases run only with `--only`:
 | Commit panel: Snapshot Tags / Themes / Images buttons (real Designer) | designer | `test/regression/designer.js` "Commit panel › Tags snapshots…", "… Themes snapshots…", "… Images snapshots…" | designer |
 | Commit panel: Refresh (real Designer) | designer | `test/regression/designer.js` "Commit panel › Refresh lists a change made on the gateway at once" | designer |
 | Commit panel: View Diff row menu (real Designer) | designer | `test/regression/designer.js` "Commit panel › View Diff (row menu) shows the change" | designer |
-| Commit panel: Discard Changes row menu (real Designer) | designer | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back" | designer |
+| Commit panel: Discard Changes row menu (real Designer) | designer | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back, keeping what it threw away in a backup ref" | designer |
 | History panel: Refresh / Push / Fetch / Pull toolbar buttons (real Designer) | designer | `test/regression/designer.js` "History › Refresh lists a commit made on the gateway", "History › Push (one remote)…", "Fetch popup › Fetch…", "Pull popup › Pull and Import…" | designer |
 | History panel: Load More (real Designer) | designer | `test/regression/designer.js` "History › Load More loads the next page of commits" | designer |
 | History panel: row menu Checkout Commit (real Designer) | designer | `test/regression/designer.js` "History row menu › Checkout Commit detaches the repository at that commit" | designer |
@@ -627,7 +668,15 @@ Three phases run only with `--only`:
 |---|---|
 | unit | `./gradlew test` |
 | designer-unit | `./gradlew :designer:test -x :web-ui:build` |
-| regression | `test/regression/run.sh --local` |
-| web | `test/regression/run.sh --local --only web` |
-| scheduled | `test/regression/run.sh --local --only scheduled` |
-| designer | `test/regression/run.sh --local --only designer` |
+| regression | `test/regression/run.sh gitreg --rig oci` |
+| web | `test/regression/run.sh gitweb --rig oci --only web` |
+| scheduled | `test/regression/run.sh gitsched --rig oci --only scheduled` |
+| designer | `test/regression/run.sh gitdes --rig oci --only designer` |
+
+These are the release run: from the repository root, on a clean tree, with the signed
+`build/GitIntegration-<version>.modl` that the release builds. On a rig `run.sh` installs only a signed
+file (the `rig modl` route: the file in `data/var/ignition/modl` and a `data/modules.json` entry with its
+`certFingerprint`, no `-Dignition.allowunsignedmodules`) and exits 2 if `build/` holds only the unsigned
+one. Each suite has its own rig name, so two of them never share or remove each other's gateway.
+Everyday runs without a signed file use `test/regression/docker.sh` (add `--only web` for the page),
+which builds and installs the unsigned module, or `test/regression/run.sh --local` with `--only <phase>`.

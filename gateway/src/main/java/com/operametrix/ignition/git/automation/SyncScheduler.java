@@ -433,6 +433,15 @@ public final class SyncScheduler {
         Set<String> overwritten = IgnitionReformat.realChanges(repo, status);
         overwritten.remove(ReleaseReceiver.GLOBAL_PROPS);
 
+        // What this throws away is kept first, as the gateway repository's Sync — replace keeps it:
+        // HEAD (local commits stay reachable from it) with the overwritten files laid over it,
+        // under refs/gitcfg/backup/<time>-sync-replace for 7 days.
+        ObjectId head = repo.resolve(org.eclipse.jgit.lib.Constants.HEAD);
+        if (head != null && (!overwritten.isEmpty() || !head.equals(tracked))) {
+            com.operametrix.ignition.git.managers.PageReset.writeBackup(repo, head, new java.util.ArrayList<>(overwritten),
+                    "sync-replace", null);
+            com.operametrix.ignition.git.managers.PageReset.prune(repo, System.currentTimeMillis());
+        }
         // Clean first so the checkout cannot trip over an edit, then move the branch itself —
         // reset, not merge, so a rollback lands and local commits never block it.
         git.reset().setMode(ResetCommand.ResetType.HARD).call();

@@ -125,8 +125,26 @@ class BranchHygieneTest {
         assertThat(refused.count()).isEqualTo(2);
         assertThat(work.getRepository().findRef("wip")).isNotNull();
 
-        assertThat(BranchHygiene.delete(work, "wip", true, Map.of()).ok()).isTrue();
+        org.eclipse.jgit.lib.ObjectId tip = work.getRepository().resolve("wip");
+        BranchHygiene.Result forced = BranchHygiene.delete(work, "wip", true, Map.of());
+        assertThat(forced.ok()).isTrue();
         assertThat(work.getRepository().findRef("wip")).isNull();
+        // The forced-away commits are kept: a backup ref whose parent is the old tip.
+        List<org.eclipse.jgit.lib.Ref> backups = work.getRepository().getRefDatabase()
+                .getRefsByPrefix(PageReset.BACKUP_PREFIX);
+        assertThat(backups).hasSize(1);
+        assertThat(backups.get(0).getName()).endsWith("-delete-wip");
+        assertThat(work.getRepository().resolve(backups.get(0).getName() + "^")).isEqualTo(tip);
+        assertThat(forced.message()).contains(backups.get(0).getName());
+    }
+
+    @Test
+    void mergedAndPushedDeleteKeepsNoBackup() throws Exception {
+        branchWithCommit("done", true);
+        work.merge().include(work.getRepository().resolve("done")).call();
+        work.push().setRemote("origin").setRefSpecs(new RefSpec("main:main")).call();
+        assertThat(BranchHygiene.delete(work, "done", false, Map.of()).ok()).isTrue();
+        assertThat(work.getRepository().getRefDatabase().getRefsByPrefix(PageReset.BACKUP_PREFIX)).isEmpty();
     }
 
     @Test

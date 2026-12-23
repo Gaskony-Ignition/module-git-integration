@@ -95,7 +95,14 @@ public final class BranchProtection {
         Seen s = hostSays.get(branch);
         if (s == null) {
             // Never asked: an auto-commit straight after a restart must not land on a protected
-            // branch, so wait a moment for the host's answer this once.
+            // branch, so wait a moment for the host's answer this once. Never while holding the
+            // gateway repository's lock: every auto-commit and Designer on the gateway waits on it.
+            // Callers there ask once before taking it; one that did not is told the branch is held
+            // until the answer arrives, so nothing is committed onto a branch not yet known.
+            if (Thread.holdsLock(DataDirGitManager.lock())) {
+                ask(branch, false);
+                return NOT_YET_KNOWN;
+            }
             ask(branch, true);
             s = hostSays.get(branch);
         } else if (System.currentTimeMillis() - s.at() > HOST_TTL_MS) {
@@ -104,9 +111,13 @@ public final class BranchProtection {
         return s != null && s.value() ? "the host reports it protected" : null;
     }
 
+    /** Why: asked under the lock, the host's first answer not in yet (it arrives in the background). */
+    static final String NOT_YET_KNOWN = "the host has not said yet whether it protects it";
+
     public static boolean isProtected(String branch) {
         return why(branch) != null;
     }
+
 
     private static void ask(String branch, boolean wait) {
         if (asking.putIfAbsent(branch, true) != null) {

@@ -36,6 +36,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -613,6 +614,12 @@ public class DataDirGitManager {
     public static boolean autoCommit(java.util.function.Function<List<ConfigChange>, String> message) {
         synchronized (DATA_DIR_LOCK) {
             if (!isInitialized() || getStatus().isEmpty()) {
+                return false;
+            }
+            // Checked again under the lock: a branch switch (to a protected branch) or a commit hold
+            // that began after the committer's own checks must not have its pending config committed.
+            // Under the lock the host is not waited on; a branch not yet asked about counts as held.
+            if (autoCommitHeld() || ConfigAutoCommitter.holdMs() > 0) {
                 return false;
             }
             List<ConfigChange> status = getStatus();
@@ -1928,10 +1935,15 @@ public class DataDirGitManager {
 
     /** What Match remote would do to the checked-out branch; {@code commits} are subjects, newest first. */
     public record MatchPreview(String local, String remote, String head, int ahead, int behind, List<String> commits,
-                               int uncommitted, boolean sameContents, int differingFiles) {}
+                               int uncommitted, boolean sameContents, int differingFiles, String tip,
+                               List<String> uncommittedFiles, String id) {}
 
-    /** Fetches the push branch and reports what Match remote would discard; changes nothing local. */
-    public static MatchPreview matchRemotePreview() {
+    /**
+     * Fetches the push branch and reports what Match remote would discard; changes nothing local. The
+     * list is kept under a new id, for {@code who} alone: a confirm names it, so another user's
+     * preview, or the same user's in another tab, never stands in for it.
+     */
+    public static MatchPreview matchRemotePreview(String who) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
@@ -1979,11 +1991,13 @@ public class DataDirGitManager {
                     }
                 }
                 int behind = head == null ? 0 : commitsNotIn(repo, tip, head);
-                int uncommitted = (int) IgnitionReformat.realChanges(repo, git.status().call()).stream()
-                        .filter(p -> !isNestedRepo(p)).count();
+                List<String> dirty = uncommittedFiles(repo, git);
                 MatchPreview shown = new MatchPreview(local, ORIGIN + "/" + branch, head == null ? "" : head.getName(),
-                        ahead, behind, subjects, uncommitted, same, same ? 0 : changedBetween(repo, head, tip).size());
-                lastPreview = shown;
+                        ahead, behind, subjects, dirty.size(), same, same ? 0 : changedBetween(repo, head, tip).size(),
+                        tip.getName(), dirty, java.util.UUID.randomUUID().toString());
+                long now = System.currentTimeMillis();
+                PREVIEWS.values().removeIf(k -> now - k.at() > PREVIEW_TTL_MS);
+                PREVIEWS.put(shown.id(), new KeptPreview(previewKey(who), shown, now));
                 return shown;
             } catch (RuntimeException e) {
                 throw e;
@@ -1996,16 +2010,22 @@ public class DataDirGitManager {
     /**
      * Match remote: the checked-out branch becomes the remote's {@code pushTo} branch, exactly.
      *
+     * @param previewId     the id of the list the user confirmed; used once, whatever the outcome
      * @param previewedHead the HEAD the preview listed; refused if a commit has landed since, so
      *                      nothing is discarded that the user was not shown
      */
-    public static ReplaceResult matchRemote(String previewedHead) {
+    public static ReplaceResult matchRemote(String previewId, String previewedHead, String who) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
         }
-        // A reset to the remote's branch: allowed where Sync — replace is, not where only pull is.
+        // Taken out before anything else, the policy included: a list is confirmed once, and any
+        // refusal drops it too.
+        KeptPreview kept = previewId == null ? null : PREVIEWS.remove(previewId);
+        // A reset to the remote's branch: allowed where Sync — replace is, not where only pull is,
+        // and, being a hard reset, only where the "Reset and undo" policy is on (Nigel, 22/12/2026).
         PolicyGate.checkDelivery("replace");
+        PolicyGate.check(PolicyGate.Action.MATCH_REMOTE);
         String local;
         String branch;
         synchronized (DATA_DIR_LOCK) {
@@ -2019,27 +2039,43 @@ public class DataDirGitManager {
                 throw new RuntimeException(e);
             }
         }
-        MatchPreview shown = lastPreview;
-        if (shown == null || !shown.head().equals(previewedHead)) {
+        if (kept == null || !kept.who().equals(previewKey(who))
+                || System.currentTimeMillis() - kept.at() > PREVIEW_TTL_MS
+                || !kept.preview().head().equals(previewedHead)) {
             throw new RuntimeException("Open Match remote again to see what it would discard.");
         }
-        return replaceFromBranch(local, branch, true, previewedHead, shown.uncommitted());
+        return replaceFromBranch(local, branch, true, kept.preview(), who);
     }
 
-    private static volatile MatchPreview lastPreview;
+    /** A Match remote list as shown, by its id: whose it is and when it was made. */
+    private record KeptPreview(String who, MatchPreview preview, long at) {}
+
+    /** The lists shown and not yet confirmed; one expires after 10 minutes unconfirmed. */
+    private static final Map<String, KeptPreview> PREVIEWS = new ConcurrentHashMap<>();
+    static final long PREVIEW_TTL_MS = 10 * 60 * 1000L;
+
+    private static String previewKey(String who) {
+        return who == null ? "" : who;
+    }
+
+    /** The uncommitted changes a hard reset would take, sorted (not Ignition's own reformatting). */
+    private static List<String> uncommittedFiles(Repository repo, Git git) throws Exception {
+        return IgnitionReformat.realChanges(repo, git.status().call()).stream()
+                .filter(p -> !isNestedRepo(p)).sorted().toList();
+    }
 
     /** Outcome of one {@link #replaceFromBranch} run. {@code commit} is empty when nothing was done. */
     public record ReplaceResult(boolean changed, String commit, int discardedCommits,
                                 int discardedChanges, List<String> files, boolean rolledBack,
-                                String refused, boolean firstRefusal) {
+                                String refused, boolean firstRefusal, String backup) {
         public ReplaceResult(boolean changed, String commit, int discardedCommits, int discardedChanges,
                              List<String> files, boolean rolledBack) {
-            this(changed, commit, discardedCommits, discardedChanges, files, rolledBack, null, false);
+            this(changed, commit, discardedCommits, discardedChanges, files, rolledBack, null, false, null);
         }
 
         /** Not installed: the tip is not merged through GitHub ({@code firstRefusal}: say so in the log). */
         static ReplaceResult refused(String why, boolean first) {
-            return new ReplaceResult(false, "", 0, 0, List.of(), false, why, first);
+            return new ReplaceResult(false, "", 0, 0, List.of(), false, why, first, null);
         }
     }
 
@@ -2066,15 +2102,17 @@ public class DataDirGitManager {
      * gateway that is ahead with an identical tree is still reset.
      */
     public static ReplaceResult replaceFromBranch(String localName, String branch, boolean manual) {
-        return replaceFromBranch(localName, branch, manual, null, -1);
+        return replaceFromBranch(localName, branch, manual, null, null);
     }
 
     /**
-     * @param previewedHead        Match remote only: the HEAD its list was made from; refused if it moved
-     * @param previewedUncommitted Match remote only: the uncommitted changes it listed; refused if it grew
+     * @param shown Match remote only: the list the user confirmed. Refused if HEAD, the remote tip or
+     *              the set of uncommitted files differs from it; a backup ref keeps what the reset drops.
+     * @param who   Match remote only: the user, named in the backup
      */
     static ReplaceResult replaceFromBranch(String localName, String branch, boolean manual,
-                                           String previewedHead, int previewedUncommitted) {
+                                           MatchPreview shown, String who) {
+        String previewedHead = shown == null ? null : shown.head();
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote is configured to follow.");
@@ -2113,8 +2151,11 @@ public class DataDirGitManager {
                     throw new RuntimeException("The branch changed since the list was shown (a commit was made). "
                             + "Open Match remote again to see what it would discard now.");
                 }
-                if (previewedUncommitted >= 0 && IgnitionReformat.realChanges(repo, git.status().call()).stream()
-                        .filter(p -> !isNestedRepo(p)).count() != previewedUncommitted) {
+                if (shown != null && !tip.getName().equals(shown.tip())) {
+                    throw new RuntimeException(ORIGIN + "/" + branch + " moved since the list was shown (now "
+                            + tip.abbreviate(7).name() + "). Open Match remote again to see what it would bring in now.");
+                }
+                if (shown != null && !uncommittedFiles(repo, git).equals(shown.uncommittedFiles())) {
                     throw new RuntimeException("The uncommitted changes differ from the list that was shown. "
                             + "Open Match remote again to see what it would discard now.");
                 }
@@ -2163,6 +2204,15 @@ public class DataDirGitManager {
                             .filter(p -> !isNestedRepo(p)).count();
                     List<String> files = changedBetween(repo, head, tip);
 
+                    // Match remote and the scheduled Sync — replace keep what they throw away, as Reset
+                    // does: the old HEAD plus the uncommitted files as they are on disk, pruned after the
+                    // same seven days.
+                    String backup = null;
+                    if (head != null && (discardedCommits > 0 || discardedChanges > 0)) {
+                        backup = PageReset.writeBackup(repo, head, uncommittedFiles(repo, git),
+                                shown != null ? "match-remote" : "sync-replace", shown != null ? who : null);
+                        PageReset.prune(repo, System.currentTimeMillis());
+                    }
                     // Hold the auto-committer first: it must not commit the rescan's own events, or
                     // a local commit lands on top of the tip just applied.
                     ConfigAutoCommitter.hold(30_000);
@@ -2191,7 +2241,7 @@ public class DataDirGitManager {
                     }
                     ConfigAutoCommitter.hold(6_000);
                     return new ReplaceResult(true, tip.name(), discardedCommits, discardedChanges, files,
-                            rolledBack);
+                            rolledBack, null, false, backup);
                 }
             } catch (RuntimeException e) {
                 throw e;
@@ -2354,6 +2404,8 @@ public class DataDirGitManager {
             authOrigin(git, fetch, remote);
             return fetchBranch(fetch, branch);
         });
+        // Asked before the lock: a first ask waits up to 3 s for the host's answer.
+        boolean protectedBranch = BranchProtection.isProtected(branch);
         synchronized (DATA_DIR_LOCK) {
             // Delete versioning may have run since the fetch, and a write now would make a .git again.
             requireInitialised();
@@ -2369,7 +2421,6 @@ public class DataDirGitManager {
                 // On a protected branch pending config is the user's to carry elsewhere; a
                 // fast-forward leaves it alone, or git refuses it if the same file changed.
                 GitPolicy policy = GitPolicyRecord.get();
-                boolean protectedBranch = BranchProtection.isProtected(branch);
                 boolean ffOnly = !delivery && (policy.fastForwardOnly() || protectedBranch);
                 if (ffOnly) {
                     edits.removeIf(p -> p.startsWith("config/"));

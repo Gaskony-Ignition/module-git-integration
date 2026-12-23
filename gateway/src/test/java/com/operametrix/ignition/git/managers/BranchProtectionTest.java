@@ -21,4 +21,17 @@ class BranchProtectionTest {
         assertThat(BranchProtection.isRefusal("failed to lock")).isFalse();
         assertThat(BranchProtection.isRefusal("pre-receive hook declined")).isFalse();
     }
+
+    @Test
+    void aBranchNeverAskedAboutIsHeldUnderTheLockWithoutWaiting() {
+        String cold = "cold-" + System.nanoTime();
+        long t0 = System.currentTimeMillis();
+        String why;
+        synchronized (DataDirGitManager.lock()) {
+            why = BranchProtection.why(cold);
+        }
+        // Not "not protected": an auto-commit or a switch under the lock must not commit onto it.
+        assertThat(why).isEqualTo(BranchProtection.NOT_YET_KNOWN);
+        assertThat(System.currentTimeMillis() - t0).isLessThan(1000);
+    }
 }
