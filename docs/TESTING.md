@@ -226,6 +226,7 @@ Three phases run only with `--only`:
 | POST /branch-prune | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced (its commits kept in a backup ref); merged + gone is pruned on Fetch; MERGED is against the default branch" | regression |
 | POST /ignored-changes-ack | gateway | `test/regression/suite.js` "a person's change to an ignored resource is reported, and dismissed until changed again" | regression |
 | POST /config-match-remote (preview and confirm) | gateway | `test/regression/suite.js` "Match remote lists what it discards, then makes local equal the remote" | regression |
+| Sync — replace on a project (Separate) keeps the discarded local commit and edit in a backup ref | gateway | `test/regression/suite.js` "Sync — replace on a project keeps the local commit and the uncommitted edit it discards in a backup ref" | regression |
 | Sync — replace (scheduled delivery, Sync now) keeps a discarded local commit in a backup ref | gateway | `test/regression/suite.js` "Sync — replace keeps the local commit it discards in a backup ref" | regression |
 | POST /config-match-remote with uncommitted changes: listed, kept in a backup ref with the old HEAD, discarded | gateway | `test/regression/suite.js` "Match remote with uncommitted changes: lists them, keeps the old HEAD and the files in a backup ref, then discards them" | regression |
 | POST /config-match-remote refuses other uncommitted files at the same count | gateway | `test/regression/suite.js` "Match remote refuses when the uncommitted files differ from its list, even at the same count, and discards nothing" | regression |
@@ -318,7 +319,7 @@ Three phases run only with `--only`:
 | Changes toolbar: Match remote… off with Reset and undo off | web | `test/regression/web.js` "Changes › toolbar Match remote… is off with Reset and undo off in the Git policy, and says why" | web |
 | Changes toolbar: Push, confirm | web | `test/regression/web.js` "Changes › toolbar Push sends the branch as writer" | web |
 | Changes toolbar: Push, Cancel | web | `test/regression/web.js` "Changes › toolbar Push › Cancel pushes nothing" | web |
-| Changes toolbar: Match remote… with 20 uncommitted files fits 1366×640 (three named, the rest counted) | web | `test/regression/web.js` "Changes › toolbar Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: three named, and 17 more; Cancel keeps them" | web |
+| Changes toolbar: Match remote… with 20 uncommitted files fits 1366×640 (three named, the rest counted; Show all in a scrolling box) | web | `test/regression/web.js` "Changes › toolbar Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: three named, and 17 more, Show all lists the 20 in a box that scrolls; Cancel keeps them" | web |
 | Header: Abort merge… confirm | web | `test/regression/web.js` "Header › Abort merge… puts the files back" | web |
 | Header: Abort merge… Cancel | web | `test/regression/web.js` "Header › Abort merge… › Cancel leaves the merge open" | web |
 | Header: Rename local master to main | web | `test/regression/web.js` "Header › Rename local master to main (offered when the automatic rename failed)" | web |

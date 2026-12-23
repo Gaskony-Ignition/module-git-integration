@@ -1665,8 +1665,16 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     protected boolean resolveConflictImpl(String projectName, String filePath, String stage) {
         projectName = project(projectName);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
-        return GitManager.resolveConflict(repo.root(),
-                repo.toRepoPath(filePath, GitManager.getConflictingFiles(repo.root())), stage);
+        // A leading "/" names a file outside this project (config, another project) in the gateway
+        // repository: resolving it changes what the whole gateway gets, so it needs the gateway's
+        // config write permission, as a Combined switch or pull does.
+        if (repo.scoped() && filePath != null && filePath.startsWith("/")) {
+            requireGatewayWrite("resolving a conflict outside this project");
+        }
+        synchronized (GitManager.lockFor(repo)) {
+            return GitManager.resolveConflict(repo.root(),
+                    repo.toRepoPath(filePath, GitManager.getConflictingFiles(repo.root())), stage);
+        }
     }
 
     @Override

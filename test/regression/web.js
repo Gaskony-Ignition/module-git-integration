@@ -904,7 +904,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         `named=${named} head=${head()} want ${tip} gone=${!onDisk(f)} backup=${made} kept="${kept}" ${await toastText()}`);
     });
 
-    await check('Changes › toolbar Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: three named, and 17 more; Cancel keeps them', async () => {
+    await check('Changes › toolbar Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: three named, and 17 more, Show all lists the 20 in a box that scrolls; Cancel keeps them', async () => {
       await inSync();
       await holiday();
       remoteCommit('dev', 'gateway', `echo m > config/zz-web-m20-r-${RUN}.txt && git add -A && git commit -qm "web match twenty"`);
@@ -920,6 +920,13 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         const list = modal().getByRole('list', { name: 'Uncommitted changes discarded' });
         await list.waitFor({ timeout: 15000 });
         out = { named: await list.locator('code').count(), more: await list.getByText('and 17 more').count(), inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+        // Show all: every file, in a box that scrolls inside the dialog, which still fits.
+        await button('Show all 20', modal()).click();
+        const all = modal().getByRole('list', { name: 'Uncommitted changes discarded' });
+        out.all = await all.locator('code').count();
+        out.boxScrolls = await all.evaluate((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto');
+        out.insideAll = await inside(modal());
+        out.pageAll = (await scrolls(1366, 640)).page;
         await cancelModal();
         out.kept = dexec(`ls ${DATA}/config/zz-web-m20-${RUN} | wc -l`) === '20';
       } finally {
@@ -927,7 +934,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         await until(async () => (await remote()).holdMs === 0, 60000, 1000);
       }
       // The page behind (the history grid) may scroll on its own; the dialog must fit and the page not scroll.
-      return pass(out.named === 3 && out.more === 1 && out.inside === true && !out.page.length && out.kept, JSON.stringify(out));
+      return pass(out.named === 3 && out.more === 1 && out.inside === true && !out.page.length
+        && out.all === 20 && out.boxScrolls && out.insideAll === true && !out.pageAll.length && out.kept, JSON.stringify(out));
     });
 
     await check('History › toolbar Match remote… (gateway repository) discards local commits after the preview', async () => {

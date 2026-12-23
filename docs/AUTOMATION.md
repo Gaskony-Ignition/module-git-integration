@@ -75,7 +75,9 @@ with a branch and an interval. It fetches on the same timer, and when the branch
 one last applied (or HEAD's tree no longer matches it) it points the local branch and HEAD at the
 tip, hard-resets, removes untracked files the repository does not ignore, and applies with a
 settings rescan. Local commits made by the auto-committer are discarded and counted in the Logs
-entry, so a gateway that follows a branch is meant to change only through that branch. The
+entry, so a gateway that follows a branch is meant to change only through that branch; what it
+discards (the old HEAD and the uncommitted files) is kept under
+`refs/gitcfg/backup/<time>-sync-replace` for 7 days (4.11.1), as is a project's Sync — replace. The
 auto-committer is held while it runs and for a few seconds after, so the rescan's own events
 commit nothing. Untracked files go one by one, never `clean -d`, so gitignored data inside an
 untracked directory survives. The setting lives in `.git/config`, not a resource: a resource would
