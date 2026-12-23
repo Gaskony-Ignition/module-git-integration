@@ -1330,7 +1330,12 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         `combined=${comb} from=${from} now=${branchOf(PL)} said ${JSON.stringify(said.slice(0, 300))}`);
     });
     await dz('Combined › Pull without the gateway\'s config write permission is refused, saying so, and moves nothing', async () => {
-      // A commit on the remote for the pull to bring in, were it allowed.
+      // A commit on the remote for the pull to bring in, were it allowed: the gateway repository's
+      // remote set, this gateway's history pushed there, and one commit more on top.
+      await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+      await api('POST', '/push', {});
+      const incoming = remoteCommit('dev', 'gateway', `echo dz > config/dz-comb-pull.txt && git add -A && git commit -qm "dz comb pull"`).split('\n').pop();
+      await api('POST', '/config-fetch', {});
       const before = cgit('.', 'rev-parse HEAD');
       await dockTab('History');
       await press(MAIN(), '', { cls: '^JButton ', tip: '^Pull$' });
@@ -1338,7 +1343,37 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await press('^Pull Settings$', 'Pull and Import');
       const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
       closeErrors();
-      return pass(/Combined layout a pull/.test(said) && cgit('.', 'rev-parse HEAD') === before, `head ${before.slice(0, 7)}→${cgit('.', 'rev-parse HEAD').slice(0, 7)} said ${JSON.stringify(said.slice(0, 300))}`);
+      const pulled = cgit('.', `merge-base --is-ancestor ${incoming} HEAD && echo y || echo n`) === 'y';
+      return pass(/Combined layout a pull/.test(said) && incoming && cgit('.', 'rev-parse HEAD') === before && !pulled,
+        `head ${before.slice(0, 7)}→${cgit('.', 'rev-parse HEAD').slice(0, 7)} incoming ${incoming.slice(0, 7)} pulled=${pulled} said ${JSON.stringify(said.slice(0, 300))}`);
+    });
+    await dz('Combined › Merge Conflicts › resolving a config file (outside the project) without the gateway\'s config write permission is refused and leaves it in conflict', async () => {
+      // With the permission: a Designer pull into a conflict on a config file, listed with a leading /.
+      await gatewayWriteRole(null);
+      const CF = 'config/dz-cfl.txt';
+      remoteCommit('dev', 'gateway', `echo theirs > ${CF} && git add -A && git commit -qm "dz cfl theirs"`);
+      dexec(`echo ours > ${DATA}/${CF} && chown 2003:2003 ${DATA}/${CF}`);
+      cgit('.', `add ${CF}`);
+      cgit('.', `commit -q -m "dz cfl ours" -- ${CF}`);
+      let said = '', still = false, listed = false;
+      try {
+        await openPull();
+        await press(PS, 'Pull and Import');
+        await waitWin(MC, 60000);
+        listed = !!(await waitFor(() => { const t = conflictRows(); return t && t.rows.some((r) => r.cells[0] === `/${CF}`) && t; }, 10000, 'the config row').catch(() => null));
+        // Without it: Accept Ours on that row is refused.
+        await gatewayWriteRole('DzNobodyHasThis');
+        await selectConflict(`/${CF}`);
+        await press(MC, 'Accept Ours');
+        said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
+        closeErrors();
+        still = cgit('.', 'diff --name-only --diff-filter=U').split('\n').includes(CF);
+      } finally {
+        closeWin('Merge Conflicts');
+        cgit('.', 'merge --abort 2>/dev/null || true');
+      }
+      return pass(listed && /resolving a conflict outside this project/.test(said) && still,
+        `listed=${listed} still in conflict=${still} said ${JSON.stringify(said.slice(0, 300))}`);
     });
     await dz('Combined › Branch popup › Create Branch without the gateway\'s config write permission is refused and creates nothing', async () => {
       await openBranches();

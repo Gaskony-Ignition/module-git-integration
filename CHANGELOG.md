@@ -10,7 +10,8 @@ upstream's; everything below is this fork.
   `refs/gitcfg/backup/<time>-match-remote` for 7 days, as Reset's do, and the toast names the ref.
 - Match remote compares the uncommitted files themselves with the list it showed, not their count:
   one file swapped for another at the same count was discarded unseen. The dialog now names them
-  (three, then how many more, and so for the commits), fitting 1366×640.
+  (three, then how many more, and so for the commits), fitting 1366×640; Show all lists every file
+  in a box that scrolls inside the dialog.
 - Match remote's list has its own id, which the confirm must send: another user's preview, or the
   same user's in another tab, no longer stands in for it. A list is confirmed once, expires after
   10 minutes, and is dropped when its confirm is refused.
@@ -33,8 +34,10 @@ upstream's; everything below is this fork.
   write permission too; its Pull follows the policy's Sync — pull, as the page's Pull does. A
   Designer's Abort merge follows Reset and undo and keeps the merge's state in a backup ref, as the
   page's does; so does Discard Changes (`refs/gitcfg/backup/<time>-discard`).
-- The scheduled Sync — replace keeps the local commits and uncommitted files it discards under
-  `refs/gitcfg/backup/<time>-sync-replace` for 7 days, as Match remote does.
+- Sync — replace, the gateway repository's and a project's, keeps the local commits and uncommitted
+  files it discards under `refs/gitcfg/backup/<time>-sync-replace` for 7 days, as Match remote does.
+- In the Combined layout, resolving a conflict in a file outside the open project (config, another
+  project) from the Designer needs the gateway's config write permission.
 - Force-deleting a branch with unpushed or unmerged commits keeps its tip under
   `refs/gitcfg/backup/<time>-delete-<branch>` for 7 days, and says so. A Designer's delete in Combined
   takes the gateway repository's lock, as the page's does.
@@ -51,18 +54,15 @@ upstream's; everything below is this fork.
   (holdMs, commitInMs) instead of sleeping; the Designer phase waits for the imports instead of a
   fixed 3 s, and has checks for the Combined write permission and Discard's backup, which need a
   real Designer to run.
-- Release run, docker.sh on 23/12/2026, an unsigned build of this code (`--modl`: the sandbox's
-  runner could not reach Maven to build its own): gateway phases 193 of 193; web phase 233 of 233.
-  The gateway run's build predates the last change, the Match remote dialog's three-line lists,
-  which only the web phase sees. The Designer phase was not run here (no Designer): its new checks
-  for the Combined write permission and Discard's backup await a run on a real Designer.
+RUNS_PLACEHOLDER
 - Break-checks, each run separately and seen failing, then restored: no Match remote backup; a count
-  instead of the file list; no pinned remote tip; one shared preview; previews keyed by user, not
-  by id; no Reset and undo gate; a list kept after a policy refusal; the host asked inside the lock;
-  no force-delete backup; no Sync — replace backup; the Match remote file list removed, all 20
-  files listed, the Reset and undo gate removed from the button; GatewayWriteTest with the
-  Designer's user type ignored; BranchProtectionTest with a cold branch answered "not protected";
-  the unit tests with the developer's ~/.gitconfig read (122 of 269 failed).
+  instead of the file list; no pinned remote tip; one shared preview; previews keyed by user, not by
+  id; no Reset and undo gate; a list kept after a policy refusal; the host asked inside the lock; no
+  force-delete backup; no Sync — replace backup, the gateway repository's and a project's; the Match
+  remote file list removed, all 20 files listed, Show all removed, the Reset and undo gate removed
+  from the button; GatewayWriteTest with the Designer's user type ignored; BranchProtectionTest with
+  a cold branch answered "not protected"; the unit tests with the developer's ~/.gitconfig read (122
+  of 269 failed).
 
 ## [4.11.0] - 2026-12-19
 

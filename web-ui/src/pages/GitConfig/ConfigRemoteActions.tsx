@@ -43,6 +43,7 @@ export const useConfigRemoteActions = (
   const [matchPreview, setMatchPreview] = useState<MatchRemoteResp | null>(
     null,
   );
+  const [showAllFiles, setShowAllFiles] = useState(false);
   const [confirmPush, setConfirmPush] = useState(false);
 
   const layoutCombined = status?.layout === "combined";
@@ -157,7 +158,10 @@ export const useConfigRemoteActions = (
       onClick={() =>
         matchRemote({ confirm: false })
           .unwrap()
-          .then(setMatchPreview)
+          .then((p) => {
+            setShowAllFiles(false);
+            setMatchPreview(p);
+          })
           .catch(errorToast(toasts, "Could not compare with the remote"))
       }
     >
@@ -253,13 +257,38 @@ export const useConfigRemoteActions = (
                     {matchPreview.uncommitted === 1 ? "" : "s"} are discarded
                     too:
                   </p>
-                  {/* Three of each, then "and N more": the dialog fits 1366×640 with no scroll. */}
-                  <ShortList
-                    label="Uncommitted changes discarded"
-                    items={matchPreview.uncommittedFiles ?? []}
-                    total={matchPreview.uncommitted}
-                    max={3}
-                  />
+                  {/* Three, then "and N more", so the dialog fits 1366×640; Show all lists every
+                      one in a box that scrolls inside the dialog. */}
+                  {showAllFiles ? (
+                    <ul
+                      className="gitcfg-short-list gitcfg-scroll-list"
+                      aria-label="Uncommitted changes discarded"
+                    >
+                      {(matchPreview.uncommittedFiles ?? []).map((f) => (
+                        <li key={f}>
+                          <code>{f}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <>
+                      <ShortList
+                        label="Uncommitted changes discarded"
+                        items={matchPreview.uncommittedFiles ?? []}
+                        total={matchPreview.uncommitted}
+                        max={3}
+                      />
+                      {(matchPreview.uncommittedFiles?.length ?? 0) > 3 ? (
+                        <button
+                          type="button"
+                          className="gitcfg-linkbtn"
+                          onClick={() => setShowAllFiles(true)}
+                        >
+                          {`Show all ${matchPreview.uncommittedFiles?.length}`}
+                        </button>
+                      ) : null}
+                    </>
+                  )}
                 </>
               ) : null}
               <p>

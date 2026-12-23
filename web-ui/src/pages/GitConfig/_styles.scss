@@ -1978,3 +1978,9 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
 .gitcfg-refusal > button {
   margin-top: var(--gitcfg-space-2);
 }
+
+// A list that may be long, inside a dialog: it scrolls itself so the dialog still fits the window.
+.gitcfg-scroll-list {
+  max-height: 7.5rem;
+  overflow-y: auto;
+}

@@ -1201,6 +1201,24 @@ async function sep1() {
       && /took the project properties from the branch/i.test(e2),
     `sync1 ${s1.text.slice(0, 80)} md5 ${ours}/${kept}; sync2 ${s2.text.slice(0, 80)} md5 ${took}/${theirs}; keep ${keep1}/${keep2}; events ${JSON.stringify(e1).slice(0, 300)} | ${e2.slice(0, 120)}`);
   });
+  await check('Sync — replace on a project keeps the local commit and the uncommitted edit it discards in a backup ref', async () => {
+    const R = 'projects/Example_A';
+    const T = Date.now();
+    const tip = remoteCommit('dev', 'example-a', `echo theirs > NOTES-repl-${T}.md && git add -A && git commit -qm "replace over local work"`);
+    const mine = commitFiles(R, { [`NOTES-mine-${T}.md`]: 'local only\n' }, `local only ${T}`);
+    dexec(`echo unsaved >> ${DATA}/${R}/NOTES-mine-${T}.md`);
+    const refs = () => cgit(R, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-sync-replace$/.test(r));
+    const before = refs();
+    const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-replace', branch: 'main', intervalSeconds: 3600 });
+    const s = await api('POST', '/sync-now', { project: 'Example_A' });
+    await api('POST', '/delivery', { project: 'Example_A', delivery: 'off', keepProjectProperties: true });
+    const made = refs().filter((r) => !before.includes(r));
+    const parent = made.length === 1 ? cgit(R, `rev-parse ${made[0]}^`) : '';
+    const edit = made.length === 1 ? cgit(R, `show ${made[0]}:NOTES-mine-${T}.md`) : '';
+    const head = cgit(R, 'rev-parse HEAD');
+    return pass(ok(d) && ok(s) && made.length === 1 && parent === mine && /local only\nunsaved/.test(edit) && head === tip,
+      `sync ${s.text.slice(0, 120)} backups ${made} parent ${parent.slice(0, 7)}/${mine.slice(0, 7)} edit ${JSON.stringify(edit)} head ${head.slice(0, 7)}/${tip.slice(0, 7)}`);
+  });
   await check('a project on a lone master behind a remote main is renamed by itself', async () => {
     cgit('projects/Example_B', 'branch -m main master');
     const rr = await api('POST', '/project-remote', { project: 'Example_B', url: `${SRV.dev}/example-b.git` });
