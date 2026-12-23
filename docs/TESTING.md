@@ -113,6 +113,8 @@ definitions those phases would trip over. The three:
 
 ## Action inventory
 
+`python3 test/inventory-check.py` checks that every test named in a Test cell is a check in the file the row names.
+
 | Action | Surface | Test | Suite |
 |---|---|---|---|
 | GET /status (module version, policy, modes, midOperation) | gateway | `test/regression/suite.js` "init config versioning" | regression |
