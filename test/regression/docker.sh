@@ -44,7 +44,8 @@ RUN=(docker run --rm --network host -u "$(id -u):$(id -g)" --group-add "$(stat -
 if [ -n "$MODL_GIVEN" ]; then
   [ -f "$MODL_GIVEN" ] || { echo "no $MODL_GIVEN" >&2; exit 2; }
   MODL=$MODL_GIVEN
-  RUN+=(-v "$(dirname "$MODL"):$(dirname "$MODL"):ro")
+  # The file alone, read-only: its folder may be build/, which holds the runner's HOME and TMPDIR.
+  RUN+=(-v "$MODL:$MODL:ro")
 else
   # Always built for this run: a .modl left in build/ may be from other sources.
   "${RUN[@]}" gitreg-runner sh -c 'rm -rf build/moduleContent build/GitIntegration-*.modl && ./gradlew --no-daemon -q build -Punsigned'
