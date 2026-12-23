@@ -255,7 +255,17 @@ export const useConfigRemoteActions = (
                   <p className="gitcfg-join-head">
                     {matchPreview.uncommitted} uncommitted change
                     {matchPreview.uncommitted === 1 ? "" : "s"} are discarded
-                    too:
+                    too:{" "}
+                    {!showAllFiles &&
+                    (matchPreview.uncommittedFiles?.length ?? 0) > 3 ? (
+                      <button
+                        type="button"
+                        className="gitcfg-linkbtn"
+                        onClick={() => setShowAllFiles(true)}
+                      >
+                        {`Show all ${matchPreview.uncommittedFiles?.length}`}
+                      </button>
+                    ) : null}
                   </p>
                   {/* Three, then "and N more", so the dialog fits 1366×640; Show all lists every
                       one in a box that scrolls inside the dialog. */}
@@ -278,15 +288,6 @@ export const useConfigRemoteActions = (
                         total={matchPreview.uncommitted}
                         max={3}
                       />
-                      {(matchPreview.uncommittedFiles?.length ?? 0) > 3 ? (
-                        <button
-                          type="button"
-                          className="gitcfg-linkbtn"
-                          onClick={() => setShowAllFiles(true)}
-                        >
-                          {`Show all ${matchPreview.uncommittedFiles?.length}`}
-                        </button>
-                      ) : null}
                     </>
                   )}
                 </>

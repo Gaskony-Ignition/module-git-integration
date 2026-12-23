@@ -2076,6 +2076,6 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
 
 // A list that may be long, inside a dialog: it scrolls itself so the dialog still fits the window.
 .gitcfg-scroll-list {
-  max-height: 7.5rem;
+  max-height: 5rem; // no taller than the short list it replaces, or the dialog outgrows 640 px
   overflow-y: auto;
 }
