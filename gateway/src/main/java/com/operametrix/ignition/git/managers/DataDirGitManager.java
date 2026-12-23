@@ -722,7 +722,7 @@ public class DataDirGitManager {
         return switch (state) {
             case SAFE, BARE -> null;
             case MERGING, MERGING_RESOLVED -> "a merge is in progress in the gateway repository (a pull stopped"
-                    + " on conflicts). Resolve it on the Graph tab's Conflicts panel or in the Designer, or abort"
+                    + " on conflicts). Resolve it on the Changes tab or in the Designer, or abort"
                     + " the merge, first.";
             default -> "the gateway repository is in the middle of an operation (" + state.getDescription()
                     + "). Finish or abort it first.";
@@ -1433,7 +1433,7 @@ public class DataDirGitManager {
                 }
                 String current = repo.getBranch();
                 if (repo.getFullBranch() == null || !repo.getFullBranch().startsWith(Constants.R_HEADS)) {
-                    throw new RuntimeException("HEAD is not on a branch; check out a branch first.");
+                    throw new RuntimeException("HEAD is not on a branch; switch to a branch first.");
                 }
                 ObjectId tip = repo.resolve(trackingRef(src));
                 if (tip == null) {
@@ -2458,7 +2458,7 @@ public class DataDirGitManager {
                                 int n = commitsNotIn(repo, local, tip);
                                 return new PullResult(false, "", List.of(), "Nothing to pull: this gateway is "
                                         + n + " commit" + (n == 1 ? "" : "s") + " ahead of " + ORIGIN + "/" + branch
-                                        + ". Remote sync pushes them, or Match remote discards them.");
+                                        + ". Push sends them, or Match remote discards them.");
                             }
                             if (ffOnly && local != null && !walk.isMergedInto(walk.parseCommit(local), walk.parseCommit(tip))) {
                                 int n = commitsNotIn(repo, local, tip);
@@ -2480,7 +2480,7 @@ public class DataDirGitManager {
                                 if (keepConflicts && !delivery) {
                                     return new PullResult(false, "", conflicts, "The merge of " + ORIGIN + "/" + branch
                                             + " stopped on " + conflicts.size()
-                                            + " conflict(s); resolve them on the Graph tab.", false, true);
+                                            + " conflict(s); resolve them on the Changes tab.", false, true);
                                 }
                                 ProjectScope.abortMerge(git, tip, untracked);
                                 if (switchedFrom == null) {

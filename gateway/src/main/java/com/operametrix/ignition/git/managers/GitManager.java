@@ -1309,7 +1309,7 @@ public class GitManager {
                 if (!reachable) {
                     throw new RuntimeException("Cannot revert: commit "
                             + commitId.abbreviate(7).name()
-                            + " is not on the current branch. Check out the branch that contains it first.");
+                            + " is not on the current branch. Switch to the branch that contains it first.");
                 }
             }
 

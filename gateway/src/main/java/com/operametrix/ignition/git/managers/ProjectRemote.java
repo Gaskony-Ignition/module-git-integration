@@ -170,7 +170,7 @@ public final class ProjectRemote {
             synchronized (GitManager.lockFor(t.repo())) {
                 if (PageMerge.merging(r)) {
                     throw new Refusal("Not pulled: a merge is already in progress in " + name
-                            + ". Finish or abort it on the Graph tab first.");
+                            + ". Finish or abort it on the Changes tab first.");
                 }
                 String branch = r.getBranch();
                 String upstream = ProjectScope.pushTarget(r, t.remote(), null);
@@ -206,7 +206,7 @@ public final class ProjectRemote {
                     files.sort(null);
                     if (keepConflicts) {
                         return new Pulled(false, branch, before.getName(), "The merge of " + t.remote() + "/" + upstream
-                                + " stopped on " + files.size() + " conflict(s); resolve them on the Graph tab.", files);
+                                + " stopped on " + files.size() + " conflict(s); resolve them on the Changes tab.", files);
                     }
                     ProjectScope.abortMerge(git, tip, untracked);
                     throw new Refusal("Not pulled: the merge conflicts in " + String.join(", ", files)

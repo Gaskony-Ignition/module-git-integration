@@ -231,7 +231,7 @@ public final class ProjectScope {
     public static String pushTarget(Repository r, String remote, String configured) throws IOException {
         String full = r.getFullBranch();
         if (full == null || !full.startsWith(Constants.R_HEADS)) {
-            throw new IllegalStateException("HEAD is not on a branch; check out a branch before pushing.");
+            throw new IllegalStateException("HEAD is not on a branch; switch to a branch before pushing.");
         }
         String branch = Repository.shortenRefName(full);
         org.eclipse.jgit.lib.BranchConfig bc = new org.eclipse.jgit.lib.BranchConfig(r.getConfig(), branch);

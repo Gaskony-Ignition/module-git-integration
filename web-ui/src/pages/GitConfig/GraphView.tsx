@@ -1722,8 +1722,8 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
                   once pull request state is set up.
                 </p>
                 <p>
-                  <strong>Delete merged branches on Fetch</strong> (next to
-                  Fetch, on unless you turn it off) removes a local branch only
+                  <strong>Delete merged branches</strong> (Settings › Policy,
+                  on unless you turn it off) removes, after Fetch, a local branch only
                   when the remote no longer has it and its commits are already
                   in the remote&apos;s default branch. A branch with unmerged
                   commits is never deleted.
@@ -1739,7 +1739,7 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
           <section
             className="gitcfg-conflicts-state"
             role="alert"
-            aria-label="Conflicts"
+            aria-label="Pull stopped on conflicts"
           >
             <h4>Conflicts: Pull stopped</h4>
             <p>

@@ -175,7 +175,7 @@ public final class PracticeProject {
                         + " change is on the gateway's disk; git sees it, but nothing is saved in git yet.",
                 "git status", edited || committed));
         steps.add(new Step("commit", "Commit it",
-                "Commit… on the Graph tab: tick the resource, say what changed, Commit. A commit is a snapshot"
+                "On the Changes tab: tick the resource, say what changed, Commit. A commit is a snapshot"
                         + " in this repository only; nobody else has it yet.",
                 "git commit -m \"…\" -- <files>", committed));
         steps.add(new Step("push", "Push it",

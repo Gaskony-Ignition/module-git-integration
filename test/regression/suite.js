@@ -2337,7 +2337,7 @@ async function audit() {
     return pass(a.json.changed && !b.json.changed && rows.length === 1 && /commit=[0-9a-f]{40}/.test(rows[0].actionValue),
       `pull1 ${a.text.slice(0, 80)} pull2 ${b.text.slice(0, 60)} rows=${rows.length}`);
   });
-  await check('project Push and Pull (Graph tab) write one row each, naming the credential; a Pull with nothing new writes none', async () => {
+  await check('project Push and Pull (Changes tab) write one row each, naming the credential; a Pull with nothing new writes none', async () => {
     const R = 'projects/Example_A';
     const sync = await api('POST', '/project-pull', { project: 'Example_A' });
     cgit(R, 'commit -q --allow-empty -m "audit project push"');

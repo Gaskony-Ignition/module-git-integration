@@ -34,25 +34,50 @@ const JOBS: [string, string, string][] = [
 
 const Help = () => {
   const openTab = useOpenTab();
+  // Two parts, one at a time, so each fits a laptop screen without a page scroll.
+  const [part, setPart] = React.useState<"practice" | "jobs">("practice");
   return (
-    <section className="gitcfg-help" aria-label="Help">
-      <h3>Five everyday jobs</h3>
-      <ul className="gitcfg-help-jobs">
-        {JOBS.map(([job, tab, how]) => (
-          <li key={job}>
-            <button
-              type="button"
-              className="gitcfg-linkbtn"
-              onClick={() => openTab(tab)}
-            >
-              {job}
-            </button>
-            <span>{how}</span>
-          </li>
+    <section className="gitcfg-helptab" aria-label="Help">
+      <div
+        className="gitcfg-tabs gitcfg-subtabs"
+        role="tablist"
+        aria-label="Help"
+      >
+        {(
+          [
+            ["practice", "Practice"],
+            ["jobs", "Five everyday jobs"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={part === key}
+            className={part === key ? "is-active" : ""}
+            onClick={() => setPart(key)}
+          >
+            {label}
+          </button>
         ))}
-      </ul>
-      <h3>Practice</h3>
-      <Practice />
+      </div>
+      {part === "practice" ? (
+        <Practice />
+      ) : (
+        <ul className="gitcfg-help-jobs" aria-label="Five everyday jobs">
+          {JOBS.map(([job, tab, how]) => (
+            <li key={job}>
+              <button
+                type="button"
+                className="gitcfg-linkbtn"
+                onClick={() => openTab(tab)}
+              >
+                {job}
+              </button>
+              <span>{how}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 };
