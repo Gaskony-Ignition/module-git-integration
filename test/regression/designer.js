@@ -311,8 +311,10 @@ module.exports = (h) => {
   // DZ_STOP (development only): end the phase after the first check it matches, leaving the
   // Designer and the projects as they are, to look at.
   const stop = E.DZ_STOP ? new RegExp(E.DZ_STOP) : null;
-  const dz = async (name, fn) => {
+  // keep: a window the next check goes on in, left open when this one passes.
+  const dz = async (name, fn, { keep } = {}) => {
     if (only && !only.test(name)) return;
+    let passed = false;
     // On a failure, the last mouse presses the Designer received (where each landed), from the probe.
     // and the windows then open.
     const lastClicks = () => {
@@ -323,13 +325,19 @@ module.exports = (h) => {
     await check(name, async () => {
       try {
         const r = await fn();
+        passed = !!(r && r.pass);
         return r && !r.pass ? { ...r, detail: (r.detail || '') + lastClicks() } : r;
       } catch (e) {
         e.message += lastClicks();
         throw e;
       } finally {
-        // A check that failed half way leaves its dialogs open; the next one starts clean.
-        for (const w of windows()) if (w.title && w.title !== mainTitle && !/Ignition Designer$/.test(w.title)) closeWin(w.title);
+        // A check that failed half way leaves its dialogs open; the next one starts clean. Closing
+        // Merge Conflicts asks Abort Merge, whose modal prompt then takes every click.
+        for (const w of windows()) {
+          if (!w.title || w.title === mainTitle || /Ignition Designer$/.test(w.title)) continue;
+          if (passed && keep && keep.test(w.title)) continue;
+          closeWin(w.title);
+        }
       }
     });
     if (stop && stop.test(name)) throw new Error(`stopped after "${name}" (DZ_STOP)`);
@@ -1347,8 +1355,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await until(async () => (cgit('.', '--no-optional-locks status --porcelain -- config/resources/core/ignition/security-properties') === '' ? true : null), 20000, 1000);
     }
     const saidWrite = () => texts('').join(' ').replace(/\s+/g, ' ');
-    // A refusal's dialog is answered with its OK, as a user would: closed by the window manager, the
-    // Merge Conflicts popup under it took no clicks afterwards.
+    // A refusal's dialog is answered with its OK, as a user would.
     async function closeErrors() {
       for (const w of windows().filter((x) => /error/i.test(x.title))) {
         await press(exact(w.title), 'OK').catch(() => closeWin(w.title));
@@ -1519,7 +1526,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const still = unmergedCfg().includes(CF1);
       return pass(listed && /resolving a conflict outside this project/.test(said) && still,
         `listed=${listed} still in conflict=${still} said ${JSON.stringify(said.slice(0, 300))}`);
-    });
+    }, { keep: /^Merge Conflicts$/ });
     // On that merge with every file resolved (with the permission), neither Complete Merge nor
     // Abort Merge ends it without the permission.
     await dz('Combined › Merge Conflicts › Complete Merge and Abort Merge without the gateway\'s config write permission are refused, saying so, and leave the merge in progress', async () => {
