@@ -390,11 +390,12 @@ g update-ref refs/heads/${branch} "$p"`);
   const takeText = (paths, side) => (side === 'merged' ? '' : `git checkout --${side} -- ${paths.join(' ')}\n`)
     + `git add -- ${paths.join(' ')}`;
   // true when nothing in loc scrolls or is off screen; otherwise the first element that does, to say which.
-  const inside = (loc) => loc.evaluate((root) => {
+  // allowed: a selector for an element meant to scroll inside the dialog (a long list in its box).
+  const inside = (loc, allowed = '') => loc.evaluate((root, ok) => {
     for (const el of [root, ...root.querySelectorAll('*')]) {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      const scrolls = /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
+      const scrolls = !(ok && el.matches(ok)) && /(auto|scroll)/.test(cs.overflowY + cs.overflowX)
         && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
       const on = !r.width || !r.height || (r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight);
       if (scrolls || !on) {
@@ -403,7 +404,7 @@ g update-ref refs/heads/${branch} "$p"`);
       }
     }
     return true;
-  });
+  }, allowed);
   // The practice project, its origin, and the Practice tab's steps ("edit=true commit=false …").
   const PR = 'projects/Git_Practice';
   const PO = 'git-practice/origin.git';
@@ -829,9 +830,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         const all = modal().getByRole('list', { name: 'Uncommitted changes discarded' });
         out.all = await all.locator('code').count();
         out.boxScrolls = await all.evaluate((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto');
-        // The list scrolls by design here, so the dialog's own box is what must fit the window.
-        const bb = await modal().first().boundingBox();
-        out.insideAll = !!bb && bb.y >= 0 && bb.x >= 0 && bb.y + bb.height <= 640 && bb.x + bb.width <= 1366;
+        // The list scrolls by design here; everything else in the dialog must sit inside the window.
+        out.insideAll = await inside(modal(), '.gitcfg-scroll-list');
         out.pageAll = (await scrolls(1366, 640)).page;
         await cancelModal();
         out.kept = dexec(`ls ${DATA}/config/zz-web-m20-${RUN} | wc -l`) === '20';
