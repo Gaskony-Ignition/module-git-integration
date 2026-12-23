@@ -38,7 +38,7 @@ const HELP: Record<string, string> = {
   resetUndo:
     "On the Changes and History tabs: resetting a branch to an earlier commit, discarding uncommitted changes, and Undo of the last action there, and Match remote. A reset never drops commits already on the remote, and anything thrown away is kept in a backup for 7 days. Off: none of these.",
   branchSwitch:
-    "Creating, checking out and deleting branches, and checking out an older commit, from a Designer or this page. Off: each repository stays on its current branch.",
+    "Creating, switching and deleting branches, from a Designer or this page. Off: each repository stays on its current branch.",
   layoutSwitch:
     "Switching between Separate (a repository per project plus one for config) and Combined (one repository for the whole gateway), under Configure versioning.",
   allowInsecureRemotes:

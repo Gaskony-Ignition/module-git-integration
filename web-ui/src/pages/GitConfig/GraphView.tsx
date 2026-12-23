@@ -977,6 +977,9 @@ const StashButtons = ({
 // One repository's commit graph with search, its branches, tags and stashes beside it, and the
 // commit picked. The lanes come from the gateway, so this only draws.
 const RepoGraph = ({ project, config, mode = "history" }: Props) => {
+  // History draws the latest 200 commits; Show older commits adds 200 at a time, up to the
+  // gateway's 500 (the Gateway history tab's Load older commits, folded in here in 4.12.0).
+  const [limit, setLimit] = React.useState(200);
   const {
     data: g,
     isFetching,
@@ -984,6 +987,7 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
   } = useGetBranchGraphQuery({
     project,
     config,
+    limit,
   });
   const [checkout, { isLoading: switching }] = useCheckoutBranchMutation();
   const [deleteBranch, { isLoading: deleting }] = useDeleteBranchMutation();
@@ -2130,7 +2134,19 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
                 </div>
                 {g.truncated ? (
                   <p className="gitcfg-hint">
-                    Showing the latest {g.commits.length} commits.
+                    Showing the latest {g.commits.length} commits.{" "}
+                    {limit < 500 ? (
+                      <button
+                        type="button"
+                        className="gitcfg-linkbtn"
+                        disabled={isFetching}
+                        onClick={() => setLimit(Math.min(500, limit + 200))}
+                      >
+                        Show older commits
+                      </button>
+                    ) : (
+                      "Search finds older ones."
+                    )}
                   </p>
                 ) : null}
               </ScrollBox>

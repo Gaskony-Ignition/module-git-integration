@@ -2,8 +2,10 @@
 
 `./gradlew test` runs the gateway's unit tests (branches, layout, Git ignore, policy, URLs, paths,
 sync and delivery records) and the Designer's panels and actions against a mocked RPC. Everything that
-needs a running gateway is in the regression suite. Unit tests are extra: no row of the action
-inventory below counts as covered by one, because a mock stands in for the thing the row names.
+needs a running gateway is in the regression suite. A row of the action inventory below whose only
+test is a unit test or a mocked-RPC Designer test carries the suite `unit` or `designer-unit`, and is
+**not** counted as covered by the real gateway, page or Designer, because a mock stands in for the
+thing the row names. There are 44 such rows: 15 `unit` and 29 `designer-unit`.
 
 ## Designer unit tests
 
@@ -19,7 +21,7 @@ off it. `JOptionPane`, `ErrorUtil` and the progress dialog are Mockito static an
 registered on the EDT (they are per-thread, so the fixture keeps that EDT alive).
 
 They cover the actions (commit, push and force push, pull and its open-merge, unsaved-edit and
-gone-branch paths, fetch, checkout, checkout commit, create, delete and revert), the policy
+gone-branch paths, fetch, branch switch, create, delete and revert), the policy
 refusals that disable or refuse them, the Commit and History panels' wiring (commit kept on
 failure and disabled while running, discard refused or failed, snapshots, amend, Load More), the
 status poll (an exception, a switch on the gateway with and without unsaved edits, the local-switch
@@ -32,6 +34,27 @@ popup), more than one remote, and anything drawn on screen. The `designer` phase
 regression suite covers those in the real Designer.
 
 ## Regression suite
+
+With nothing but Docker (Linux), one command runs the gateway suite, and the web phase with
+`--only web`:
+
+```bash
+test/regression/docker.sh [--only <phase>[,<phase>]] [--keep] [--rebuild]
+```
+
+`docker.sh` builds three images the first time, or again with `--rebuild`: `gitreg-gateway`
+(Ignition 8.3.10 with git added), `gitreg-gitserver` (the TLS git servers) and `gitreg-runner`
+(Node, Playwright's Chromium, the docker CLI and JDK 17), from `test/regression/docker/*.Dockerfile`.
+When `build/` has no `GitIntegration-<version>*.modl`, it builds the module unsigned in the runner
+(`./gradlew build -Punsigned`, after clearing `build/moduleContent`). It then runs
+`run.sh --local` in the runner container, on the host network with the host's docker socket
+mounted, so the gateway and git-server containers it starts are the host's. The gateway is a
+throwaway container on port 8097; it asks whether to trust the unsigned module on its
+commissioning screen, and `commission.js` clicks through that (Trust Unsigned Module, then the
+licence). `--only` and `--keep` pass through to `run.sh` (below). Build a signed module first
+(`rm -rf build/moduleContent && ./gradlew build`) to test that one instead.
+
+With a rig:
 
 ```bash
 rm -rf build/moduleContent && ./gradlew build
@@ -74,8 +97,8 @@ The rig slot and the servers are always released. `--keep` leaves both up, and
 
 Three phases run only with `--only`:
 
-- `web` clicks the real Versioning page with Playwright and checks where each action lands (the
-  commit, the file, the remote's branch, the stored record).
+- `web` clicks the real Versioning page with Playwright, at a 1366×640 viewport, and checks where
+  each action lands (the commit, the file, the remote's branch, the stored record).
 - `scheduled` waits for the timers and start-up jobs to act by themselves (auto-commit sweeps,
   project and config sync, the credential check, the start-up migrations). It restarts its
   gateway, so it is kept apart.
@@ -446,6 +469,7 @@ Three phases run only with `--only`:
 | History: a gateway commit's resources (the Gateway history tab before 4.12.0) | web | `test/regression/web.js` "History › a gateway commit lists its resources" | web |
 | History: a gateway commit's resource diff | web | `test/regression/web.js` "History › a gateway commit's resource opens its diff" | web |
 | History: commit menu Restore this version…, confirm | web | `test/regression/web.js` "History › right-click › Restore this version… brings a deleted resource back, as a new commit on the branch" | web |
+| History: Show older commits (200 more, up to 500) | web | `test/regression/web.js` "History › Show older commits draws the next 200 (the Gateway history tab's Load older commits)" | web |
 | History: Restore this version… Cancel | web | `test/regression/web.js` "History › right-click › Restore this version… › Cancel changes nothing" | web |
 | Git ignore: tick/untick a file, Save | web | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web |
 | Git ignore: re-tick, Save | web | `test/regression/web.js` "Git ignore › ticking it again and Save versions it" | web |
@@ -643,6 +667,7 @@ Three phases run only with `--only`:
 | unit | `./gradlew test` |
 | designer-unit | `./gradlew :designer:test -x :web-ui:build` |
 | regression | `test/regression/run.sh --local` |
+| regression (Docker only; `--only web` for web) | `test/regression/docker.sh [--only <phase>[,<phase>]] [--keep] [--rebuild]` |
 | web | `test/regression/run.sh --local --only web` |
 | scheduled | `test/regression/run.sh --local --only scheduled` |
 | designer | `test/regression/run.sh --local --only designer` |

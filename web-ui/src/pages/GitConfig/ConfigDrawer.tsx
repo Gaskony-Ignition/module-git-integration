@@ -261,7 +261,7 @@ const ConfigDrawer = ({
         <>
           <p className="gitcfg-hint">
             {combined
-              ? "Combined: one repository holds config/ and projects/. Branches, the remote and pulls are gateway-wide — checking out a branch switches config and every project."
+              ? "Combined: one repository holds config/ and projects/. Branches, the remote and pulls are gateway-wide — switching branch switches config and every project."
               : "Separate: each project is its own repository with its own remote, branches and delivery; this repository holds config only."}
           </p>
           {combined ? (

@@ -7,32 +7,33 @@ either way at any time.
 
 | | Separate (default) | Combined |
 | --- | --- | --- |
-| Repositories | One per project at `projects/<name>`, plus the config repository at the data directory | One at the data directory, holding `config/` and `projects/` |
+| Repositories | One per project at `projects/<name>`, plus the gateway repository at the data directory | One at the data directory, holding `config/` and `projects/` |
 | Designer commit, diff, history, revert, badges | That project's repository | Limited to `projects/<name>/`; a commit never takes config or another project with it |
-| Branches, checkout, pull, push, fetch | Per project | Gateway-wide: checking out a branch switches config and every project, then reloads them |
-| Remote and credential | Per project, in the Designer's Remotes popup | One, set on the Remote tab; the Designer shows it read-only |
+| Branches, switch, pull, push, fetch | Per project | Gateway-wide: switching branch switches config and every project, then reloads them |
+| Remote and credential | Per project, in the Designer's Remotes popup | One, set under Settings › Remote; the Designer shows it read-only |
 | Delivery | Per project on the Projects tab | Pulls set once in Configure versioning › Delivery (Sync — pull, Sync — replace, Runner — repo updates); a project keeps Off or Runner — release |
 
 **Branches.** One gateway has one checked-out branch per project (Combined: one for
 everything), shared by everyone editing it, so the gateway page shows it. The
 Projects tab has a Branch column with ↑/↓ against the upstream. The Versioning
-page's **Graph** tab picks a repository at the top (Gateway configuration or any
-versioned project) and draws its commit graph, with a sidebar of local branches
+page's **History** tab picks a repository at the top (Gateway repository or any
+versioned project; **Changes** shares the pick) and draws its commit graph, with a sidebar of local branches
 (gone, merged, ahead and behind marked), remote branches, tags and stashes. With
 no remote set, the view says so and links to where it is set. In Combined a
 project's view shows the gateway repository and dims commits that leave that
 project. The search box dims every commit that does not match, by message,
 author, SHA or resource (a path, in Combined within the project). Clicking a
 commit opens its message, author, date and SHA (**Copy SHA**) and the resources
-it changed, each with its old and new content. Double-clicking a branch in the
-sidebar switches to it after a confirm (Fetch on the Remote tab brings in every
-remote branch, so one made on the remote is listed; a remote-only one gets a
-tracking branch); it is refused, with the files, while there is uncommitted work
+it changed, each with its old and new content. A branch's **Switch** button in the
+sidebar (or a double-click on the branch) switches to it after a confirm (**Fetch**,
+in the toolbar of Changes and History, brings in every remote branch, so one made on
+the remote is listed; a remote-only one gets a tracking branch); it is refused, with the files, while there is uncommitted work
 or while a sync or delivery follows another branch.
 
-While the picked repository has uncommitted changes, the Graph tab shows a **commit panel** beside the
-graph (or, with a commit open, an **N uncommitted — Commit…** button that brings it back). It lists
-each changed resource (its folder) or file, with what Ignition only reformatted left out; tick the
+The **Changes** tab shows the picked repository's **commit panel** (History shows it too beside the
+graph, or, with a commit open, an **N uncommitted — Commit…** button that brings it back). It lists
+each changed resource (its folder) or file, with what Ignition only reformatted left out, and a
+**What changed** button that shows the uncommitted change line by line; tick the
 ones to commit, write a message, **Commit**. Only the ticked ones go in, whole (no part of a file),
 authored by you. **Amend the last commit** fills in its message and adds the ticked ones to it; it is
 off once that commit is on a remote branch. In Combined a project's panel lists and commits only that
@@ -41,44 +42,46 @@ project's files. Right-click a commit for **Revert…** (a new commit undoing it
 undone, leaving the files and HEAD as they were. The Git policy's **Commits** setting turns all of
 these off.
 
-The gateway repository's Graph also has **Open pull request** for a pushed branch: it opens the host's
+The gateway repository's History also has **Open pull request** for a pushed branch: it opens the host's
 new pull request page with the title and description prefilled from the branch's commits (GitHub, GitLab,
 Bitbucket Cloud; a GitHub Enterprise host must be listed in the policy). The page needs no token; nothing is
 created until you confirm on the host.
 
-The gateway repository's Graph also has **Merge this branch in**, which merges a
+The gateway repository's History also has **Merge this branch in**, which merges a
 chosen remote branch (the remote's default one pre-selected) into the checked-out branch, for a
-pull request whose base has moved on; **Delete** in the sidebar on any branch that is not checked out or
-protected (unmerged or unpushed work is refused, then offered as Delete anyway). Next to Fetch,
-**Delete merged branches** (on unless you turn it off) makes Fetch remove a local branch only when the
+pull request whose base has moved on; **Delete** in the sidebar on any branch that is not the current one or
+protected (unmerged or unpushed work is refused, then offered as Delete anyway).
+**Delete merged branches** (Settings › Policy, Branches and commits; this gateway's own setting, saved
+the moment it is ticked, on unless you turn it off) makes Fetch remove a local branch only when the
 remote no longer has it and its tip is already in the remote's default branch; a branch whose remote
 copy is gone but which has unmerged work is marked **remote deleted** and kept. **merged** means the
 tip is already in the remote's default branch; a squash or rebase merge shows only with pull request
-status set up, under **Pull request status** on the Credentials tab (API base URL and an HTTPS
+status set up, under **Pull request status** on Settings › Credentials (API base URL and an HTTPS
 credential with read-only Pull requests and Commit statuses/Checks on that one repository; optional,
 and Fetch, Pull and Push never use it). `ssh.github.com` (SSH over port 443) counts as github.com.
 
-![The Graph tab on a project: commit graph, branches, tags and stashes, and the commit panel](images/versioning-graph.png)
+![History on a project: commit graph, branches, tags and stashes, and the commit panel (taken before 4.12.0, when this was the Graph tab)](images/versioning-graph.png)
 
-![Right-click on a commit: branch, tag, revert, cherry-pick, reset, copy SHA](images/versioning-graph-menu.png)
+![Right-click on a commit: branch, tag, revert, cherry-pick, reset, copy SHA (taken before 4.12.0; the gateway repository's menu now also has Restore this version…)](images/versioning-graph-menu.png)
 
-In Combined, a Designer checkout of a branch or commit moves config and every
+In Combined, a Designer branch switch moves config and every
 project, so it is refused, naming the files, while anything in the repository is
 uncommitted — config, another project, or this one (its changes cannot be put
 aside per branch, as they are in Separate). Files Ignition only reformatted do
-not count. A Designer pull, checkout, revert or merge abort is refused while that
+not count. A Designer pull, branch switch, revert or merge abort is refused while that
 Designer has unsaved edits, including one still open in an editor tab, listing
 them: save first, then try again.
 
-A pull that stops on a conflict leaves the merge open for the Designer's conflict
-dialog. While it is open the gateway makes no config commits (the auto-commit
+A Designer pull that stops on a conflict leaves the merge open for the Designer's conflict
+dialog; on the page, a Pull that would conflict changes nothing and Changes shows **Conflicts: Pull
+stopped**, where **Resolve conflicts…** pulls again and leaves the merge open to resolve there. While it is open the gateway makes no config commits (the auto-commit
 retries every 30 seconds), and page pulls, branch switches, restores, the layout
-switch and Join remote history are refused. A Designer that pulls or checks out
+switch and Join remote history are refused. A Designer that pulls or switches branch
 while one is open offers the conflict dialog again; the Versioning header shows
 **Merge in progress** with **Abort merge…**, which puts back only the files the
 merge changed.
 
-**Any Designer user moves the whole gateway in Combined.** Pull, checkout, push and
+**Any Designer user moves the whole gateway in Combined.** Pull, branch switch, push and
 force push from a Designer act on the gateway repository with the gateway's
 credential, for config and every project. On a gateway where that matters, turn
 off **Create, switch and delete branches** and **Force push** (and Push, if
@@ -91,7 +94,7 @@ leave `projects/` alone. A runner release and a deleted project are each
 committed for that project's folder only. An open Designer follows a layout or
 branch switch within ten seconds, without reopening.
 
-![Configure versioning, Layout tab](images/versioning-layout.png)
+![Configure versioning, Layout tab (taken before 4.12.0; the drawer now opens with the Set up versioning checklist until setup is done)](images/versioning-layout.png)
 
 To switch: **Versioning → Configure versioning → Layout**. It is
 refused, with nothing changed, while any project has uncommitted work.
@@ -101,9 +104,9 @@ refused, with nothing changed, while any project has uncommitted work.
   back), adds `projects/` to the gateway repository's `.gitignore` rules, and
   commits every project in one commit. History is not merged in. The config
   rules (`db/`, `logs`, `*.log`…) are scoped to `config/` so they never drop a
-  project's files, and rules you add under `projects/` on the Git ignore tab
+  project's files, and rules you add under `projects/` under Settings › Git ignore
   apply. Each project's `global-props/data.bin` (per-gateway project properties)
-  is left out by an ordinary line: tick it on the Git ignore tab to share it.
+  is left out by an ordinary line: tick it under Settings › Git ignore to share it.
   A Combined repository from before 4.4.0 has its rules updated this way once
   at start-up, in one commit.
 - **Combined → Separate** gives each project its own repository again — its
@@ -158,9 +161,9 @@ When the remote's URL changes, the old repository's remote-tracking branches are
 dropped, so nothing is compared with a repository the gateway no longer points
 at until the next Fetch.
 
-**Fetch** and **Pull** sit beside Remote sync: Fetch updates how far the remote
-is ahead, Pull merges it in (fast-forward or merge), refused with the file list
-while anything is uncommitted and when the policy does not allow Sync — pull.
+**Fetch**, **Pull** and **Push** sit in the toolbar of Changes and History: Fetch updates how far
+the remote is ahead, Pull merges it in (fast-forward or merge), refused with the file list while
+anything is uncommitted and when the policy does not allow Sync — pull.
 
 **Delete versioning** keeps the saved remote and its credential unless you tick
 *Also remove the saved remote*, so initialising again reconnects (Update from

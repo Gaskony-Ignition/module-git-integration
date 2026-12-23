@@ -375,7 +375,7 @@ const sendRemote = async (
   saveTo: string,
 ) => {
   const p = payload(config);
-  if (!p.uri) throw { error: "Enter the repository URI." };
+  if (!p.uri) throw { error: "Enter the repository URL." };
   await saveRemote({
     ...p,
     branch: String(config.branch ?? "").trim() || DEFAULT_BRANCH,

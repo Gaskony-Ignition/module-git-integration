@@ -23,20 +23,20 @@ wrapper.java.additional.20=-Dignition.config.mode=Prod
 
 ## The Git policy
 
-**Versioning › Policy** is the gateway's own settings page, like Gateway Settings: the settings,
+**Versioning › Settings › Policy** is the gateway's own settings page, like Gateway Settings: the settings,
 a "?" beside each for what it allows, and **Save Changes**. When more than one collection defines
 the policy, the Deployment Modes bar says how many and **Select Definition to Configure** picks
 the one the form shows and Save Changes writes.
 
 | Setting | Off means |
 | --- | --- |
-| Push to remotes | The page's Remote sync, the Graph tab's Push, the Designer's Push and a project's first push from Initialise are refused. |
+| Push to remotes | Push on the page (the toolbar of Changes and History), the Designer's Push and a project's first push from Initialise are refused. |
 | Force push | The Designer no longer offers to force push after a rejected push. |
-| Commits | Commit, amend, revert, cherry-pick and completing a merge are refused, in the Designer and on the Graph tab's commit panel and commit menu. The gateway's own config auto-commits carry on. (4.10.0 renamed it from "Commit from the Designer"; the stored field is still `designerCommit`.) |
-| Create, switch and delete branches | The Designer's branch actions and the page's Switch to this branch are refused. In Combined, a Designer's branch or commit checkout moves the whole gateway repository, so it also needs the gateway's config write permission (Security › General); without it the Designer says so (4.11.1). |
+| Commits | Commit, amend, revert, cherry-pick and completing a merge are refused, in the Designer and on the page's commit panel (Changes, History) and commit menu (History). The gateway's own config auto-commits carry on. (4.10.0 renamed it from "Commit from the Designer"; the stored field is still `designerCommit`.) |
+| Create, switch and delete branches | The Designer's branch actions and the page's Switch are refused. In Combined, a Designer's branch switch moves the whole gateway repository, so it also needs the gateway's config write permission (Security › General); without it the Designer says so (4.11.1). |
 | Switch the repository layout | The layout switch in Configure versioning is refused. |
-| Reset and undo | The Graph tab's Reset…, Discard…, Undo, Drop… and Abort merge… are refused, and so is Match remote (4.11.1), which is a hard reset to the remote. |
-| Deliveries | Only the listed kinds (Sync — pull, Sync — replace, Runner) can be chosen, and the timer and the runner refuse the others. Off is always allowed. Add from repository needs Sync — pull or Sync — replace in the list. The Versioning page's manual actions bring commits in too, so they follow the same list: Pull (header or Graph tab, a project's too) and Merge into need Sync — pull, Match remote needs Sync — replace (and Reset and undo). |
+| Reset and undo | The page's Reset…, Discard…, Undo, Drop… and Abort merge… are refused, and so is Match remote (4.11.1), which is a hard reset to the remote. |
+| Deliveries | Only the listed kinds (Sync — pull, Sync — replace, Runner) can be chosen, and the timer and the runner refuse the others. Off is always allowed. Add from repository needs Sync — pull or Sync — replace in the list. The Versioning page's manual actions bring commits in too, so they follow the same list: Pull (Changes or History, a project's too) and Merge this branch in need Sync — pull, Match remote needs Sync — replace (and Reset and undo). |
 | Allowed remote hosts | Blank allows any. Otherwise every remote URL is checked before the gateway contacts it, and when a remote is saved or tested. `*.example.com` matches any subdomain. |
 | Insecure remotes | Off by default (4.3.0). Off, a remote must be `https://` or `ssh://` (or `git@host:path`) on a host that is not this machine or its link-local network. On allows local folders, `file://`, `git://`, `http://`, `localhost` and `169.254.x.x` — for a lab, not production. |
 | Only deliver commits merged on GitHub | Off by default (4.4.0). On, a delivery installs a branch tip only when GitHub signed it, from a GitHub host — see below. |
@@ -46,21 +46,21 @@ The default allows everything earlier versions allowed, any host, except
 insecure remotes. A URL with a password in it (`https://user:pass@host`) is
 refused whatever the policy; save the password as a credential.
 
-![The Policy tab: the gateway's settings page](images/versioning-policy.png)
+![Settings › Policy: the gateway's settings page (taken before 4.12.0, when Policy was a top tab)](images/versioning-policy.png)
 
 A refused action stays on screen, disabled, with the reason: on the page as
-text, in the Designer in the menu or button ("Checkout (off in Prod)"). The
+text, in the Designer in the menu or button (for example "… (off in Prod)"). The
 gateway refuses it either way — a route answers 403 and the Designer shows the
 message, for example *Branch changes are off in Prod (Git policy).* A host
 outside the list reads *gitlab.com is not an allowed remote host in Prod (Git
 policy).*
 
-![The layout switch disabled, with the reason, in deployment mode Prod](images/versioning-policy-refused.png)
+![The layout switch disabled, with the reason, in deployment mode Prod (taken before 4.12.0)](images/versioning-policy-refused.png)
 
 ## Per-mode policy, remote, runner, deliveries and credentials
 
-The **Policy**, **Remote** (the gateway repository's remote and its secret) and **Runner** tabs
-work like the gateway's own settings pages. The ⋮ beside Save Changes has, under **RESOURCE
+The **Policy**, **Remote** (the gateway repository's remote and its secret) and **Runner** tabs under
+**Settings** work like the gateway's own settings pages. The ⋮ beside Save Changes has, under **RESOURCE
 DEFINITIONS**:
 
 - **Create Override** — copies the definition shown into another collection: any mode created on
@@ -79,14 +79,14 @@ to Configure** when there is more than one. Credentials work the same way in the
 say which modes override a record ("Overridden in Prod"); a record that exists only in a mode is
 marked "Only in Prod", and a new record's drawer asks which collection to create it in.
 
-![The Policy tab on Prod's definition, with the ⋮ menu's Resource Definitions](images/versioning-definition-menu.png)
+![Settings › Policy on Prod's definition, with the ⋮ menu's Resource Definitions (taken before 4.12.0)](images/versioning-definition-menu.png)
 
 The same records can also be overridden from **Platform › Modes** or the
 gateway's `resources/copy` API; the module reads whichever value the active
 mode resolves to.
 
-For a different secret per mode, prefer a **Secret Provider reference** over a
-typed-in secret. A typed-in secret is encrypted with this gateway's key; an
+For a different secret per mode, prefer **Use a stored secret** (a Secret Provider reference) over
+**Type the secret**. A typed-in secret is encrypted with this gateway's key; an
 override with one decrypted on the same gateway (8.3.10), but whether it
 decrypts on another gateway that follows the branch has not been tested — and
 these records are not versioned anyway (below).
@@ -116,16 +116,16 @@ the data directory).
 
 1. On every gateway, create the modes and set the active one in
    `ignition.conf` (above).
-2. On Dev (mode `Dev`): open **Policy** and leave core as it is. On **Remote**, set the remote
+2. On Dev (mode `Dev`): open **Settings › Policy** and leave core as it is. On **Settings › Remote**, set the remote
    with a token that can push and Save Changes (core's definition).
 3. Still on Dev, **Policy** › ⋮ › **Create Override** › Prod, then with Prod's definition
    selected set Push off, Commits off, branches and layout off, deliveries
-   Sync — replace only, allowed hosts `github.com`, and Save Changes. The config repository
+   Sync — replace only, allowed hosts `github.com`, and Save Changes. The gateway repository
    commits it; push, and the override is in the branch. (The gateway's `resources/copy` API does
    the same, for scripting.)
-4. On Prod (mode `Prod`): Sync — replace from that branch brings the policy in. On **Remote**,
-   ⋮ › **Create Override** › Prod, then set a read-only token on Prod's definition, ideally as a
-   Secret Provider reference, and Save Changes.
+4. On Prod (mode `Prod`): Sync — replace from that branch brings the policy in. On **Settings › Remote**,
+   ⋮ › **Create Override** › Prod, then set a read-only token on Prod's definition, ideally with
+   **Use a stored secret**, and Save Changes.
 
 ## Remotes and credentials go to one host only
 
@@ -161,9 +161,9 @@ see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 ## Production checklist
 
 - The git server's CA in the gateway's truststore, if it is private.
-- In Prod, the policy overridden read-only: push, force push, Designer commit, branches and
+- In Prod, the policy overridden read-only: push, force push, commits, branches and
   layout off; only the deliveries Prod uses; insecure remotes off. In the Combined layout this
-  matters more: any Designer user's pull, checkout, push or force push acts on the whole gateway
+  matters more: any Designer user's pull, branch switch, push or force push acts on the whole gateway
   (config and every project) with the gateway's credential ([LAYOUT.md](LAYOUT.md)).
 - **Allowed remote hosts** set to your git host.
 - Credentials as Secret Provider references, read-only tokens in Prod.
@@ -203,7 +203,7 @@ option only means "merged here" when:
   branch protection stops someone from rolling a gateway back that way.
 
 Runner — release installs a zip, not a commit, so the option does not apply to it. Manual actions
-on the page — Pull, Merge into, Match remote, Update from remote, restore, switch branch, Join remote
+on the page — Pull, Merge this branch in, Match remote, Update from remote, restore, switch branch, Join remote
 history — are not deliveries and are not checked for a GitHub signature; Add from repository is checked.
 
 The check is a v4 OpenPGP RSA signature over SHA-256/384/512, issuer and time from the signed part
@@ -219,12 +219,11 @@ key, a module release carries it
 The module writes one row to an audit profile for each essential action: a push, a delivery
 installed (sync or runner), a pull (from the page when it brought commits in, or from a Designer),
 Join remote history, a project added from or linked to its repository, a remote added, changed or
-removed in a Designer, a branch switch, a layout switch, a restore, a Designer's checkout of a
-commit or revert, a policy change, a credential added or removed, and a mode override created or
+removed in a Designer, a branch switch, a layout switch, a restore, a Designer's revert, a policy change, a credential added or removed, and a mode override created or
 removed. Each row carries the user, the project (or `gateway`), the branch and the commit; a row
 from a Designer has the Designer's host as the actor host and Designer as its context.
 Nothing is written per file, per poll, per fetch or per auto-commit, and refusals are not audited;
-those stay on the Logs tab. **Policy › Audit log** picks the profile: by default the gateway's own
+those stay on the Logs tab. **Settings › Policy › Audit log** picks the profile: by default the gateway's own
 audit profile (Gateway Audit Profile under Security › General Settings), so nothing is written when the gateway has none; or Off. An audit
 write never holds up the git action; a profile that cannot be written to is logged once.
 
@@ -240,6 +239,6 @@ so the history shows where each change was made.
 
 ## Not per mode
 
-The layout and the config repository's Delivery live in `data/.git/config`, so
+The layout and the gateway repository's Delivery live in `data/.git/config`, so
 they belong to the gateway, not the mode. A hand-written policy override that
 leaves a setting out reads it as the default (allowed), never as off.

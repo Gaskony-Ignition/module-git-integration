@@ -2,7 +2,7 @@
 
 ## A remote over HTTPS fails with a certificate error (4.3.0)
 
-**Symptom.** Push, pull or Test fails with `PKIX path building failed` or
+**Symptom.** Push, Pull or Test connection fails with `PKIX path building failed` or
 `unable to find valid certification path`, against a server that worked before
 4.3.0.
 

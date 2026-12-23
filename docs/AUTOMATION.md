@@ -1,8 +1,8 @@
 # Delivery — design note
 
 Delivery only brings changes into this gateway; it never pushes. The
-gateway-config repository pushes separately, by hand, from the Remote sync
-button on the Versioning page.
+gateway repository pushes separately, by hand, with **Push** on the Versioning
+page's Changes or History tab.
 
 ## One delivery per project, opt-in
 
@@ -68,9 +68,9 @@ would put repository-supplied shell beside the project store.
 **A webhook receiver was built and removed.** It worked, but could not receive a
 delivery on a gateway GitHub cannot reach — which is most of them.
 
-## The config repository follows a branch too
+## The gateway repository follows a branch too
 
-Configure versioning has the same choice for the gateway config repo: Off, or **Sync — replace**
+Configure versioning has the same choice for the gateway repository: Off, or **Sync — replace**
 with a branch and an interval. It fetches on the same timer, and when the branch tip is not the
 one last applied (or HEAD's tree no longer matches it) it points the local branch and HEAD at the
 tip, hard-resets, removes untracked files the repository does not ignore, and applies with a
@@ -118,7 +118,7 @@ chosen to be authoritative, so they overwrite — and Replace reports the count
 (in Combined, every uncommitted change in the repository, projects' too). A pull
 that stops on a conflict puts back only the files the merge wrote, never a hard
 reset. A project's sync takes the same per-project lock as its Designer's commit,
-pull and checkout, after its fetch.
+pull and branch switch, after its fetch.
 
 **Sync now** runs only an enabled Sync delivery. Its toast is green only when it
 pulled, replaced or found the branch up to date; a failure, or a run that did not
@@ -170,13 +170,13 @@ event on the Logs tab.
 
 For a GitHub remote, use a fine-grained token per gateway: owned by the
 organisation, limited to the repositories that gateway deploys, **Contents:
-Read-only** unless the gateway pushes. The Credentials tab then shows it reading,
+Read-only** unless the gateway pushes. Settings › Credentials then shows it reading,
 not pushing. Expiry is read for github.com only; SSH keys and other hosts show
 reach alone.
 
 Once per gateway:
 
-1. **Runner** tab: tick *Accept deliveries from a runner* and *Generate a
+1. **Settings › Runner**: tick *Accept deliveries from a runner* and *Generate a
    token*, Save Changes. Copy the token — it is shown once, and
    a new one stops the old one working. Save it as an Actions secret in every
    repository that deploys here.
@@ -226,5 +226,5 @@ changes in; nothing is pushed.
 Release and replace keep the gateway's own project properties (identity provider, default
 database) unless **Keep this gateway's project properties** is unticked for that project.
 
-Runner deliveries need the **Runner** tab's *Accept deliveries from a runner* on and a token.
+Runner deliveries need **Settings › Runner**'s *Accept deliveries from a runner* on and a token.
 Repo updates and sync need a remote and a credential.

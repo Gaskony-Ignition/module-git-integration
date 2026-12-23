@@ -3,6 +3,39 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [4.12.0] - 2026-12-23
+
+### Changed
+- The Versioning page's ten tabs are five: **Changes** (what is uncommitted, with Commit, Discard,
+  Undo and the remote's Fetch, Pull and Push), **History** (the graph, which was the Graph tab, now
+  with the Gateway history tab's Restore as "Restore this version…" on a commit), **Projects**,
+  **Settings** (Remote, Credentials, Policy, Runner, Git ignore) and **Logs**, with **Help** (Practice
+  and the five everyday jobs) at the end. The repository picked stays picked between Changes and
+  History.
+- The page header keeps the ahead/behind state, Abort merge and Configure versioning; its Fetch,
+  Pull, Match remote and Push repeated the toolbar's and are gone. Delete merged branches moved to
+  Settings › Policy.
+- One vocabulary on the page, in the Designer and in the docs: Switch (not Checkout), Push (not
+  Remote sync), Pull (not Pull and Import), Take ours / Take theirs, Finish merge, Repository URL,
+  the gateway repository, Type the secret / Use a stored secret.
+- Reset… opens on Hard, which keeps what it replaces in a backup for 7 days; Soft and Mixed are behind
+  Advanced.
+
+### Added
+- Configure versioning and the Changes tab start with a Set up versioning checklist: initialise,
+  remote, credential, first push, each ticked off as it is done.
+- What changed: the diff of an uncommitted resource, in the commit panel.
+- A Pull refused on conflicts shows a Conflicts state with the resources and Resolve conflicts…,
+  not only a line in a refusal.
+- A Switch button on every branch row (double-click still works).
+- docs/GETTING-STARTED.md and docs/EVERYDAY.md, for people new to git.
+
+- History's Show older commits draws 200 more, up to 500 (Load older commits, from the Gateway
+  history tab).
+
+### Removed
+- The Gateway history tab's grid search: History's search covers it.
+
 ## [4.11.1] - 2026-12-23
 
 ### Fixed

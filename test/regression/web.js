@@ -1120,6 +1120,21 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(ok(del) && gone && back && kept && branchOf() === 'main', `delete ${del.status} gone=${gone} back=${back} kept=${kept} branch=${branchOf()} ${await toastText()}`);
     });
 
+    await check('History › Show older commits draws the next 200 (the Gateway history tab\'s Load older commits)', async () => {
+      rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c "cd ${DATA} && for i in \\$(seq 205); do git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com commit -q --allow-empty -m \\"web filler \\$i\\"; done"`);
+      const total = +cgit('.', 'rev-list --all --count');
+      await graph(undefined, head());
+      const rows = pg.locator('.gitcfg-graph-rows li');
+      const first = await until(async () => (await rows.count()) === 200, 20000, 500);
+      await pg.getByRole('button', { name: 'Show older commits', exact: true }).click();
+      const want = Math.min(total, 400);
+      const got = await until(async () => (await rows.count()) === want, 30000, 500);
+      // The oldest filler commit, beyond the first 200, is now drawn and can be clicked.
+      const oldest = cgit('.', "log -1 --format=%H --grep='^web filler 1$'");
+      const drawn = await commitRow(oldest).count();
+      return pass(first && got && drawn === 1, `first 200=${!!first} after ${await rows.count()} want ${want} oldest filler drawn=${drawn}`);
+    });
+
     await check('History › right-click › Restore this version… › Cancel changes nothing', async () => {
       const { name, commit } = await holiday();
       await holiday();
