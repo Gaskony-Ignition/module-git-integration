@@ -61,6 +61,11 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
     private static volatile long settleUntil;
 
     /** Milliseconds until the pending auto-commit, or -1 when none is waiting. */
+    /** How long the auto-commit is still held ({@link #hold}); 0 when it is not. */
+    public static long holdMs() {
+        return Math.max(0, holdUntil - System.currentTimeMillis());
+    }
+
     public static long commitInMs() {
         long at = nextCommitAt;
         return at == 0 ? -1 : Math.max(0, at - System.currentTimeMillis());

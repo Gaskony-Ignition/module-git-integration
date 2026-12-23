@@ -287,7 +287,11 @@ export const useConfigRemoteActions = (
         onClose={() => setMatchPreview(null)}
         onConfirm={() => {
           setMatchPreview(null);
-          matchRemote({ confirm: true, head: matchPreview?.head })
+          matchRemote({
+            confirm: true,
+            head: matchPreview?.head,
+            previewId: matchPreview?.previewId,
+          })
             .unwrap()
             .then((r) => {
               record(matchRemoteCmd(remoteBranch));

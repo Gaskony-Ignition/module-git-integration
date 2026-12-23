@@ -765,6 +765,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 o.addProperty("local", p.local());
                 o.addProperty("remote", p.remote());
                 o.addProperty("head", p.head());
+                o.addProperty("previewId", p.id());
                 o.addProperty("ahead", p.ahead());
                 o.addProperty("behind", p.behind());
                 o.addProperty("uncommitted", p.uncommitted());
@@ -781,7 +782,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             if (!body.has("head") || body.get("head").isJsonNull() || body.get("head").getAsString().isBlank()) {
                 throw new IllegalArgumentException("Match remote needs the head from its list: open it again.");
             }
-            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote(body.get("head").getAsString(), who);
+            DataDirGitManager.ReplaceResult r = DataDirGitManager.matchRemote(optString(body, "previewId"),
+                    body.get("head").getAsString(), who);
             o.addProperty("ok", true);
             o.addProperty("changed", r.changed());
             o.addProperty("discardedCommits", r.discardedCommits());
@@ -2575,6 +2577,11 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
 
             BranchSwitch.Result r;
+            // The host is asked about protection before the lock: under it the first answer is not
+            // awaited, and a branch not yet known is held rather than committed onto.
+            if (gateway) {
+                DataDirGitManager.protectedReason();
+            }
             // Separate: the project's own lock, which its Designer and sync timer take too.
             synchronized (gateway ? DataDirGitManager.lock() : GitManager.lockFor(GitManager.repoFor(project.trim()))) {
                 if (gateway) {
@@ -2871,6 +2878,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 o.addProperty("pending", DataDirGitManager.getStatus().size());
                 o.addProperty("autoCommitHeld", DataDirGitManager.autoCommitHeld());
                 o.addProperty("commitInMs", ConfigAutoCommitter.commitInMs());
+                // A commit hold still running (the commit panel's, a pull's): the suite waits it out by this.
+                o.addProperty("holdMs", ConfigAutoCommitter.holdMs());
                 o.addProperty("quietSeconds", GitPolicyRecord.get().quietSeconds());
                 o.addProperty("protectedReason", DataDirGitManager.protectedReason());
                 DataDirGitManager.Relation rel = DataDirGitManager.relation();

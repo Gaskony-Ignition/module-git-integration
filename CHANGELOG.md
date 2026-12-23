@@ -43,17 +43,24 @@ upstream's; everything below is this fork.
   `refs/gitcfg/backup/<time>-match-remote` for 7 days, as Reset's do, and the toast names the ref.
 - Match remote compares the uncommitted files themselves with the list it showed, not their count:
   one file swapped for another at the same count was discarded unseen. The dialog now names them.
-- Match remote's list is each user's own; another user's preview no longer stands in for it.
+- Match remote's list has its own id, which the confirm must send: another user's preview, or the
+  same user's in another tab, no longer stands in for it. A list is confirmed once, expires after
+  10 minutes, and is dropped when its confirm is refused.
 - Match remote is refused if the remote's branch moved after the list was shown, so it never resets
   to a commit nobody was shown.
 - Match remote is refused while the Git policy's Reset and undo is off, as it is a hard reset.
-- In the Combined layout a Designer's branch switch or commit checkout (which moves every project and
-  the gateway's config) needs the gateway's config write permission as well as the policy's
-  Create, switch and delete branches.
+- In the Combined layout a Designer's branch switch, commit checkout, branch create or delete (which act
+  on the gateway repository: every project and the gateway's config) needs the gateway's config write
+  permission as well as the policy's Create, switch and delete branches. The Designer session's user
+  is read as the gateway's own RPC routes read it; when it cannot be read the call is refused saying
+  so, and logged.
 - Asking the host whether a branch is protected (a first ask waits up to 3 s) no longer happens while
   holding the gateway repository's lock, which held up every auto-commit and Designer meanwhile.
+  Callers ask before the lock; one that did not (a branch never asked about) treats the branch as
+  held until the answer arrives, so pending config is never committed onto a protected branch.
 - Force-deleting a branch with unpushed or unmerged commits keeps its tip under
-  `refs/gitcfg/backup/<time>-delete-<branch>` for 7 days, and says so.
+  `refs/gitcfg/backup/<time>-delete-<branch>` for 7 days, and says so. A Designer's delete in Combined
+  takes the gateway repository's lock, as the page's does.
 
 ### Tests
 - `test/regression/docker.sh` runs the gateway and web suites with Docker alone: it builds the

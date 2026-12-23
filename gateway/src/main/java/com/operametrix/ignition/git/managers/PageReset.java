@@ -331,7 +331,8 @@ public final class PageReset {
             cb.setParentId(base);
             cb.setAuthor(me);
             cb.setCommitter(me);
-            cb.setMessage("Backup before " + kind + " from the Versioning page\n\n"
+            // Said without where it came from: the page and a Designer (a forced branch delete) both write one.
+            cb.setMessage("Backup before " + kind + (who == null || who.isBlank() ? "" : " by " + who) + "\n\n"
                     + (paths.isEmpty() ? "No uncommitted changes." : "Uncommitted:\n" + String.join("\n", paths)) + "\n");
             commitId = ins.insert(cb);
             ins.flush();

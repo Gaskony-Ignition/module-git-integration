@@ -18,7 +18,7 @@ IMAGE=${IMAGE:-inductiveautomation/ignition:8.3.10}
 LOCAL=; LPORT=8097; NAME=; ONLY=; KEEP=; WANT=
 while [ $# -gt 0 ]; do
   case $1 in
-    --local) LOCAL=1; NAME=local; if [[ ${2:-} =~ ^[0-9]+$ ]]; then LPORT=$2; shift; fi; shift ;;
+    --local) LOCAL=1; NAME=${LOCAL_NAME:-local}; if [[ ${2:-} =~ ^[0-9]+$ ]]; then LPORT=$2; shift; fi; shift ;;
     --only) ONLY=$2; shift 2 ;;
     --rig) WANT=$2; shift 2 ;;
     --keep) KEEP=1; shift ;;
@@ -29,15 +29,18 @@ done
 [ -n "$NAME" ] || { echo "usage: run.sh <rig-name> | --local [PORT]  [--only phases] [--keep]" >&2; exit 2; }
 VER=$(sed -n 's/^version=//p' "$REPO/version.properties")
 # A signed build, else the unsigned one (`./gradlew build -Punsigned`; --local only).
-MODL=${MODL:-$REPO/build/GitIntegration-$VER.modl}
-[ -f "$MODL" ] || MODL=$REPO/build/GitIntegration-$VER.unsigned.modl
+# MODL names the file to install; it is never swapped for another one.
+if [ -z "${MODL:-}" ]; then
+  MODL=$REPO/build/GitIntegration-$VER.modl
+  [ -f "$MODL" ] || MODL=$REPO/build/GitIntegration-$VER.unsigned.modl
+fi
 [ -f "$MODL" ] || { echo "no $MODL — build first" >&2; exit 2; }
 UNSIGNED=; python3 -c 'import sys, zipfile; sys.exit("certificates.p7b" in zipfile.ZipFile(sys.argv[1]).namelist())' "$MODL" && UNSIGNED=1
 if [ -n "$UNSIGNED" ] && [ -z "$LOCAL" ]; then echo "$MODL is unsigned: only --local installs it" >&2; exit 2; fi
 
 ST=$HOME/.cache/rig/gitreg-$NAME; mkdir -p "$ST"; chmod 700 "$ST"
 if [ -n "$LOCAL" ]; then
-  CONTAINER=gitreg-local
+  CONTAINER=gitreg-$NAME   # LOCAL_NAME (docker.sh: docker) keeps two local runs apart
   hsh() { bash -s; }                       # commands for the gateway's host
   GW_URL=http://localhost:$LPORT; PORT=9480
 else
@@ -136,7 +139,7 @@ else
   SLOT=$("$RIG" sh --rig "$RIGNAME" "docker inspect -f '{{index .Config.Labels \"rig.slot\"}}' $CONTAINER")
   case $RIGNAME in
     oci) GW_URL=http://127.0.0.1:812$SLOT ;;   # the ssh forward `rig up` opened
-    win) GW_URL=http://${RIG_ADDR_win:-10.60.9.250}:813$SLOT ;;
+    win) GW_URL=http://${RIG_ADDR_win:?set RIG_ADDR_win to the address of the win rig host}:813$SLOT ;;
     *) echo "unknown rig $RIGNAME" >&2; exit 2 ;;
   esac
   PORT=$((9400 + SLOT * 10))

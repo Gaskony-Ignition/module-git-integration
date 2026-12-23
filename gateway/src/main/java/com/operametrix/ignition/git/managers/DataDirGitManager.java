@@ -1930,11 +1930,12 @@ public class DataDirGitManager {
     /** What Match remote would do to the checked-out branch; {@code commits} are subjects, newest first. */
     public record MatchPreview(String local, String remote, String head, int ahead, int behind, List<String> commits,
                                int uncommitted, boolean sameContents, int differingFiles, String tip,
-                               List<String> uncommittedFiles) {}
+                               List<String> uncommittedFiles, String id) {}
 
     /**
      * Fetches the push branch and reports what Match remote would discard; changes nothing local. The
-     * list is kept for {@code who} alone, so another user's preview never stands in for it.
+     * list is kept under a new id, for {@code who} alone: a confirm names it, so another user's
+     * preview, or the same user's in another tab, never stands in for it.
      */
     public static MatchPreview matchRemotePreview(String who) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
@@ -1987,8 +1988,10 @@ public class DataDirGitManager {
                 List<String> dirty = uncommittedFiles(repo, git);
                 MatchPreview shown = new MatchPreview(local, ORIGIN + "/" + branch, head == null ? "" : head.getName(),
                         ahead, behind, subjects, dirty.size(), same, same ? 0 : changedBetween(repo, head, tip).size(),
-                        tip.getName(), dirty);
-                PREVIEWS.put(previewKey(who), shown);
+                        tip.getName(), dirty, java.util.UUID.randomUUID().toString());
+                long now = System.currentTimeMillis();
+                PREVIEWS.values().removeIf(k -> now - k.at() > PREVIEW_TTL_MS);
+                PREVIEWS.put(shown.id(), new KeptPreview(previewKey(who), shown, now));
                 return shown;
             } catch (RuntimeException e) {
                 throw e;
@@ -2001,10 +2004,11 @@ public class DataDirGitManager {
     /**
      * Match remote: the checked-out branch becomes the remote's {@code pushTo} branch, exactly.
      *
+     * @param previewId     the id of the list the user confirmed; used once, whatever the outcome
      * @param previewedHead the HEAD the preview listed; refused if a commit has landed since, so
      *                      nothing is discarded that the user was not shown
      */
-    public static ReplaceResult matchRemote(String previewedHead, String who) {
+    public static ReplaceResult matchRemote(String previewId, String previewedHead, String who) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
@@ -2026,17 +2030,22 @@ public class DataDirGitManager {
                 throw new RuntimeException(e);
             }
         }
-        MatchPreview shown = PREVIEWS.get(previewKey(who));
-        if (shown == null || !shown.head().equals(previewedHead)) {
+        // Taken out before anything else: a list is confirmed once, and a refusal drops it too.
+        KeptPreview kept = previewId == null ? null : PREVIEWS.remove(previewId);
+        if (kept == null || !kept.who().equals(previewKey(who))
+                || System.currentTimeMillis() - kept.at() > PREVIEW_TTL_MS
+                || !kept.preview().head().equals(previewedHead)) {
             throw new RuntimeException("Open Match remote again to see what it would discard.");
         }
-        ReplaceResult r = replaceFromBranch(local, branch, true, shown, who);
-        PREVIEWS.remove(previewKey(who), shown);
-        return r;
+        return replaceFromBranch(local, branch, true, kept.preview(), who);
     }
 
-    /** Each user's last Match remote list, which their confirm must match. */
-    private static final Map<String, MatchPreview> PREVIEWS = new ConcurrentHashMap<>();
+    /** A Match remote list as shown, by its id: whose it is and when it was made. */
+    private record KeptPreview(String who, MatchPreview preview, long at) {}
+
+    /** The lists shown and not yet confirmed; one expires after 10 minutes unconfirmed. */
+    private static final Map<String, KeptPreview> PREVIEWS = new ConcurrentHashMap<>();
+    static final long PREVIEW_TTL_MS = 10 * 60 * 1000L;
 
     private static String previewKey(String who) {
         return who == null ? "" : who;
