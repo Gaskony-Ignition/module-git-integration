@@ -3,10 +3,8 @@ package com.operametrix.ignition.git;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.UndeclaredThrowableException;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -17,11 +15,11 @@ class RpcReasonsTest {
     @Test
     void anUndeclaredGatewayErrorKeepsItsMessage() {
         GitScriptInterface real = mock(GitScriptInterface.class);
-        // What the 8.3 client proxy throws for a gateway error on discardChanges (no throws clause).
+        // What the 8.3 client proxy throws for a gateway error on resolveConflict (no throws clause).
         doThrow(new UndeclaredThrowableException(new Exception("Reset, discard and undo are off on this gateway (Git policy).")))
-                .when(real).discardChanges(anyString(), any());
+                .when(real).resolveConflict(anyString(), anyString(), anyString());
 
-        assertThatThrownBy(() -> RpcReasons.wrap(real).discardChanges("P", List.of("a")))
+        assertThatThrownBy(() -> RpcReasons.wrap(real).resolveConflict("P", "a", "ours"))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessage("Reset, discard and undo are off on this gateway (Git policy).");
     }

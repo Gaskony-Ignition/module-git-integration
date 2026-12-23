@@ -7,7 +7,7 @@ import java.lang.reflect.UndeclaredThrowableException;
 /**
  * Keeps the gateway's reason on a failed RPC. The 8.3 client proxy throws the gateway's error as a
  * checked exception; on a method of {@link GitScriptInterface} that declares no {@code throws}
- * (discardChanges, abortMerge, resolveConflict, commit...) Java wraps it in an
+ * (abortMerge, resolveConflict, commit...) Java wraps it in an
  * {@link UndeclaredThrowableException} whose own message is null, so the Designer showed
  * "Failed to discard changes: null" for a policy refusal. This rethrows the gateway's message.
  */

@@ -40,7 +40,7 @@ local.properties
 build/
 
 # web-ui (node) build artifacts
-node_modules/
+node_modules
 yarn-error.log
 
 # Module Signer
