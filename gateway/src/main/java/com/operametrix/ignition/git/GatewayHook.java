@@ -33,6 +33,7 @@ import com.operametrix.ignition.git.records.GitReposUsersRecord;
 import com.operametrix.ignition.git.records.GitUserHttpsCredentialRecord;
 import com.operametrix.ignition.git.records.GitUserSshKeyRecord;
 import com.operametrix.ignition.git.records.legacy.GitLegacyImporter;
+import com.operametrix.ignition.git.records.legacy.LegacyStore;
 import com.operametrix.ignition.git.records.legacy.RetiredResourceCleanup;
 import com.operametrix.ignition.git.managers.ConfigAutoCommitter;
 import com.operametrix.ignition.git.managers.BranchGraph;
@@ -270,9 +271,14 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         SyncScheduler.start();
         CredentialCheck.start();
 
-        // One-time migration of any legacy SimpleORM rows from a pre-8.3 install.
+        // One-time migration of any legacy SimpleORM rows from a pre-8.3 install. Ignition 2027 has no
+        // SimpleORM store (and the importer cannot even load there), so it is skipped on that platform.
         try {
-            GitLegacyImporter.migrateIfNeeded(context);
+            if (LegacyStore.present()) {
+                GitLegacyImporter.migrateIfNeeded(context);
+            } else {
+                logger.info("No pre-8.3 internal database store on this platform; legacy git config import skipped.");
+            }
         } catch (Exception e) {
             logger.error("Legacy git config migration failed; existing credentials may need to be re-entered.", e);
         }
