@@ -318,7 +318,7 @@ Three phases run only with `--only`:
 | Changes toolbar: Match remote… off with Reset and undo off | web | `test/regression/web.js` "Changes › toolbar Match remote… is off with Reset and undo off in the Git policy, and says why" | web |
 | Changes toolbar: Push, confirm | web | `test/regression/web.js` "Changes › toolbar Push sends the branch as writer" | web |
 | Changes toolbar: Push, Cancel | web | `test/regression/web.js` "Changes › toolbar Push › Cancel pushes nothing" | web |
-| Changes toolbar: Match remote… with 20 uncommitted files fits 1366×640 (six named, the rest counted) | web | `test/regression/web.js` "Changes › toolbar Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: six named, and 14 more; Cancel keeps them" | web |
+| Changes toolbar: Match remote… with 20 uncommitted files fits 1366×640 (three named, the rest counted) | web | `test/regression/web.js` "Changes › toolbar Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: three named, and 17 more; Cancel keeps them" | web |
 | Header: Abort merge… confirm | web | `test/regression/web.js` "Header › Abort merge… puts the files back" | web |
 | Header: Abort merge… Cancel | web | `test/regression/web.js` "Header › Abort merge… › Cancel leaves the merge open" | web |
 | Header: Rename local master to main | web | `test/regression/web.js` "Header › Rename local master to main (offered when the automatic rename failed)" | web |

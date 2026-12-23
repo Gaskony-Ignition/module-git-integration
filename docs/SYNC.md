@@ -23,7 +23,7 @@ its own id and is confirmed once, by the user and tab that opened it, within 10 
 is refused if the uncommitted files or the remote's tip are not the ones listed, and a refused list
 is gone: open it again to see the new list. The policy's Reset and undo turns it off.
 
-![Match remote lists what it discards (taken before 4.11.1, so in 4.11 layout: the dialog now also names up to six uncommitted files, counts the rest, and says what is kept in a backup)](images/versioning-match-remote.png)
+![Match remote lists what it discards (taken before 4.11.1, so in 4.11 layout: the dialog now also names up to three uncommitted files, counts the rest, and says what is kept in a backup)](images/versioning-match-remote.png)
 
 ![Push says what it pushes (taken before 4.12.0, when the button was Remote sync)](images/versioning-remote-sync-confirm.png)
 
