@@ -3323,7 +3323,7 @@ async function scheduled() {
 
 const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, VIEW, commitFiles, remoteFiles, viewText, parentsOf, api, plat, call, ok, check, pass, until, sleep, rsh, cgit,
   dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, ctx: () => ctx, setPhase: (p) => { phase = p; } });
-const designer = require('./designer.js')({ E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, api, plat, call, ok, check, pass, until, sleep, rsh,
+const designer = require('./designer.js')({ E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, api, plat, call, session, ok, check, pass, until, sleep, rsh,
   cgit, dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, setPhase: (p) => { phase = p; } });
 
 (async () => {

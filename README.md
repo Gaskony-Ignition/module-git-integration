@@ -12,10 +12,9 @@ under the Beerware licence.
 Two people editing the same gateway is two people overwriting each other, and a
 gateway backup is a snapshot, not a history: it cannot tell you what changed
 between Tuesday and Friday or who changed it. Ignition has no built-in answer,
-so the answer is the one every other trade already uses — put it in git.
+so put it in git, as every other trade does.
 
-Upstream covers the Designer half well. This build adds what was missing in
-practice: seeing at a glance which resources you have not committed, controlling
+Upstream covers the Designer half well. This build adds what was missing: seeing at a glance which resources you have not committed, controlling
 what the gateway repository versions (so a repo never fills with SQLite
 databases and log files), and answering from the gateway which projects are in
 git at all. A release or a branch can also come down onto the gateway on a
@@ -123,7 +122,9 @@ failed, and why.
 
 ![The Logs tab (taken before 4.12.0)](docs/images/versioning-logs.png)
 
-Sync state and Match remote: [docs/SYNC.md](docs/SYNC.md).
+Sync state and Match remote: [docs/SYNC.md](docs/SYNC.md). Match remote lists what it will
+discard first. What Reset, Match remote, Sync — replace, Discard or a forced branch delete throws
+away is kept 7 days under `refs/gitcfg/backup/`.
 
 ![The header before 4.12.0, with Fetch, Delete merged branches, Pull, Match remote and Remote sync; it now holds only the state, Abort merge, Rename local master and Configure versioning](docs/images/versioning-sync.png)
 
@@ -134,7 +135,8 @@ and credentials, commit from a dockable panel with per-resource selection, amend
 the last commit, browse history and diffs, switch and clean up branches, and
 push or pull. Force push is a force with lease: it refuses when the remote branch
 moved since the last fetch. A pull, branch switch, revert or merge abort is refused while the
-Designer has unsaved edits, listing them.
+Designer has unsaved edits, listing them. In the Combined layout a Designer's branch switch,
+pull or merge also needs the gateway's config write permission.
 
 **On the gateway** — versions the data directory as code, commits automatically
 when a config resource changes, shows history and per-commit diffs, restores a

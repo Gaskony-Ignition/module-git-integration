@@ -32,11 +32,11 @@ public class DesignerHook extends AbstractDesignerModuleHook {
     private static final String PROJECT_BROWSER_KEY = "Project Browser";
 
     public static DesignerHook instance;
-    public static GitScriptInterface rpc = GatewayConnection.getRpcInterface(
+    public static GitScriptInterface rpc = RpcReasons.wrap(GatewayConnection.getRpcInterface(
             GitScriptInterface.SERIALIZER,
             "com.operametrix.ignition.git",
             GitScriptInterface.class
-    );
+    ));
     public static DesignerContext context;
     public static String projectName;
     public static String userName;

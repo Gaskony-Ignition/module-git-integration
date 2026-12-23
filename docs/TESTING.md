@@ -72,8 +72,8 @@ Their test CA goes into the gateway JVM's truststore. Every request is logged wi
 server and user, which is how the suite proves a credential reached only its own server.
 
 `--local` does the same with a stock gateway container `gitreg-local` on this machine (port
-8097) and the git servers on the local docker bridge; use it when the rig cannot reach the
-servers (the oci rig's firewall only lets 22 in).
+8097) and the git servers on the local docker bridge; it is the last resort, for when every rig is
+full.
 
 It then runs `suite.js`. By default: `sep1` (Separate), `comb` (Combined), `sep2` (Separate
 again, history restored), `sep3`, `audit`, `merged`, `modes` (core, then a restart in `Dev`,
@@ -240,8 +240,10 @@ definitions those phases would trip over. The three:
 | POST /config-pull asks the host about branch protection outside the repository lock | gateway | `test/regression/suite.js` "Pull asks the host whether the branch is protected before taking the repository lock: a slow first answer does not hold up other config work" | regression |
 | Match remote under the Reset and undo field (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/PolicyGateTest.java` matchRemoteFollowsResetAndUndo | unit |
 | Force delete keeps a backup ref; a merged, pushed delete keeps none (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/BranchHygieneTest.java` unpushedBranchIsRefusedWithCountThenForced, mergedAndPushedDeleteKeepsNoBackup | unit |
-| Designer Pull, Abort merge and Finish merge in Combined need the gateway's config write permission; Pull follows the policy's Sync — pull; Abort merge and Discard Changes follow Reset and undo and keep a backup ref as the page's do | designer | not yet run: `test/regression/designer.js` "Combined › Pull without the gateway's config write permission is refused, saying so, and moves nothing", "Commit panel › Discard Changes (row menu) puts the file back, keeping a backup ref" (the Reset and undo refusal is a designer-unit test: the menu item is disabled); Abort merge and Finish merge in Combined have no check of their own (a refused Pull leaves no merge for the Designer to open) | designer — awaiting a run on a real Designer |
-| Designer branch switch, create and delete in Combined need the gateway's config write permission (uncovered: unit only until the designer checks run) | designer | `gateway/src/test/java/com/operametrix/ignition/git/GatewayWriteTest.java`; not yet run: `test/regression/designer.js` "Combined › Branch popup › local Switch without the gateway's config write permission is refused, saying so, and moves nothing", "Combined › Branch popup › Create Branch without the gateway's config write permission is refused and creates nothing", "Combined › Branch popup › Delete without the gateway's config write permission is refused and keeps the branch", "Combined › with the gateway's config write permission, Switch, Create Branch and Delete in the Branch popup act on the gateway repository" | designer — awaiting a run on a real Designer (until then only the unit test covers it) |
+| Designer Pull, Abort merge and Finish merge in Combined need the gateway's config write permission; Pull follows the policy's Sync — pull; Abort merge and Discard Changes follow Reset and undo and keep a backup ref as the page's do; a refusal shows the gateway's reason | designer | `test/regression/designer.js` "Combined › Pull without the gateway's config write permission is refused, saying so, and moves nothing", "Combined › Merge Conflicts › resolving a config file (outside the project) without the gateway's config write permission is refused and leaves it in conflict", "Combined › Merge Conflicts › Finish merge and Abort merge without the gateway's config write permission are refused, saying so, and leave the merge in progress", "Commit panel › Discard Changes (row menu) puts the file back, keeping a backup ref", "Commit panel › Discard Changes is refused with Reset and undo off in the Git policy, and changes nothing" | designer |
+| Designer branch switch, create and delete in Combined need the gateway's config write permission | designer | `test/regression/designer.js` "Combined › Branch popup › local Switch without the gateway's config write permission is refused, saying so, and moves nothing", "Combined › Branch popup › Create Branch without the gateway's config write permission is refused and creates nothing", "Combined › Branch popup › Delete without the gateway's config write permission is refused and keeps the branch", "Combined › with the gateway's config write permission, Switch, Create Branch and Delete in the Branch popup act on the gateway repository"; also `gateway/src/test/java/com/operametrix/ignition/git/GatewayWriteTest.java` | designer |
+| A loose file at a project's root is not imported as a resource; after a Designer branch switch and Abort merge in Combined it stays, and the Designer's next Pull goes through | designer | `test/regression/designer.js` "Combined › a README at the project root stays put through a Designer branch switch and Abort merge, and the next Designer Pull goes through"; also `gateway/src/test/java/com/operametrix/ignition/git/managers/LooseRootFileTest.java` | designer |
+| A refusal on a Designer RPC with no throws clause keeps the gateway's reason (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/RpcReasonsTest.java` | designer-unit |
 | POST /branch-prs-settings | gateway | `test/regression/suite.js` "Fetch reports a deleted checked-out branch as information; pull request state says why it is off" | regression |
 | POST /config-join | gateway | `test/regression/suite.js` "Delete versioning keeps the remote; a new repository joins the remote history" | regression |
 | POST /project-add-peek | gateway | `test/regression/suite.js` "read a repository: branches and a project name from its title" | regression |
@@ -683,7 +685,15 @@ definitions those phases would trip over. The three:
 |---|---|
 | unit | `./gradlew test` |
 | designer-unit | `./gradlew :designer:test -x :web-ui:build` |
-| regression | `test/regression/docker.sh` (or `test/regression/run.sh --local`) |
-| web | `test/regression/docker.sh --only web` (or `test/regression/run.sh --local --only web`) |
-| scheduled | `test/regression/run.sh --local --only scheduled` |
-| designer | `test/regression/run.sh --local --only designer` |
+| regression | `test/regression/run.sh gitreg --rig oci` |
+| web | `test/regression/run.sh gitweb --rig oci --only web` |
+| scheduled | `test/regression/run.sh gitsched --rig oci --only scheduled` |
+| designer | `test/regression/run.sh gitdes --rig oci --only designer` |
+
+These are the release run: from the repository root, on a clean tree, with the signed
+`build/GitIntegration-<version>.modl` that the release builds. On a rig `run.sh` installs only a signed
+file (the `rig modl` route: the file in `data/var/ignition/modl` and a `data/modules.json` entry with its
+`certFingerprint`, no `-Dignition.allowunsignedmodules`) and exits 2 if `build/` holds only the unsigned
+one. Each suite has its own rig name, so two of them never share or remove each other's gateway.
+Everyday runs without a signed file use `test/regression/docker.sh` (add `--only web` for the page),
+which builds and installs the unsigned module, or `test/regression/run.sh --local` with `--only <phase>`.

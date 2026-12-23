@@ -261,7 +261,12 @@ public class GitProjectManager {
     }
 
     public static boolean isAnIgnitionResource(String resource) {
-        return !resource.startsWith(".git")
+        // A resource always lives below a module folder. A loose file at the project root (a README,
+        // a .gitattributes) was grouped under its own name and imported as an empty folder resource
+        // of that name, which the Designer then held as an unsaved edit after the next reload, and
+        // which blocked its Pull and Checkout.
+        return resource.contains("/")
+                && !resource.startsWith(".git")
                 && !resource.startsWith("tags")
                 && !resource.startsWith("images")
                 && !resource.startsWith("themes")
