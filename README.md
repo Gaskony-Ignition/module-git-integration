@@ -146,6 +146,18 @@ delivery on top of upstream 2.1.0 ([CHANGELOG.md](CHANGELOG.md)).
 Install the signed `.modl` from the latest release through **Config → Modules →
 Install or Upgrade Module**, then restart the gateway.
 
+A release is two files, because the platform refuses a module built for a different major
+version of Ignition:
+
+| Gateway | File |
+|---|---|
+| Ignition 8.3 | `GitIntegration-<version>.modl` |
+| Ignition 2027 | `GitIntegration-<version>-ignition2027.modl` |
+
+Install the one that matches the gateway. The other is refused at install. The 2027 file has no
+importer for the pre-8.3 SimpleORM config (2027 no longer ships SimpleORM); a gateway coming
+from before 8.3 migrates on 8.3 first.
+
 - **Project versioning:** open a project, click **Configure** in the Designer's
   status bar, and either clone a remote or initialise locally. Commit from the
   **Commit** tab beside the Project Browser.
@@ -166,7 +178,9 @@ Remotes are HTTPS or SSH with TLS checked; private CAs and a production checklis
 [docs/MODES.md](docs/MODES.md) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 To build, copy `gradle.template.properties` to `gradle.properties`, fill in the keystore, and
-run `./gradlew build` for the signed `build/GitIntegration-<version>.modl`.
+run `./gradlew build` for the signed `build/GitIntegration-<version>.modl` (the 8.3 file), and
+`./gradlew build -Ptarget2027` for `build/GitIntegration-<version>-ignition2027.modl` (required
+Ignition version 2027.2.0, legacy importer left out). Run `rm -rf build/moduleContent` between the two.
 
 ## Licence
 

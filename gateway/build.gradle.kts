@@ -4,12 +4,12 @@ plugins {
 
 java {
     toolchain {
-        languageVersion.set(org.gradle.jvm.toolchain.JavaLanguageVersion.of(17))
+        languageVersion.set(org.gradle.jvm.toolchain.JavaLanguageVersion.of(rootProject.extra["jdk"] as Int))
     }
 }
 
 // The 2027 file (-Ptarget2027) has no SimpleORM: the legacy importer and its record classes are swapped
-// for a stub that does nothing (src/2027). The default 8.3 build compiles the real ones.
+// for a stub that does nothing, and the files that use an API 2027 changed are swapped for copies (src/2027). The default 8.3 build compiles the real ones.
 if (rootProject.extra["target2027"] == true) {
     sourceSets.main {
         java.exclude(
@@ -18,7 +18,12 @@ if (rootProject.extra["target2027"] == true) {
             "**/records/legacy/LegacyReposUsers.java",
             "**/records/legacy/LegacyRemoteCredentials.java",
             "**/records/legacy/LegacyUserSshKey.java",
-            "**/records/legacy/LegacyUserHttpsCredential.java"
+            "**/records/legacy/LegacyUserHttpsCredential.java",
+            // Replaced by src/2027 copies written against the 2027 SDK:
+            "**/git/RouteActor.java",
+            "**/automation/GitAudit.java",
+            "**/automation/ProjectProps.java",
+            "**/managers/GitTagManager.java"
         )
         java.srcDir("src/2027/java") // the stub sits outside its package path: the excludes above match by path
     }

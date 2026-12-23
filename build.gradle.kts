@@ -5,20 +5,23 @@ plugins {
     id("io.ia.sdk.modl") version("0.5.0")
 }
 
-// SDK jars to compile against (latest stable 8.3.x on IA Nexus).
-val sdk_version = "8.3.6"
+// -Ptarget2027 builds the Ignition 2027 file instead: required version 2027.2.0, named
+// GitIntegration-<ver>-ignition2027.modl, compiled against the 2027 SDK on Java 25, with the legacy SimpleORM config importer left out (2027
+// no longer ships simple-orm). The default build is the 8.3 file, unchanged. The platform refuses a
+// module whose required version is another major, so each file installs on its own version only.
+val target2027 = providers.gradleProperty("target2027").isPresent
+extra["target2027"] = target2027
+
+// SDK jars to compile against (latest stable 8.3.x on IA Nexus; 2027's SDK for the 2027 file).
+val sdk_version = if (target2027) "2027.2.0-beta1" else "8.3.6"
 extra["sdk_version"] = sdk_version
+// 2027 gateways run Java 25 and their jars are Java 25 class files, which javac 17 cannot read.
+extra["jdk"] = if (target2027) 25 else 17
 
 // Minimum gateway the module installs on. Decoupled from sdk_version: the migration
 // only uses APIs present since 8.3.0, so any 8.3.x gateway can load this module.
 val min_ignition_version = "8.3.0"
 
-// -Ptarget2027 builds the Ignition 2027 file instead: required version 2027.2.0, named
-// GitIntegration-<ver>-ignition2027.modl, with the legacy SimpleORM config importer left out (2027
-// no longer ships simple-orm). The default build is the 8.3 file, unchanged. The platform refuses a
-// module whose required version is another major, so each file installs on its own version only.
-val target2027 = providers.gradleProperty("target2027").isPresent
-extra["target2027"] = target2027
 val required_ignition_version = if (target2027) "2027.2.0" else min_ignition_version
 
 val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHH"))

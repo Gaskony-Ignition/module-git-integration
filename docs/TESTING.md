@@ -53,6 +53,21 @@ which `commission.js` trusts through the commissioning screen (Trust Unsigned Mo
 licence). `--only` and `--keep` pass through to `run.sh`. Mounting the Docker socket gives the runner
 root on the host: run it on a machine where that is acceptable, as for any Docker-in-Docker test.
 
+Two files, two versions: the default build is the 8.3 file and `-Ptarget2027` builds the 2027 file
+(`GitIntegration-<ver>-ignition2027.modl`, required version 2027.2.0, no SimpleORM importer). Each
+runs on its own gateway only: `IGNITION=<tag>` picks the gateway image (`gitreg-gateway:<tag>`; the
+default is 8.3.10), and `--modl` names the file.
+
+```bash
+./gradlew build -Punsigned                                   # 8.3 file
+rm -rf build/moduleContent && ./gradlew build -Punsigned -Ptarget2027   # 2027 file
+test/regression/docker.sh --modl build/GitIntegration-<ver>.unsigned.modl
+IGNITION=2027.2.0-beta4 test/regression/docker.sh --modl build/GitIntegration-<ver>-ignition2027.unsigned.modl
+```
+
+Give a run its own container with `GITREG_NAME=<name>`. A file installed on the other version is
+refused by the platform ("required Ignition version" does not match); the gateway log says so.
+
 With the rig tool and a signed build:
 
 ```bash

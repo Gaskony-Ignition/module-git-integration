@@ -10,7 +10,7 @@ plugins {
 // :gateway (Java 17) can depend on it whatever JVM runs Gradle.
 java {
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(17))
+        languageVersion.set(JavaLanguageVersion.of(rootProject.extra["jdk"] as Int))
     }
 }
 

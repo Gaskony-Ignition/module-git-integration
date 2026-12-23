@@ -754,7 +754,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
      * so the remote is untouched.
      */
     private Object handleMatchRemote(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             boolean confirm = body != null && body.has("confirm") && body.get("confirm").getAsBoolean();
@@ -823,7 +823,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** The Graph tab's Pull on a project's own repository; an audit row only when commits came in. */
     private Object handleProjectPull(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         String project = null;
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
@@ -862,7 +862,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** The Graph tab's Push on a project's own repository: the branch and its new tags, never forced. */
     private Object handleProjectPush(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         String project = null;
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
@@ -893,7 +893,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Pull for the gateway repository; an audit row only when commits came in. */
     private Object handleConfigPull(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             DataDirGitManager.PullResult r = DataDirGitManager.pullConfig(body != null && optBool(body, "resolve"));
@@ -936,7 +936,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Update from <branch>: merge origin/<branch> into the gateway repository's checked-out branch. */
     private Object handleConfigUpdateFrom(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             String source = optString(body, "branch");
@@ -1217,7 +1217,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Builds the practice project, or with {@code startOver} rebuilds it, then has the gateway load it. */
     private Object handlePracticeCreate(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             boolean startOver = optBool(body, "startOver");
@@ -1259,7 +1259,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Commits the resources ticked in the Graph tab's commit panel, as the signed-in user. */
     private Object handleCommitChanges(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         RefTarget t = null;
         List<String> paths = new ArrayList<>();
         try {
@@ -1327,7 +1327,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Revert (a new commit undoing one) or cherry-pick (one applied onto the checked-out branch). */
     private Object handleApplyCommit(RequestContext req, HttpServletResponse resp, boolean pick) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
@@ -1441,7 +1441,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Moves the checked-out branch to a commit: soft, mixed or hard (a hard one backed up first). */
     private Object handleReset(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.RESET_UNDO);
@@ -1476,7 +1476,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Throws away the ticked resources' uncommitted changes, kept first in a backup for Undo. */
     private Object handleDiscard(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.RESET_UNDO);
@@ -1534,7 +1534,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Undoes the last page action on the picked repository (one level). */
     private Object handleUndo(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.RESET_UNDO);
@@ -1573,7 +1573,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Stashes the picked repository's uncommitted changes (in Combined only the picked scope's). */
     private Object handleStash(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
@@ -1607,7 +1607,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Applies a stash entry ({@code sha}) to the picked repository; a pop drops it after. */
     private Object handleStashApply(RequestContext req, HttpServletResponse resp, boolean pop) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
@@ -1644,7 +1644,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Drops a stash entry ({@code sha}): its changes are gone. The Reset and undo policy field. */
     private Object handleStashDrop(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.RESET_UNDO);
@@ -1737,7 +1737,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Resolves files in conflict to ours, theirs or a merged text, and stages them. The Commits policy field. */
     private Object handleResolveConflict(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
@@ -1775,7 +1775,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** The merge commit, as the signed-in user, once nothing is in conflict; the gateway loads the result. */
     private Object handleMergeFinish(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
@@ -1806,7 +1806,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     /** Puts the repository back as it was before the merge, keeping its state in a backup ref. Reset and undo policy. */
     private Object handleMergeAbort(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             PolicyGate.check(PolicyGate.Action.RESET_UNDO);
@@ -1893,7 +1893,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     }
 
     private Object handleBranchPrsSettings(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             String provider = optString(body, "provider");
@@ -1920,7 +1920,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     }
 
     private Object handleConfigJoin(RequestContext req, HttpServletResponse resp) {
-        String who = webUser(req).orElse(req.getActor());
+        String who = webUser(req).orElse(RouteActor.of(req));
         try {
             String commit = DataDirGitManager.joinRemoteHistory(who);
             GitAudit.record(GitAudit.JOIN, who, null, DataDirGitManager.headAndBranch()[1], commit,
@@ -1943,7 +1943,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             GatewayScriptModule.RepoPeek p = scriptModule.peekRepository(optString(body, "url"),
-                    optString(body, "branch"), req.getActor(), optId(body, "sshKeyId"), optId(body, "httpsCredentialId"));
+                    optString(body, "branch"), RouteActor.of(req), optId(body, "sshKeyId"), optId(body, "httpsCredentialId"));
             JsonObject o = new JsonObject();
             JsonArray branches = new JsonArray();
             p.branches().forEach(branches::add);
@@ -1972,7 +1972,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             long ssh = optId(body, "sshKeyId");
             long https = optId(body, "httpsCredentialId");
             String[] r = scriptModule.addProjectFromRepository(name, optString(body, "url"),
-                    optString(body, "branch"), req.getActor(), ssh, https);
+                    optString(body, "branch"), RouteActor.of(req), ssh, https);
             if (ssh > 0 || https > 0) {
                 CredentialCheck.checkSoon(ssh > 0 ? "SSH" : "HTTPS", ssh > 0 ? ssh : https);
             }
@@ -1980,7 +1980,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 if (!body.has("branch") || optString(body, "branch") == null || optString(body, "branch").isBlank()) {
                     body.addProperty("branch", r[0]);
                 }
-                applyDelivery(body, name, delivery, req.getActor());
+                applyDelivery(body, name, delivery, RouteActor.of(req));
             }
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
@@ -2021,7 +2021,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 throw new IllegalArgumentException("There is no audit profile '" + profile + "' on this gateway.");
             }
             // Written to the profile in use before the change, so turning auditing off is on record.
-            GitAudit.record(GitAudit.AUDIT, webUser(req).orElse(req.getActor()), null, null, null,
+            GitAudit.record(GitAudit.AUDIT, webUser(req).orElse(RouteActor.of(req)), null, null, null,
                     enabled ? "audit profile " + (profile.isEmpty() ? "of the gateway" : profile) : "auditing off");
             com.operametrix.ignition.git.records.GitAuditRecord.save(
                     new com.operametrix.ignition.git.records.GitAuditRecord.Config(enabled, profile));
@@ -2129,7 +2129,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         try {
             DataDirGitManager.abortOpenMerge();
             String[] hb = DataDirGitManager.headAndBranch();
-            GitEvents.fire(GitEvent.of(GitEvent.PULL).config().user(webUser(req).orElse(req.getActor()))
+            GitEvents.fire(GitEvent.of(GitEvent.PULL).config().user(webUser(req).orElse(RouteActor.of(req)))
                     .branch(hb[1]).commit(hb[0]).message("Aborted the merge left open in the gateway repository")
                     .success());
             return ok();
@@ -2150,7 +2150,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                     ? RepoLocator.Layout.COMBINED : RepoLocator.Layout.SEPARATE, optBool(body, "restoreHistory"),
                     optBool(body, "archiveLeftovers"), webUser(req).orElse(null));
             JsonObject o = new JsonObject();
-            GitAudit.record(GitAudit.LAYOUT, webUser(req).orElse(req.getActor()), null,
+            GitAudit.record(GitAudit.LAYOUT, webUser(req).orElse(RouteActor.of(req)), null,
                     DataDirGitManager.headAndBranch()[1], DataDirGitManager.headAndBranch()[0],
                     "to " + layout + (optBool(body, "restoreHistory") ? ", project history restored" : ""));
             o.addProperty("ok", true);
@@ -2922,7 +2922,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         try {
             // Only the caller's own: credentials are per user, and another user's labels, hosts and
             // usernames are not theirs to see (nor to use: attaching one checks its owner).
-            String actor = req.getActor();
+            String actor = RouteActor.of(req);
             JsonArray arr = new JsonArray();
             for (GitUserSshKeyRecord key : GitUserSshKeyRecord.listEverywhere()) {
                 if (actor == null || !actor.equals(key.getIgnitionUser())) {
@@ -3037,7 +3037,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 if (rec == null) {
                     rec = new GitUserSshKeyRecord();
                 }
-                rec.setIgnitionUser(req.getActor());
+                rec.setIgnitionUser(RouteActor.of(req));
                 rec.setKeyName("Config repository (" + hostOf(uri) + ")");
                 if (reference) {
                     SecretConfig kept = keptReference(body, rec.hasSecret() ? rec.getSecret() : null, newHost, again);
@@ -3058,7 +3058,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 if (rec == null) {
                     rec = new GitUserHttpsCredentialRecord();
                 }
-                rec.setIgnitionUser(req.getActor());
+                rec.setIgnitionUser(RouteActor.of(req));
                 rec.setHostPattern(hostOf(uri));
                 String username = optString(body, "username");
                 rec.setUserName(username == null ? "" : username.trim());
@@ -3288,7 +3288,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             // With an id this edits that credential in place, so the projects using it stay linked
             // when its token is replaced. A blank inline secret keeps the stored one.
             long editId = optLong(body, "id");
-            String actor = req.getActor();
+            String actor = RouteActor.of(req);
             JsonObject o = new JsonObject();
             if ("SSH".equalsIgnoreCase(type)) {
                 String name = optString(body, "name");
@@ -3584,7 +3584,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                     DataDirGitManager.resyncOrigin();
                 }
                 DataDirGitManager.commitAllIfDirty("Override " + optString(body, "type") + " in " + mode);
-                GitAudit.record(GitAudit.OVERRIDE_CREATED, webUser(req).orElse(req.getActor()), null, null, null,
+                GitAudit.record(GitAudit.OVERRIDE_CREATED, webUser(req).orElse(RouteActor.of(req)), null, null, null,
                         recordLabel(body) + " in " + mode + " (copied from " + (from == null || from.isBlank()
                                 ? ModeStore.CORE : from) + ")");
             }
@@ -3691,7 +3691,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             GitPolicyRecord.save(saved);
             DataDirGitManager.commitAllIfDirty("Git policy changed");
             String in = queryParam(req, "saveTo");
-            GitAudit.record(GitAudit.POLICY, webUser(req).orElse(req.getActor()), null, null,
+            GitAudit.record(GitAudit.POLICY, webUser(req).orElse(RouteActor.of(req)), null, null,
                     DataDirGitManager.headAndBranch()[0],
                     "saved to " + (in == null || in.isBlank() ? "where it is defined" : in) + ": " + saved.summary());
             return ok();
@@ -3721,7 +3721,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
             DataDirGitManager.commitAllIfDirty("Remove " + type + " override"
                     + (mode != null ? " in " + mode : ""));
-            GitAudit.record(GitAudit.OVERRIDE_REMOVED, webUser(req).orElse(req.getActor()), null, null, null,
+            GitAudit.record(GitAudit.OVERRIDE_REMOVED, webUser(req).orElse(RouteActor.of(req)), null, null, null,
                     recordLabel(body) + (mode != null ? " in " + mode : ""));
             return ok();
         } catch (Exception e) {
@@ -3761,7 +3761,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 default -> recordLabel(body) + " in " + from;
             };
             GitAudit.record("remove".equals(action) ? GitAudit.OVERRIDE_REMOVED : GitAudit.OVERRIDE_CREATED,
-                    webUser(req).orElse(req.getActor()), null, null, null, detail);
+                    webUser(req).orElse(RouteActor.of(req)), null, null, null, detail);
             return ok();
         } catch (Exception e) {
             return error(resp, e);
@@ -3791,9 +3791,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             if (hash == null || hash.isEmpty()) {
                 throw new RuntimeException("Missing commit hash.");
             }
-            DataDirGitManager.restoreToCommit(hash, req.getActor());
+            DataDirGitManager.restoreToCommit(hash, RouteActor.of(req));
             String[] hb = DataDirGitManager.headAndBranch();
-            GitAudit.record(GitAudit.RESTORE, webUser(req).orElse(req.getActor()), null, hb[1], hash,
+            GitAudit.record(GitAudit.RESTORE, webUser(req).orElse(RouteActor.of(req)), null, hb[1], hash,
                     "config restored to this commit");
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
@@ -3824,7 +3824,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     private Object handleUpdateFromRemote(RequestContext req, HttpServletResponse resp) {
         try {
             String hash = DataDirGitManager.updateFromRemote();
-            GitAudit.record(GitAudit.RESTORE, webUser(req).orElse(req.getActor()), null,
+            GitAudit.record(GitAudit.RESTORE, webUser(req).orElse(RouteActor.of(req)), null,
                     DataDirGitManager.headAndBranch()[1], hash, "config updated from the remote");
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
@@ -4012,7 +4012,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             String type = optString(body, "type");
             long id = body.get("id").getAsLong();
-            String actor = req.getActor();
+            String actor = RouteActor.of(req);
             if ("SSH".equalsIgnoreCase(type)) {
                 GitUserSshKeyRecord record = GitUserSshKeyRecord.findByIdAndUser(id, actor);
                 if (record == null) {
@@ -4220,7 +4220,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 throw new RuntimeException("A project name is required.");
             }
             String url = optString(body, "url");
-            String actor = req.getActor();
+            String actor = RouteActor.of(req);
             // The drawer sends its delivery with the init, so leaving the page mid-save cannot
             // leave a linked project with Delivery Off. Checked first, so a bad value inits nothing.
             String delivery = body.has("delivery") ? checkDelivery(body) : null;
@@ -4273,7 +4273,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 remoteName = "origin";
             }
             // Always the signed-in user's own record, and only one of their own credentials.
-            String owner = req.getActor();
+            String owner = RouteActor.of(req);
             long sshKeyId = optLong(body, "sshKeyId");
             long httpsCredentialId = optLong(body, "httpsCredentialId");
             boolean ok = scriptModule.setRemoteCredentialRefImpl(
@@ -4302,7 +4302,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 throw new RuntimeException("A project and a remote URL are required.");
             }
             String remoteName = (name == null || name.isBlank()) ? "origin" : name.trim();
-            boolean ok = scriptModule.addRemote(project, remoteName, url.trim(), req.getActor());
+            boolean ok = scriptModule.addRemote(project, remoteName, url.trim(), RouteActor.of(req));
             JsonObject o = new JsonObject();
             o.addProperty("ok", ok);
             return o.toString();
@@ -4382,7 +4382,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
             String project = SafePaths.projectName(optString(body, "project"));
             String delivery = checkDelivery(body);
-            applyDelivery(body, project, delivery, req.getActor());
+            applyDelivery(body, project, delivery, RouteActor.of(req));
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
             o.addProperty("delivery", delivery);
@@ -4526,7 +4526,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                     cfg.setEnabled(body.get("enabled").getAsBoolean());
                 }
                 // Whoever configures the runner is the fallback credential owner for repo updates.
-                cfg.setIgnitionUser(req.getActor());
+                cfg.setIgnitionUser(RouteActor.of(req));
 
                 if (body.has("generateToken") && body.get("generateToken").getAsBoolean()) {
                     issued = cfg.generateToken();
