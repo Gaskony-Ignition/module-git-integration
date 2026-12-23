@@ -745,11 +745,6 @@ public class GitActionManager {
                 public void onRevertRequested(String commitHash, String shortHash, String message) {
                     handleRevertCommitAction(commitHash, shortHash, message);
                 }
-
-                @Override
-                public void onCheckoutRequested(String commitHash, String shortHash) {
-                    handleCheckoutCommitAction(commitHash, shortHash);
-                }
             };
         } catch (Exception e) {
             logger.error("Error showing commit detail popup", e);
@@ -816,7 +811,7 @@ public class GitActionManager {
             public void onAbortMerge() {
                 int confirm = JOptionPane.showConfirmDialog(this,
                         "Abort the merge? All changes from the pull will be discarded.",
-                        "Abort Merge", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+                        "Abort merge", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
                 if (confirm != JOptionPane.YES_OPTION || !GitBaseAction.noUnsavedChanges("Abort merge")) return;
 
                 new Thread(() -> {
@@ -843,7 +838,7 @@ public class GitActionManager {
 
             @Override
             public void onCompleteMerge() {
-                if (!GitBaseAction.noUnsavedChanges("Complete merge")) {
+                if (!GitBaseAction.noUnsavedChanges("Finish merge")) {
                     return;
                 }
                 new Thread(() -> {
@@ -857,7 +852,7 @@ public class GitActionManager {
                         logger.error("Error completing merge", e);
                         SwingUtilities.invokeLater(() ->
                                 JOptionPane.showMessageDialog(this,
-                                        "Failed to complete merge: " + e.getMessage(),
+                                        "Failed to finish the merge: " + e.getMessage(),
                                         "Error", JOptionPane.ERROR_MESSAGE));
                     } finally {
                         if (DesignerHook.instance != null) {
@@ -887,6 +882,12 @@ public class GitActionManager {
     }
 
     public static void wireCommitPanel(CommitPanel panel, String projectName, String userName) {
+        panel.setOnPullRequested(() -> showPullPopup(projectName, userName));
+
+        panel.setOnPushRequested(() -> showPushPopup(projectName, userName));
+
+        panel.setOnFetchRequested(() -> showFetchAction(projectName, userName));
+
         panel.setOnRefreshRequested(() -> {
             if (DesignerHook.instance != null) {
                 DesignerHook.instance.refreshCommitPanel();
@@ -902,29 +903,7 @@ public class GitActionManager {
 
         panel.setOnDiffRequested((resource, type) -> showDiffViewer(projectName, resource, type));
 
-        panel.setOnDiscardRequested(paths -> new Thread(() -> {
-            try {
-                if (!rpc.discardChanges(projectName, paths)) {
-                    // The gateway logged why; nothing was put back, so nothing is reloaded.
-                    SwingUtilities.invokeLater(() ->
-                            JOptionPane.showMessageDialog(context.getFrame(),
-                                    "Failed to discard changes. The gateway log has the reason.",
-                                    "Error", JOptionPane.ERROR_MESSAGE));
-                    return;
-                }
-                // Only the discarded resources' Designer edits go; the rest stay unsaved as they were.
-                SwingUtilities.invokeLater(() -> pullProjectFromGateway(new java.util.HashSet<>(paths)));
-                if (DesignerHook.instance != null) {
-                    DesignerHook.instance.refreshCommitPanel();
-                }
-            } catch (Exception e) {
-                logger.error("Error discarding changes", e);
-                SwingUtilities.invokeLater(() ->
-                        JOptionPane.showMessageDialog(context.getFrame(),
-                                "Failed to discard changes: " + e.getMessage(),
-                                "Error", JOptionPane.ERROR_MESSAGE));
-            }
-        }).start());
+        panel.setOnDiscardRequested(GitBaseAction::handleDiscardAction);
 
         panel.setOnCommitRequested((changes, message, amend) -> new Thread(() -> {
             boolean ok = false;
@@ -960,12 +939,6 @@ public class GitActionManager {
     }
 
     public static void wireHistoryPanel(HistoryPanel panel, String projectName, String userName) {
-        panel.setOnPushRequested(() -> showPushPopup(projectName, userName));
-
-        panel.setOnFetchRequested(() -> showFetchAction(projectName, userName));
-
-        panel.setOnPullRequested(() -> showPullPopup(projectName, userName));
-
         panel.setOnRefreshRequested(() -> {
             if (DesignerHook.instance != null) {
                 DesignerHook.instance.refreshHistoryPanel();
@@ -978,9 +951,6 @@ public class GitActionManager {
 
         panel.setOnRevertRequested(node ->
                 handleRevertCommitAction(node.hash, node.shortHash, node.message));
-
-        panel.setOnCheckoutRequested(node ->
-                handleCheckoutCommitAction(node.hash, node.shortHash));
 
         panel.setOnLoadMore(() -> {
             // Read on the EDT, where the rows change, not on the worker.

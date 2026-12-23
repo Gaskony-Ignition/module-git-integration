@@ -1,6 +1,7 @@
 package com.operametrix.ignition.git;
 
 import com.operametrix.ignition.git.components.SelectAllHeader;
+import com.operametrix.ignition.git.utils.IconUtils;
 import com.inductiveautomation.ignition.client.icons.VectorIcons;
 import com.inductiveautomation.ignition.common.Dataset;
 
@@ -25,6 +26,9 @@ public class CommitPanel extends JPanel {
     private final JLabel changesCountLabel;
 
     private Runnable onRefreshRequested;
+    private Runnable onPullRequested;
+    private Runnable onPushRequested;
+    private Runnable onFetchRequested;
     private Runnable onSnapshotTagsRequested;
     private Runnable onSnapshotThemesRequested;
     private Runnable onSnapshotImagesRequested;
@@ -44,6 +48,26 @@ public class CommitPanel extends JPanel {
     public CommitPanel() {
         setLayout(new BorderLayout(0, 4));
         setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+
+        // Pull, Push and Fetch as labelled buttons, here beside Commit: someone new to git should
+        // not have to know which unlabelled icon on another tab sends their work.
+        JPanel syncRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        syncRow.add(createSyncButton("Pull", "ic_pull.svg",
+                "Bring in the remote's new commits and load them into this project",
+                () -> { if (onPullRequested != null) onPullRequested.run(); }));
+        JButton pushButton = createSyncButton("Push", "ic_push.svg",
+                "Send this branch's commits to the remote",
+                () -> { if (onPushRequested != null) onPushRequested.run(); });
+        syncRow.add(pushButton);
+        syncRow.add(createSyncButton("Fetch", "ic_fetch.svg",
+                "Look at what the remote has, without changing any file here",
+                () -> { if (onFetchRequested != null) onFetchRequested.run(); }));
+        // Disabled with the reason, not hidden, when the gateway's Git policy turns pushing off.
+        PolicyRefusals.onChange(() -> {
+            pushButton.setText(PolicyRefusals.label("Push", "PUSH"));
+            pushButton.setEnabled(PolicyRefusals.reason("PUSH") == null);
+        });
+        add(syncRow, BorderLayout.NORTH);
 
         // Center: commit section + changes table
         JPanel centerPanel = new JPanel(new BorderLayout(0, 4));
@@ -206,23 +230,7 @@ public class CommitPanel extends JPanel {
                 menu.add(viewDiff);
                 menu.addSeparator();
 
-                JMenuItem discard = new JMenuItem("Discard Changes");
-                discard.setForeground(new Color(0xCC0000));
-                discard.addActionListener(a -> {
-                    int confirm = JOptionPane.showConfirmDialog(
-                            CommitPanel.this,
-                            "Discard changes to '" + resource + "'?\nThis cannot be undone.",
-                            "Discard Changes",
-                            JOptionPane.YES_NO_OPTION,
-                            JOptionPane.WARNING_MESSAGE
-                    );
-                    if (confirm == JOptionPane.YES_OPTION && onDiscardRequested != null) {
-                        List<String> paths = new ArrayList<>();
-                        paths.add(resource);
-                        onDiscardRequested.accept(paths);
-                    }
-                });
-                menu.add(discard);
+                menu.add(discardItem(resource));
 
                 menu.show(changesTable, e.getX(), e.getY());
             }
@@ -234,6 +242,32 @@ public class CommitPanel extends JPanel {
         centerPanel.add(tableSection, BorderLayout.CENTER);
 
         add(centerPanel, BorderLayout.CENTER);
+    }
+
+    /**
+     * The row menu's Discard Changes. The gateway keeps what it throws away in a backup first, so
+     * the confirmation says so instead of "cannot be undone"; the policy's Reset and undo governs it.
+     */
+    JMenuItem discardItem(String resource) {
+        JMenuItem discard = new JMenuItem(PolicyRefusals.label("Discard Changes", "RESET_UNDO"));
+        discard.setEnabled(PolicyRefusals.reason("RESET_UNDO") == null);
+        discard.setForeground(new Color(0xCC0000));
+        discard.addActionListener(a -> {
+            int confirm = JOptionPane.showConfirmDialog(
+                    CommitPanel.this,
+                    "Discard your changes to '" + resource + "'?\n\nThe gateway keeps them in a backup for 7 days,"
+                            + "\nand Undo, offered next, puts them back.",
+                    "Discard Changes",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE
+            );
+            if (confirm == JOptionPane.YES_OPTION && onDiscardRequested != null) {
+                List<String> paths = new ArrayList<>();
+                paths.add(resource);
+                onDiscardRequested.accept(paths);
+            }
+        });
+        return discard;
     }
 
     private List<String> getSelectedResources() {
@@ -321,6 +355,26 @@ public class CommitPanel extends JPanel {
 
     public void setOnSnapshotImagesRequested(Runnable r) {
         this.onSnapshotImagesRequested = r;
+    }
+
+    public void setOnPullRequested(Runnable r) {
+        this.onPullRequested = r;
+    }
+
+    public void setOnPushRequested(Runnable r) {
+        this.onPushRequested = r;
+    }
+
+    public void setOnFetchRequested(Runnable r) {
+        this.onFetchRequested = r;
+    }
+
+    private static JButton createSyncButton(String label, String icon, String tooltip, Runnable action) {
+        JButton b = new JButton(label, IconUtils.getIcon("/com/operametrix/ignition/git/icons/" + icon));
+        b.setToolTipText(tooltip);
+        b.setFocusPainted(false);
+        b.addActionListener(e -> action.run());
+        return b;
     }
 
     private JButton createHeaderIconButton(Icon icon, String tooltip, Runnable action) {

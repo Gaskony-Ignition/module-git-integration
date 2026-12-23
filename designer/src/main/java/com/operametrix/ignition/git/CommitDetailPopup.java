@@ -144,14 +144,9 @@ public class CommitDetailPopup extends JDialog {
         JScrollPane scrollPane = new JScrollPane(table);
         main.add(scrollPane, BorderLayout.CENTER);
 
-        // Bottom: checkout + revert buttons
+        // Bottom: Revert Commit. No Checkout: it detached the repository from its branch.
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 5));
         // Disabled with the reason when the gateway's Git policy refuses it.
-        JButton checkoutBtn = new JButton(PolicyRefusals.label("Checkout", "BRANCH_SWITCH"));
-        checkoutBtn.setEnabled(PolicyRefusals.reason("BRANCH_SWITCH") == null);
-        checkoutBtn.setMnemonic(KeyEvent.VK_C);
-        checkoutBtn.addActionListener(e -> onCheckoutRequested(commitHash, shortHash));
-        buttonPanel.add(checkoutBtn);
         JButton revertBtn = new JButton(PolicyRefusals.label("Revert Commit", "DESIGNER_COMMIT"));
         revertBtn.setEnabled(PolicyRefusals.reason("DESIGNER_COMMIT") == null);
         revertBtn.setMnemonic(KeyEvent.VK_R);
@@ -170,8 +165,5 @@ public class CommitDetailPopup extends JDialog {
     }
 
     public void onRevertRequested(String commitHash, String shortHash, String message) {
-    }
-
-    public void onCheckoutRequested(String commitHash, String shortHash) {
     }
 }

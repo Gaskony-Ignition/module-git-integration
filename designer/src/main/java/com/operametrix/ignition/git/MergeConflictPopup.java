@@ -22,8 +22,8 @@ import java.util.Map;
 
 /**
  * Popup shown when a pull results in merge conflicts. Lists conflicting files
- * with per-file "Accept Ours" / "Accept Theirs" resolution and global actions
- * (accept all ours, accept all theirs, abort merge, complete merge).
+ * with per-file "Take ours" / "Take theirs" resolution and global actions
+ * (take ours for all, take theirs for all, abort merge, finish merge).
  * <p>
  * Follows the {@link CommitDetailPopup} pattern: extends JDialog, BorderLayout,
  * empty callback methods overridden by {@link com.operametrix.ignition.git.managers.GitActionManager}.
@@ -33,8 +33,8 @@ public class MergeConflictPopup extends JDialog {
     private final Logger logger = LoggerFactory.getLogger(getClass());
 
     private static final String STATUS_UNRESOLVED = "Unresolved";
-    private static final String STATUS_OURS = "Accepted Ours";
-    private static final String STATUS_THEIRS = "Accepted Theirs";
+    private static final String STATUS_OURS = "Took ours";
+    private static final String STATUS_THEIRS = "Took theirs";
 
     private final Map<String, String> resolutionState = new LinkedHashMap<>();
     private DefaultTableModel tableModel;
@@ -161,7 +161,7 @@ public class MergeConflictPopup extends JDialog {
         });
         perFileRow.add(viewDiffBtn);
 
-        JButton acceptOursBtn = new JButton("Accept Ours");
+        JButton acceptOursBtn = new JButton("Take ours");
         acceptOursBtn.setMnemonic(KeyEvent.VK_O);
         acceptOursBtn.addActionListener(e -> {
             int row = table.getSelectedRow();
@@ -171,7 +171,7 @@ public class MergeConflictPopup extends JDialog {
         });
         perFileRow.add(acceptOursBtn);
 
-        JButton acceptTheirsBtn = new JButton("Accept Theirs");
+        JButton acceptTheirsBtn = new JButton("Take theirs");
         acceptTheirsBtn.setMnemonic(KeyEvent.VK_H);
         acceptTheirsBtn.addActionListener(e -> {
             int row = table.getSelectedRow();
@@ -185,25 +185,25 @@ public class MergeConflictPopup extends JDialog {
         // Row 2: global actions
         JPanel globalRow = new JPanel(new BorderLayout());
         JPanel leftGlobal = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 3));
-        JButton allOursBtn = new JButton("Accept All Ours");
+        JButton allOursBtn = new JButton("Take ours for all");
         allOursBtn.setMnemonic(KeyEvent.VK_L);
         allOursBtn.addActionListener(e -> onResolveAllConflicts("OURS"));
         leftGlobal.add(allOursBtn);
 
-        JButton allTheirsBtn = new JButton("Accept All Theirs");
+        JButton allTheirsBtn = new JButton("Take theirs for all");
         allTheirsBtn.setMnemonic(KeyEvent.VK_I);
         allTheirsBtn.addActionListener(e -> onResolveAllConflicts("THEIRS"));
         leftGlobal.add(allTheirsBtn);
         globalRow.add(leftGlobal, BorderLayout.WEST);
 
         JPanel rightGlobal = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 3));
-        JButton abortBtn = new JButton("Abort Merge");
+        JButton abortBtn = new JButton("Abort merge");
         abortBtn.setMnemonic(KeyEvent.VK_A);
         abortBtn.addActionListener(e -> onAbortMerge());
         rightGlobal.add(abortBtn);
 
-        completeMergeBtn = new JButton("Complete Merge");
-        completeMergeBtn.setMnemonic(KeyEvent.VK_C);
+        completeMergeBtn = new JButton("Finish merge");
+        completeMergeBtn.setMnemonic(KeyEvent.VK_F);
         completeMergeBtn.setEnabled(false);
         completeMergeBtn.addActionListener(e -> onCompleteMerge());
         rightGlobal.add(completeMergeBtn);

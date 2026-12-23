@@ -162,6 +162,72 @@ class CommitPanelTest {
         assertThat(Edt.call(() -> Swing.one(panel, JTable.class).getRowCount())).isZero();
     }
 
+    @Test
+    void pullPushAndFetchAreLabelledButtonsThatEachRunTheirAction() {
+        List<String> ran = new ArrayList<>();
+        panel.setOnPullRequested(() -> ran.add("pull"));
+        panel.setOnPushRequested(() -> ran.add("push"));
+        panel.setOnFetchRequested(() -> ran.add("fetch"));
+        for (String name : List.of("Pull", "Push", "Fetch")) {
+            AbstractButton b = Edt.call(() -> Swing.button(panel, name));
+            assertThat(Edt.call(b::getText)).as("labelled, not an icon alone").isEqualTo(name);
+            assertThat(Edt.call(b::isEnabled)).isTrue();
+            click(b);
+        }
+        assertThat(ran).containsExactly("pull", "push", "fetch");
+    }
+
+    @Test
+    void thePolicyDisablesPushWithTheReasonAndLeavesPullAndFetch() {
+        refuse("PUSH\toff in deployment mode Prod");
+        AbstractButton push = Edt.call(() -> Swing.button(panel, "Push"));
+        assertThat(Edt.call(push::isEnabled)).isFalse();
+        assertThat(Edt.call(push::getText)).isEqualTo("Push (off in deployment mode Prod)");
+        assertThat(Edt.call(() -> Swing.button(panel, "Pull").isEnabled())).isTrue();
+        assertThat(Edt.call(() -> Swing.button(panel, "Fetch").isEnabled())).isTrue();
+        refuse();
+        assertThat(Edt.call(push::isEnabled)).isTrue();
+        assertThat(Edt.call(push::getText)).isEqualTo("Push");
+    }
+
+    @Test
+    void aPanelBuiltAfterThePolicyIsKnownStartsWithPushDisabled() {
+        refuse("PUSH\toff in deployment mode Prod");
+        CommitPanel later = Edt.call(CommitPanel::new);
+        assertThat(Edt.call(() -> Swing.button(later, "Push").isEnabled())).isFalse();
+    }
+
+    @Test
+    void discardSaysWhatIsKeptAndForHowLongThenSendsTheResource() {
+        List<List<String>> sent = new ArrayList<>();
+        panel.setOnDiscardRequested(sent::add);
+        fx.confirm.set(javax.swing.JOptionPane.YES_OPTION);
+        Edt.run(() -> panel.discardItem("views/A").doClick());
+        assertThat(sent).containsExactly(List.of("views/A"));
+        assertThat(fx.dialogsSaying("The gateway keeps them in a backup for 7 days")).hasSize(1);
+        assertThat(fx.dialogsSaying("Undo, offered next, puts them back")).hasSize(1);
+        assertThat(fx.dialogsSaying("cannot be undone")).isEmpty();
+    }
+
+    @Test
+    void aDeclinedDiscardSendsNothing() {
+        List<List<String>> sent = new ArrayList<>();
+        panel.setOnDiscardRequested(sent::add);
+        fx.confirm.set(javax.swing.JOptionPane.NO_OPTION);
+        Edt.run(() -> panel.discardItem("views/A").doClick());
+        assertThat(sent).isEmpty();
+    }
+
+    @Test
+    void thePolicysResetAndUndoDisablesDiscardWithTheReason() {
+        refuse("RESET_UNDO\toff in deployment mode Prod");
+        javax.swing.JMenuItem item = Edt.call(() -> panel.discardItem("views/A"));
+        assertThat(item.getText()).isEqualTo("Discard Changes (off in deployment mode Prod)");
+        assertThat(item.isEnabled()).isFalse();
+        refuse();
+        assertThat(Edt.call(() -> panel.discardItem("views/A").isEnabled())).isTrue();
+    }
+
     private JLabel changesLabel() {
         for (JLabel l : Swing.all(panel, JLabel.class)) {
             if (l.getText() != null && l.getText().contains("Changes")) {

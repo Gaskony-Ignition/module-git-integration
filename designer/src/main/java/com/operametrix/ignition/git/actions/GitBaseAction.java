@@ -400,17 +400,17 @@ public class GitBaseAction {
     }
 
     public static void handleCheckoutAction(String branchName) {
-        if (refusedBranchChange("Checkout Branch") || offerOpenMerge() || !noUnsavedChanges("Checkout")) {
+        if (refusedBranchChange("Switch branch") || offerOpenMerge() || !noUnsavedChanges("Switch")) {
             return;
         }
         if (gatewayWide()) {
             int choice = JOptionPane.showConfirmDialog(context.getFrame(),
                     // Line breaks of our own: a JOptionPane never wraps, and one line was 1468 px wide.
-                    "Check out " + branchName + "?\n\nThis gateway keeps every project and its config in one"
+                    "Switch to " + branchName + "?\n\nThis gateway keeps every project and its config in one"
                             + " repository,\nso this switches the gateway config and every project on it,"
                             + " not only this one.\nIt is refused while anything in that repository is"
                             + " uncommitted:\ncommit or discard this project's changes first.",
-                    "Checkout Branch", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+                    "Switch branch", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
             if (choice != JOptionPane.YES_OPTION) {
                 return;
             }
@@ -418,7 +418,7 @@ public class GitBaseAction {
         try {
             closeAllEditorTabs();
             beginLocalSwitch();
-            offEdt("Checking out " + branchName, () -> rpc.checkoutBranch(projectName, branchName));
+            offEdt("Switching to " + branchName, () -> rpc.checkoutBranch(projectName, branchName));
             pullProjectFromGateway();
         } catch (Exception ex) {
             ErrorUtil.showError(ex);
@@ -577,7 +577,7 @@ public class GitBaseAction {
 
     /**
      * A merge an earlier pull left open (the Designer was closed while it was in conflict) blocks
-     * every later pull and checkout. When there is one, offer its conflict dialog, where it is
+     * every later pull and branch switch. When there is one, offer its conflict dialog, where it is
      * completed or aborted, and return true.
      */
     public static boolean offerOpenMerge() {
@@ -592,7 +592,7 @@ public class GitBaseAction {
         }
         int c = JOptionPane.showConfirmDialog(context.getFrame(),
                 "A merge from an earlier pull is still open, with " + files.size() + " file(s) in conflict."
-                        + "\nNothing can be pulled or checked out until it is completed or aborted."
+                        + "\nNothing can be pulled and no branch switched until it is finished or aborted."
                         + "\n\nOpen it now?",
                 "Merge in progress", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
         if (c == JOptionPane.YES_OPTION) {
@@ -772,41 +772,6 @@ public class GitBaseAction {
         }
     }
 
-    public static void handleCheckoutCommitAction(String commitHash, String shortHash) {
-        if (refusedBranchChange("Checkout Commit") || offerOpenMerge() || !noUnsavedChanges("Checkout")) {
-            return;
-        }
-        int choice = JOptionPane.showConfirmDialog(context.getFrame(),
-                "Check out commit " + shortHash + "?\n\n"
-                        + "This will put the repository in 'detached HEAD' state.\n"
-                        + "Any new commits will not belong to a branch.\n"
-                        + "To keep changes, create a new branch first."
-                        + (gatewayWide()
-                                ? "\n\nThis gateway keeps every project and its config in one repository,"
-                                + "\nso this switches the gateway config and every project on it.\nIt is"
-                                + " refused while anything in that repository is uncommitted."
-                                : ""),
-                "Checkout Commit", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-
-        if (choice != JOptionPane.YES_OPTION) return;
-
-        try {
-            closeAllEditorTabs();
-            beginLocalSwitch();
-            offEdt("Checking out " + shortHash, () -> rpc.checkoutCommit(projectName, commitHash));
-            pullProjectFromGateway();
-        } catch (Exception ex) {
-            ErrorUtil.showError(ex);
-        } finally {
-            endLocalSwitch();
-            if (instance != null) {
-                instance.refreshBranchLabel();
-                instance.refreshCommitPanel();
-                instance.refreshHistoryPanel();
-            }
-        }
-    }
-
     public static void handleFetchAction(String remoteName) {
         InitProgressDialog progress = new InitProgressDialog(context.getFrame(), "Fetching");
         new SwingWorker<Void, Void>() {
@@ -845,6 +810,56 @@ public class GitBaseAction {
             }
         }.execute();
         progress.setVisible(true);
+    }
+
+    /**
+     * Discards the resources' uncommitted changes as the Versioning page does: the gateway keeps
+     * them in a backup for 7 days first, so the outcome offers Undo, which puts them back from it.
+     * Call on the EDT.
+     */
+    public static void handleDiscardAction(List<String> paths) {
+        java.awt.Frame frame = context.getFrame();
+        // Only the discarded resources' Designer edits go; the rest stay unsaved as they were.
+        java.util.Set<String> only = new java.util.HashSet<>(paths);
+        List<String> done;
+        try {
+            done = offEdt("Discarding", () -> rpc.discardChanges(projectName, paths));
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(frame, "Failed to discard changes: " + ex.getMessage(),
+                    "Discard Changes", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        pullProjectFromGateway(only);
+        refreshAfterDiscard();
+        String message = done.get(0);
+        String undoId = done.size() > 1 ? done.get(1) : "";
+        if (undoId.isEmpty() || PolicyRefusals.reason("RESET_UNDO") != null) {
+            JOptionPane.showMessageDialog(frame, message, "Discard Changes", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        Object[] options = {"Undo", "OK"};
+        int choice = JOptionPane.showOptionDialog(frame, message, "Discard Changes", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.INFORMATION_MESSAGE, null, options, options[1]);
+        if (choice != 0) {
+            return;
+        }
+        String undone;
+        try {
+            undone = offEdt("Undoing the discard", () -> rpc.undoDiscard(projectName, undoId));
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(frame, "Could not undo the discard: " + ex.getMessage(), "Undo",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        pullProjectFromGateway(only);
+        refreshAfterDiscard();
+        JOptionPane.showMessageDialog(frame, undone, "Undo", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private static void refreshAfterDiscard() {
+        if (instance != null) {
+            instance.refreshCommitPanel();
+        }
     }
 
     public static void handleRevertCommitAction(String commitHash, String shortHash, String message) {

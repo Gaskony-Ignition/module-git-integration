@@ -6,6 +6,7 @@ import com.operametrix.ignition.git.DesignerHook;
 import com.operametrix.ignition.git.DiffViewerPopup;
 import com.operametrix.ignition.git.Edt;
 import com.operametrix.ignition.git.HistoryPanel;
+import com.operametrix.ignition.git.PullPopup;
 import com.operametrix.ignition.git.StartedHook;
 import com.inductiveautomation.ignition.common.Dataset;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
@@ -108,35 +109,69 @@ class GitActionManagerTest {
     // ---------------------------------------------------------------- discard
 
     @Test
-    void discardTheGatewayRefusesIsReportedAndNothingIsReloaded() {
-        doReturn(false).when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
-        Edt.run(() -> discardHandler().accept(List.of("views/A")));
-        Edt.await("the error", () -> !fx.dialogs.isEmpty());
-        assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showMessageDialog",
-                "Failed to discard changes. The gateway log has the reason."));
-        verify(fx.frame, never()).updateProject();
-    }
-
-    @Test
-    void discardThatThrowsIsReported() {
-        doThrow(new RuntimeException("locked")).when(fx.rpc).discardChanges(anyString(), any());
-        Edt.run(() -> discardHandler().accept(List.of("views/A")));
-        Edt.await("the error", () -> !fx.dialogsSaying("Failed to discard changes: locked").isEmpty());
-        verify(fx.frame, never()).updateProject();
-    }
-
-    @Test
-    void discardDropsOnlyThatResourcesDesignerEditsAndReloads() {
+    void discardKeepsOnlyThatResourcesDesignerEditsReloadsAndOffersUndo() throws Exception {
         ResourcePath a = DesignerFixture.path("views/A");
         ResourcePath b = DesignerFixture.path("views/B");
         fx.unsaved(a);
         fx.unsaved(b);
-        doReturn(true).when(fx.rpc).discardChanges(PROJECT, List.of(a.toString()));
+        doReturn(List.of("Discarded 1 resource(s); Undo puts them back", "id1"))
+                .when(fx.rpc).discardChanges(PROJECT, List.of(a.toString()));
+        fx.option.set(1);
         Edt.run(() -> discardHandler().accept(List.of(a.toString())));
-        verify(fx.frame, timeout(10_000)).updateProject();
+        verify(fx.frame).updateProject();
         verify(fx.project).discardChanges(a);
         verify(fx.project, never()).discardChanges(b);
-        verify(hook, timeout(10_000)).refreshCommitPanel();
+        verify(hook).refreshCommitPanel();
+        // The gateway's own words, the same the Versioning page shows, with Undo beside OK.
+        assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showOptionDialog",
+                "Discarded 1 resource(s); Undo puts them back"));
+        verify(fx.rpc, never()).undoDiscard(anyString(), anyString());
+    }
+
+    @Test
+    void undoAfterADiscardPutsItBackThroughTheGatewayAndReloadsAgain() throws Exception {
+        doReturn(List.of("Discarded 1 resource(s); Undo puts them back", "id1"))
+                .when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
+        doReturn("Undid the discard").when(fx.rpc).undoDiscard(PROJECT, "id1");
+        fx.option.set(0);
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        verify(fx.rpc).undoDiscard(PROJECT, "id1");
+        verify(fx.frame, org.mockito.Mockito.times(2)).updateProject();
+        verify(hook, org.mockito.Mockito.times(2)).refreshCommitPanel();
+        assertThat(fx.dialogs).containsExactly(
+                new DesignerFixture.Shown("showOptionDialog", "Discarded 1 resource(s); Undo puts them back"),
+                new DesignerFixture.Shown("showMessageDialog", "Undid the discard"));
+    }
+
+    @Test
+    void anUndoTheGatewayRefusesSaysWhyAndReloadsNothingMore() throws Exception {
+        doReturn(List.of("Discarded 1 resource(s); Undo puts them back", "id1"))
+                .when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
+        doThrow(new Exception("The discard can no longer be undone: something else was done"))
+                .when(fx.rpc).undoDiscard(PROJECT, "id1");
+        fx.option.set(0);
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        assertThat(fx.dialogsSaying("Could not undo the discard: The discard can no longer be undone")).hasSize(1);
+        verify(fx.frame).updateProject();
+    }
+
+    @Test
+    void aDiscardWithNoUndoRecordedOnlySaysWhereItIsKept() throws Exception {
+        doReturn(List.of("Discarded 1 resource(s); they are kept in refs/gitcfg/backup/x-discard", ""))
+                .when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showMessageDialog",
+                "Discarded 1 resource(s); they are kept in refs/gitcfg/backup/x-discard"));
+        verify(fx.rpc, never()).undoDiscard(anyString(), anyString());
+    }
+
+    @Test
+    void discardThatThrowsIsReported() throws Exception {
+        doThrow(new RuntimeException("Reset, discard and undo are off in deployment mode Prod"))
+                .when(fx.rpc).discardChanges(anyString(), any());
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        assertThat(fx.dialogsSaying("Failed to discard changes: Reset, discard and undo are off")).hasSize(1);
+        verify(fx.frame, never()).updateProject();
     }
 
     // ---------------------------------------------------------------- snapshots
@@ -189,26 +224,48 @@ class GitActionManagerTest {
     }
 
     @Test
-    void pushWithOneRemotePushesToItWithoutAPopup() throws Exception {
+    void pushFromTheCommitPanelWithOneRemotePushesToItWithoutAPopup() throws Exception {
         doReturn(ds(new String[] {"name", "url"}, new Object[] {"upstream", "https://example.com/r.git"}))
                 .when(fx.rpc).listRemotes(PROJECT);
         doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
         ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
-        verify(historyPanel).setOnPushRequested(c.capture());
+        verify(commitPanel).setOnPushRequested(c.capture());
         Edt.run(() -> c.getValue().run());
         verify(hook, timeout(10_000)).refreshHistoryPanel();
         verify(fx.rpc).push(PROJECT, USER, "upstream", false, false, false);
     }
 
     @Test
-    void fetchWhenRemotesCannotBeReadFallsBackToOrigin() throws Exception {
+    void fetchFromTheCommitPanelWhenRemotesCannotBeReadFallsBackToOrigin() throws Exception {
         doThrow(new Exception("down")).when(fx.rpc).listRemotes(PROJECT);
         doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
         ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
-        verify(historyPanel).setOnFetchRequested(c.capture());
+        verify(commitPanel).setOnFetchRequested(c.capture());
         Edt.run(() -> c.getValue().run());
         verify(hook, timeout(10_000)).refreshHistoryPanel();
         verify(fx.rpc).fetch(PROJECT, USER, "origin");
+    }
+
+    @Test
+    void pullFromTheCommitPanelOpensThePullPopupWithTheRemotes() throws Exception {
+        doReturn(ds(new String[] {"name", "url"}, new Object[] {"origin", "https://example.com/r.git"},
+                new Object[] {"prod", "https://example.com/p.git"})).when(fx.rpc).listRemotes(PROJECT);
+        // The popup already open (a JDialog cannot be built headless): Pull shows it again, refilled.
+        PullPopup popup = mock(PullPopup.class);
+        java.lang.reflect.Field f = GitActionManager.class.getDeclaredField("pullPopup");
+        f.setAccessible(true);
+        f.set(null, popup);
+        try {
+            ArgumentCaptor<Runnable> c = ArgumentCaptor.forClass(Runnable.class);
+            verify(commitPanel).setOnPullRequested(c.capture());
+            Edt.run(() -> c.getValue().run());
+            verify(popup).setRemotes(List.of("origin", "prod"));
+            verify(popup).resetCheckboxes();
+            verify(popup).setVisible(true);
+            assertThat(fx.calls("pull")).as("nothing pulled before Pull in the popup").isZero();
+        } finally {
+            f.set(null, null);
+        }
     }
 
     // ---------------------------------------------------------------- diffs and remotes

@@ -184,7 +184,7 @@ public class BranchPopup extends JDialog {
                 JPopupMenu menu = new JPopupMenu();
 
                 String policy = PolicyRefusals.reason("BRANCH_SWITCH");
-                JMenuItem checkoutItem = new JMenuItem(PolicyRefusals.label("Checkout", "BRANCH_SWITCH"));
+                JMenuItem checkoutItem = new JMenuItem(PolicyRefusals.label("Switch", "BRANCH_SWITCH"));
                 checkoutItem.setEnabled(!branch.equals(currentBranch) && policy == null);
                 checkoutItem.addActionListener(a -> onCheckoutBranch(branch));
                 menu.add(checkoutItem);
@@ -249,7 +249,7 @@ public class BranchPopup extends JDialog {
                 if (branch == null) return;
 
                 JPopupMenu menu = new JPopupMenu();
-                JMenuItem checkoutItem = new JMenuItem(PolicyRefusals.label("Checkout", "BRANCH_SWITCH"));
+                JMenuItem checkoutItem = new JMenuItem(PolicyRefusals.label("Switch", "BRANCH_SWITCH"));
                 checkoutItem.setEnabled(!branch.equals(currentBranch) && PolicyRefusals.reason("BRANCH_SWITCH") == null);
                 checkoutItem.addActionListener(a -> onCheckoutBranch(branch));
                 menu.add(checkoutItem);

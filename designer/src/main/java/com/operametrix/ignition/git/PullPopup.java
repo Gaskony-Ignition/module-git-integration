@@ -17,7 +17,7 @@ public class PullPopup extends JDialog {
 
     public PullPopup(Component parent) {
         super(SwingUtilities.getWindowAncestor(parent));
-        setTitle("Pull Settings");
+        setTitle("Pull");
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         setContentPane(buildUI());
 
@@ -77,7 +77,7 @@ public class PullPopup extends JDialog {
         cancelBtn.setMnemonic(KeyEvent.VK_N);
         cancelBtn.addActionListener(e -> dispose());
 
-        JButton pullBtn = new JButton("Pull and Import");
+        JButton pullBtn = new JButton("Pull");
         pullBtn.setMnemonic(KeyEvent.VK_P);
         pullBtn.setBackground(new Color(71, 137, 199));
         pullBtn.setForeground(Color.WHITE);
@@ -127,7 +127,7 @@ public class PullPopup extends JDialog {
     }
 
     /**
-     * Called when the user clicks "Pull and Import".
+     * Called when the user clicks "Pull".
      * Override in an anonymous subclass to handle the pull operation.
      */
     public void onPullAction(String remoteName, boolean importTags, boolean importTheme, boolean importImages) {

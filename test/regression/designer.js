@@ -514,10 +514,10 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     await dz('Init Repo › Yes, clone from remote, then Back returns to the choice', async () => {
       await configure();
       await press(IR, 'Yes, clone from remote');
-      await comp(IR, 'JLabel', '^Repository URI:$');
+      await comp(IR, 'JLabel', '^Repository URL:$');
       await press(IR, 'Back');
       const back = await waitFor(() => find(IR, 'AbstractButton', '^No, initialize locally$').length, 5000, 'choice card').catch(() => false);
-      const form = find(IR, 'JLabel', '^Repository URI:$').length;
+      const form = find(IR, 'JLabel', '^Repository URL:$').length;
       return pass(back && !form, `choice=${back} formShowing=${form}`);
     });
 
@@ -534,7 +534,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     });
 
     await dz('Init Repo › Yes, clone from remote › Initialize clones it, behind the progress dialog', async () => {
-      if (!find(IR, 'JLabel', '^Repository URI:$').length) {
+      if (!find(IR, 'JLabel', '^Repository URL:$').length) {
         if (!hasWin(IR)) await configure();
         await press(IR, 'Yes, clone from remote');
         await typeInto(IR, '^JTextField ', 0, `${SRV.dev}/example-b.git`);
@@ -678,15 +678,48 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(shown.includes('dz-a'), `title=${w.title}`);
     });
 
-    await dz('Commit panel › Discard Changes (row menu) puts the file back', async () => {
+    // The discard backups on the gateway, refs/gitcfg/backup/<time>-discard.
+    const discardBackups = () => gq(PL, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((x) => /-discard(-\d+)?$/.test(x));
+    await dz('Commit panel › Discard Changes (row menu) puts the file back, keeping a backup ref', async () => {
       const t = changesTable();
       const r = changeRow(/util/);
+      const before = discardBackups().length;
       await rowMenu(mainTitle, colX(t, 'Resource'), r.y, 'Discard Changes');
       await answer('Discard Changes', 'Yes');
       // Only the discarded resource: Ignition rewrites other resources' JSON on its own (CLAUDE.md).
       const clean = await until(async () => (gq(PL, 'status --porcelain -- ignition/script-python/util') === '' ? true : null), 20000, 1000);
+      // The outcome, in the gateway's words, with Undo beside OK; OK keeps the discard.
+      await waitFor(() => find(exact('Discard Changes'), 'AbstractButton', '^Undo$').some((c) => c.showing), 15000, 'Undo offered').catch(() => {});
+      const said = hasWin('^Discard Changes$') ? texts('^Discard Changes$').join(' ') : '';
+      await answer('Discard Changes', 'OK');
       const gone = await waitFor(() => !changeRow(/util/), 20000, 'row gone').catch(() => false);
-      return pass(clean && !fileOf(PL, CODE).includes('dz-a') && gone, `status=${gq(PL, 'status --porcelain')} gone=${gone}`);
+      return pass(clean && !fileOf(PL, CODE).includes('dz-a') && gone && discardBackups().length === before + 1
+        && /Discarded 1 resource\(s\); Undo puts them back/.test(said),
+        `status=${gq(PL, 'status --porcelain')} gone=${gone} backups ${before}→${discardBackups().length} said=${said}`);
+    });
+
+    await dz('Commit panel › Undo after Discard Changes puts the change back from the backup, with no commit', async () => {
+      const head = headOf(PL);
+      const before = discardBackups().length;
+      writeFile(PL, CODE, fileOf(PL, CODE) + '\n# dz-u\n');
+      await dockTab('Commit');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
+      const r = await waitFor(() => changeRow(/util/), 20000, 'code.py row');
+      await rowMenu(mainTitle, colX(changesTable(), 'Resource'), r.y, 'Discard Changes');
+      await answer('Discard Changes', 'Yes');
+      const gone = await until(async () => (!fileOf(PL, CODE).includes('dz-u') ? true : null), 20000, 1000);
+      await answer('Discard Changes', 'Undo');
+      const back = await until(async () => (fileOf(PL, CODE).includes('dz-u') ? true : null), 20000, 1000);
+      const shown = await waitWin('^Undo$', 15000).catch(() => null);
+      const said = shown ? texts('^Undo$').join(' ') : '';
+      if (shown) await answer('Undo', 'OK');
+      const listed = await waitFor(() => changeRow(/util/), 20000, 'code.py row back').catch(() => null);
+      const passed = gone && back && discardBackups().length === before + 1 && headOf(PL) === head
+        && /Undid the discard/.test(said) && listed;
+      const detail = `gone=${gone} back=${back} backups ${before}→${discardBackups().length} head kept=${headOf(PL) === head} said=${said} listed=${!!listed}`;
+      // Put back as the checks after this expect it: code.py as committed.
+      g(PL, `checkout -q -- ${CODE}`);
+      return pass(passed, detail);
     });
 
     await dz('Commit panel › Themes snapshots the project\'s theme into the project', async () => {
@@ -765,22 +798,15 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
         && !fileOf(PL, CSS).includes('dz-b'), `subject=${gq(PL, 'log -1 --format=%s')}`);
     });
 
-    const backToMain = async () => {
-      // The gateway's own checkout; the Designer follows it on its next status poll. Forced: the
-      // re-import after the detaching checkout rewrote project.json (same content, keys reordered).
-      g(PL, 'checkout -q -f main');
-      await waitFor(() => statusText() === 'main', 30000, 'branch label main').catch(() => {});
-    };
-    await dz('Commit Detail › Checkout detaches the repository at that commit', async () => {
+    await dz('Commit Detail › offers Revert Commit and no Checkout, and opening it moves nothing', async () => {
       closeWin(hasWin('^Commit: ')?.title || '');
-      const initial = gq(PL, 'rev-list --max-parents=0 HEAD');
+      const head = headOf(PL);
       const w = await openDetail(/^Initial commit/);
-      await press(exact(w.title), 'Checkout');
-      await answer('Checkout Commit', 'Yes');
-      const done = await until(async () => (headOf(PL) === initial ? true : null), 30000, 1000);
-      const detached = branchOf(PL) === 'HEAD';
-      await backToMain();
-      return pass(done && detached, `head=${headOf(PL).slice(0, 7)} detached=${detached}`);
+      const revert = find(exact(w.title), 'AbstractButton', '^Revert Commit').filter((c) => c.showing).length;
+      const checkout = find(exact(w.title), 'AbstractButton', '^Checkout').filter((c) => c.showing).length;
+      closeWin(w.title);
+      return pass(revert === 1 && checkout === 0 && headOf(PL) === head && branchOf(PL) === 'main',
+        `revert=${revert} checkout=${checkout} branch=${branchOf(PL)}`);
     });
 
     await dz('History row menu › Revert Commit makes a commit that undoes it', async () => {
@@ -796,16 +822,16 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(after && !exists(PL, 'dz-x.txt') && /^Revert/.test(gq(PL, 'log -1 --format=%s')), `subject=${gq(PL, 'log -1 --format=%s')}`);
     });
 
-    await dz('History row menu › Checkout Commit detaches the repository at that commit', async () => {
+    await dz('History row menu › offers Revert Commit and no Checkout Commit', async () => {
       await historyRefresh();
-      const initial = gq(PL, 'rev-list --max-parents=0 HEAD');
       const r = await waitFor(() => historyRow(/^Initial commit/), 10000, 'row');
-      await rowMenu(mainTitle, colX(historyTable(), 'Message'), r.y, 'Checkout Commit');
-      await answer('Checkout Commit', 'Yes');
-      const done = await until(async () => (headOf(PL) === initial ? true : null), 30000, 1000);
-      const detached = branchOf(PL) === 'HEAD';
-      await backToMain();
-      return pass(done && detached, `head=${headOf(PL).slice(0, 7)} detached=${detached}`);
+      activate(mainTitle);
+      rclick(colX(historyTable(), 'Message'), r.y);
+      const revert = await waitFor(() => find('', 'JMenuItem', '^Revert Commit').find((c) => c.showing), 8000, 'the row menu').catch(() => null);
+      const checkout = find('', 'JMenuItem', '^Checkout').filter((c) => c.showing).length;
+      key('Escape');
+      await sleep(500);
+      return pass(revert && checkout === 0, `revert=${!!revert} checkout=${checkout}`);
     });
 
     await dz('History › Load More loads the next page of commits', async () => {
@@ -828,7 +854,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     bareRepo('dev', RL);
     bareRepo('prod', RL);
     bareRepo('dev', `${RL}-moved`);
-    const remotesTable = () => tableWith(MR, 'Name|URL');
+    const remotesTable = () => tableWith(MR, 'Name|Repository URL');
     const openRemotes = async () => {
       if (!hasWin(MR)) await statusTip('Manage Remotes');
       await waitWin(MR);
@@ -894,14 +920,33 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     });
     closeWin('Manage Remotes');
 
-    await dz('History › Push (one remote) pushes the branch, as the remote\'s saved credential', async () => {
+    await dz('Commit panel › Pull, Push and Fetch are labelled buttons there, and History has none of them', async () => {
+      await dockTab('Commit');
+      const labelled = ['Pull', 'Push', 'Fetch'].filter((b) => find(MAIN(), '^JButton ', exact(b)).some((c) => c.showing && c.w > 0));
       await dockTab('History');
+      await waitFor(() => find(MAIN(), 'JButton', '', '^Refresh$').some((c) => c.showing), 10000, 'History showing');
+      const onHistory = find(MAIN(), 'AbstractButton', '', '^(Pull|Push|Fetch)$').filter((c) => c.showing).length;
+      return pass(labelled.length === 3 && onHistory === 0, `labelled=${labelled} history icons=${onHistory}`);
+    });
+
+    await dz('Commit panel › Push (one remote) pushes the branch, as the remote\'s saved credential', async () => {
+      await dockTab('Commit');
       const n = logLines().length;
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await press(MAIN(), 'Push', { cls: '^JButton ' });
       const pushed = await until(async () => (tip('dev', RL, 'main') === headOf(PL) ? true : null), 30000, 1000);
       const lines = newLog(n);
       return pass(pushed && lines.some((l) => new RegExp(`-dev writer POST /${RL}.git/git-receive-pack 200$`).test(l)),
         `remote=${tip('dev', RL, 'main').slice(0, 7)} local=${headOf(PL).slice(0, 7)} log=${lines.join(' | ').slice(0, 300)}`);
+    });
+
+    await dz('Commit panel › Fetch (one remote) brings the remote branch in without asking which, and changes no files', async () => {
+      const remote = remoteCommit('dev', RL, 'echo one > dz-fetch-one.txt && git add dz-fetch-one.txt && git commit -qm "dz fetch one"').split('\n').pop();
+      const head = headOf(PL);
+      await dockTab('Commit');
+      await press(MAIN(), 'Fetch', { cls: '^JButton ' });
+      const done = await until(async () => (gq(PL, 'rev-parse refs/remotes/origin/main') === remote ? true : null), 30000, 1000);
+      return pass(done && !hasWin('^Fetch$') && headOf(PL) === head && !exists(PL, 'dz-fetch-one.txt'),
+        `origin/main=${gq(PL, 'rev-parse refs/remotes/origin/main').slice(0, 7)} remote=${remote.slice(0, 7)} popup=${!!hasWin('^Fetch$')}`);
     });
 
     // A second remote, so Push and Fetch ask which one.
@@ -911,8 +956,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       closeWin('Manage Remotes');
     }
     await dz('Push popup › Cancel pushes nothing', async () => {
-      await dockTab('History');
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Push', { cls: '^JButton ' });
       await waitWin('^Push$');
       const cb = combos('^Push$')[0];
       await press('^Push$', 'Cancel');
@@ -921,7 +966,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     });
 
     await dz('Push popup › Push sends the branch to the remote picked', async () => {
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Push', { cls: '^JButton ' });
       await waitWin('^Push$');
       await choose('^Push$', 0, '^prod$');
       await press('^Push$', 'Push');
@@ -932,7 +978,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     let fetched;
     await dz('Fetch popup › Cancel fetches nothing', async () => {
       fetched = remoteCommit('dev', RL, 'echo fetched > dz-fetched.txt && git add dz-fetched.txt && git commit -qm "dz remote commit"').split('\n').pop();
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Fetch$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Fetch', { cls: '^JButton ' });
       await waitWin('^Fetch$');
       await press('^Fetch$', 'Cancel');
       await sleep(3000);
@@ -941,7 +988,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
 
     await dz('Fetch popup › Fetch brings the remote branch in and changes no files', async () => {
       const head = headOf(PL);
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Fetch$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Fetch', { cls: '^JButton ' });
       await waitWin('^Fetch$');
       await choose('^Fetch$', 0, '^origin$');
       await press('^Fetch$', 'Fetch');
@@ -949,10 +997,10 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(done && headOf(PL) === head && !exists(PL, 'dz-fetched.txt'), `origin/main=${gq(PL, 'rev-parse refs/remotes/origin/main').slice(0, 7)} remote=${(fetched || '').slice(0, 7)}`);
     });
 
-    const PS = '^Pull Settings$';
+    const PS = '^Pull$';
     const openPull = async () => {
-      await dockTab('History');
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Pull$' });
+      await dockTab('Commit');
+      await press(MAIN(), 'Pull', { cls: '^JButton ' });
       await waitWin(PS);
     };
     await dz('Pull popup › Cancel pulls nothing', async () => {
@@ -963,7 +1011,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(headOf(PL) === head && !exists(PL, 'dz-fetched.txt'), 'head moved');
     });
 
-    await dz('Pull popup › Pull and Import merges the remote branch and imports the ticked tags, theme and images', async () => {
+    await dz('Pull popup › Pull merges the remote branch and imports the ticked tags, theme and images', async () => {
       const TAG = `DzTag_${RUN}`;
       const THEME = `dz-theme-${RUN}`;
       const IMG = `dz-${RUN}`;
@@ -983,7 +1031,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         const c = find(PS, 'JCheckBox', exact(b))[0];
         if (!c.selected) await press(PS, b, { cls: 'JCheckBox' });
       }
-      await press(PS, 'Pull and Import');
+      await press(PS, 'Pull');
       const merged = await until(async () => (gq(PL, `merge-base --is-ancestor ${remoteHead} HEAD && echo y`) === 'y' ? true : null), 60000, 1000);
       // The imports land after the merge: wait for all four, not a fixed time.
       let tagged = '', themed = '', imaged = '', intoExisting = '';
@@ -1015,7 +1063,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     async function pullIntoConflict() {
       await openPull();
       await choose(PS, 0, '^origin$');
-      await press(PS, 'Pull and Import');
+      await press(PS, 'Pull');
       await waitWin(MC, 60000);
       return waitFor(() => { const t = conflictRows(); return t && t.rows.length === 2 && t; }, 10000, 'conflict rows');
     }
@@ -1043,22 +1091,22 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       if (w) closeWin(w.title);
       return pass(w && /ours r1 a/.test(all) && /theirs r1 a/.test(all), `window=${w && w.title} ours=${/ours r1 a/.test(all)} theirs=${/theirs r1 a/.test(all)}`);
     });
-    await dzk('Merge Conflict › Accept Ours resolves the file to our side', async () => {
+    await dzk('Merge Conflict › Take ours resolves the file to our side', async () => {
       await selectConflict('dz-a.txt');
-      await press(MC, 'Accept Ours');
+      await press(MC, 'Take ours');
       const done = await until(async () => (!unmerged().includes('dz-a.txt') ? true : null), 15000, 500);
-      return pass(done && fileOf(PL, 'dz-a.txt') === 'ours r1 a' && unmerged().includes('dz-b.txt') && statusOf('dz-a.txt') === 'Accepted Ours',
+      return pass(done && fileOf(PL, 'dz-a.txt') === 'ours r1 a' && unmerged().includes('dz-b.txt') && statusOf('dz-a.txt') === 'Took ours',
         `a=${fileOf(PL, 'dz-a.txt')} unmerged=${unmerged()} status=${statusOf('dz-a.txt')}`);
     });
-    await dzk('Merge Conflict › Accept Theirs resolves the file to their side', async () => {
+    await dzk('Merge Conflict › Take theirs resolves the file to their side', async () => {
       await selectConflict('dz-b.txt');
-      await press(MC, 'Accept Theirs');
+      await press(MC, 'Take theirs');
       const done = await until(async () => (!unmerged().length ? true : null), 15000, 500);
-      return pass(done && fileOf(PL, 'dz-b.txt') === 'theirs r1 b' && statusOf('dz-b.txt') === 'Accepted Theirs',
+      return pass(done && fileOf(PL, 'dz-b.txt') === 'theirs r1 b' && statusOf('dz-b.txt') === 'Took theirs',
         `b=${fileOf(PL, 'dz-b.txt')} unmerged=${unmerged()}`);
     });
-    await dzk('Merge Conflict › Complete Merge commits a merge with both parents', async () => {
-      await press(MC, 'Complete Merge');
+    await dzk('Merge Conflict › Finish merge commits a merge with both parents', async () => {
+      await press(MC, 'Finish merge');
       const gone = await waitGone(MC, 30000).catch(() => false);
       const parents = gq(PL, 'rev-list --parents -n1 HEAD').split(' ').length - 1;
       return pass(gone && parents === 2 && !mergeHead() && fileOf(PL, 'dz-a.txt') === 'ours r1 a' && fileOf(PL, 'dz-b.txt') === 'theirs r1 b',
@@ -1066,30 +1114,30 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     });
 
     if (MERGE) { diverge('r2'); preMerge = headOf(PL); }
-    await dzk('Merge Conflict › Accept All Theirs resolves every file to their side', async () => {
+    await dzk('Merge Conflict › Take theirs for all resolves every file to their side', async () => {
       await pullIntoConflict();
-      await press(MC, 'Accept All Theirs');
+      await press(MC, 'Take theirs for all');
       const done = await until(async () => (!unmerged().length ? true : null), 15000, 500);
       return pass(done && fileOf(PL, 'dz-a.txt') === 'theirs r2 a' && fileOf(PL, 'dz-b.txt') === 'theirs r2 b',
         `a=${fileOf(PL, 'dz-a.txt')} b=${fileOf(PL, 'dz-b.txt')}`);
     });
-    await dzk('Merge Conflict › Abort Merge (confirmed) puts the branch back as it was', async () => {
-      await press(MC, 'Abort Merge');
-      await answer('Abort Merge', 'Yes');
+    await dzk('Merge Conflict › Abort merge (confirmed) puts the branch back as it was', async () => {
+      await press(MC, 'Abort merge');
+      await answer('Abort merge', 'Yes');
       const gone = await waitGone(MC, 30000).catch(() => false);
       return pass(gone && !mergeHead() && headOf(PL) === preMerge && fileOf(PL, 'dz-a.txt') === 'ours r2 a' && !gq(PL, 'status --porcelain -- dz-a.txt dz-b.txt'),
         `merging=${mergeHead()} head=${headOf(PL) === preMerge} a=${fileOf(PL, 'dz-a.txt')}`);
     });
-    await dzk('Merge Conflict › Accept All Ours resolves every file to our side', async () => {
+    await dzk('Merge Conflict › Take ours for all resolves every file to our side', async () => {
       await pullIntoConflict();
-      await press(MC, 'Accept All Ours');
+      await press(MC, 'Take ours for all');
       const done = await until(async () => (!unmerged().length ? true : null), 15000, 500);
       const ok1 = done && fileOf(PL, 'dz-a.txt') === 'ours r2 a' && fileOf(PL, 'dz-b.txt') === 'ours r2 b';
-      await press(MC, 'Complete Merge');
+      await press(MC, 'Finish merge');
       await waitGone(MC, 30000).catch(() => false);
       return pass(ok1 && !mergeHead(), `a=${fileOf(PL, 'dz-a.txt')} b=${fileOf(PL, 'dz-b.txt')} merging=${mergeHead()}`);
     });
-    if (hasWin(MC)) { closeWin('Merge Conflicts'); await sleep(800); if (hasWin('^Abort Merge$')) await answer('Abort Merge', 'Yes'); }
+    if (hasWin(MC)) { closeWin('Merge Conflicts'); await sleep(800); if (hasWin('^Abort merge$')) await answer('Abort merge', 'Yes'); }
 
     // Branches.
     const BM = exact('Branch Management');
@@ -1144,11 +1192,11 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const after = await waitFor(() => localItem(/^dz-gw/), 10000, 'dz-gw').catch(() => null);
       return pass(!before && after, `before=${before} after=${!!after}`);
     });
-    await dz('Branch popup › local Checkout (row menu) switches branch', async () => {
+    await dz('Branch popup › local Switch (row menu) switches branch', async () => {
       await openBranches();
       const from = branchOf(PL);
       const it = localItem(/^main/);
-      await rowMenu(BM, it.x, it.y, 'Checkout');
+      await rowMenu(BM, it.x, it.y, 'Switch');
       const on = await until(async () => (branchOf(PL) === 'main' ? true : null), 30000, 1000);
       return pass(from !== 'main' && on, `from=${from} now=${branchOf(PL)}`);
     });
@@ -1163,10 +1211,10 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const seen = after ? '' : ` fetches=${newLog(n).length} ref=${!!gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote')} windows=${JSON.stringify(windows().map((w) => w.title))}`;
       return pass(!before && after && gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote'), `before=${before} after=${!!after}${seen}`);
     });
-    await dz('Branch popup › remote Checkout (row menu) checks out a tracking branch', async () => {
+    await dz('Branch popup › remote Switch (row menu) switches to a tracking branch', async () => {
       await openBranches();
       const it = await waitFor(() => remoteItem(/origin\/dz-remote/), 10000, 'remote row');
-      await rowMenu(BM, it.x, it.y, 'Checkout');
+      await rowMenu(BM, it.x, it.y, 'Switch');
       const on = await until(async () => (branchOf(PL) === 'dz-remote' ? true : null), 30000, 1000);
       const content = on && exists(PL, 'dz-remote.txt');
       return pass(on && content, `branch=${branchOf(PL)} file=${content}`);
@@ -1274,7 +1322,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await openProject(PP);
     }
     // Edits the Main view's title as a save would, commits it from the Commit panel and pushes it
-    // from History; the commit and the origin's main, '' when either did not happen.
+    // from there too; the commit and the origin's main, '' when either did not happen.
     async function practiceCommitPush(title, message) {
       const view = fileOf(PP, VIEW);
       writeFile(PP, VIEW, view.replace(/"text": "[^"]*station[^"]*"/, `"text": "${title}"`));
@@ -1288,8 +1336,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await press(MAIN(), 'Commit', { cls: '^JButton ' });
       const c = await until(async () => (headOf(PP) !== before ? headOf(PP) : null), 30000, 1000);
       if (!c) return { c: '', origin: '' };
-      await dockTab('History');
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Push$' });
+      await press(MAIN(), 'Push', { cls: '^JButton ' });
       const origin = await until(async () => (cgit(PO, 'rev-parse main') === c ? c : null), 30000, 1000);
       return { c, origin: origin || '' };
     }
@@ -1300,7 +1347,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       return pass(bar === 'main' && !configure, `bar=${bar} configure=${configure}`);
     });
 
-    await dz('Practice › Commit from the Commit panel, then History › Push sends main to its own origin with no credential', async () => {
+    await dz('Practice › Commit from the Commit panel, then Push sends main to its own origin with no credential', async () => {
       const { c, origin } = await practiceCommitPush('Designer pump station', 'dz practice');
       const meta = c ? gq(PP, `log -1 --format='%an|%s' ${c}`) : '';
       const files = c ? gq(PP, `show --name-only --format= ${c}`) : '';
