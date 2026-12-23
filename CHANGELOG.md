@@ -41,6 +41,20 @@ upstream's; everything below is this fork.
 - The Designer's Checkout Commit (History row menu, Commit Detail) and its detached-HEAD result, with
   the `checkoutCommit` RPC.
 
+### Tests
+- The web phase follows the new tabs (1366×640 throughout) and checks what is new: the Set up
+  versioning checklist, the header without remote buttons, the tabs, What changed and Commit on
+  Changes, the Conflicts state, Switch on branch rows, Reset opening on Hard, Show older commits,
+  Restore this version in History, Help's five jobs. run.sh runs the web and designer phases alone.
+- Release run, docker.sh on 23/12/2026 with an unsigned build of this code (given with `--modl`, as
+  for 4.11.1): gateway phases 194 of 194, web phase 241 of 241. The Designer phase was not run here
+  (no Designer): its changed checks await a run on a real Designer.
+- Break-checks, all built into one module and run together, each seen failing (41 checks failed),
+  then restored: no Set up versioning checklist; Fetch put back in the header; What changed showing
+  no diff; no Switch button on branch rows; Reset opening on Mixed; Help without the five jobs; Show
+  older commits drawing nothing more; the Conflicts state without its heading; Settings' sub-tabs out
+  of order; Restore this version left out of the History menu.
+
 ## [4.11.1] - 2026-12-23
 
 ### Fixed
