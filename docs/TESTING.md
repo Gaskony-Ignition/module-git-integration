@@ -36,26 +36,23 @@ regression suite covers those in the real Designer.
 
 ## Regression suite
 
-With nothing but Docker (Linux), one command runs the gateway suite, and the web phase with
-`--only web`:
+With only Docker (Linux):
 
 ```bash
-test/regression/docker.sh [--only <phase>[,<phase>]] [--keep] [--rebuild]
+test/regression/docker.sh                    # sep1 … sync
+test/regression/docker.sh --only web         # the Versioning page, clicked
 ```
 
-`docker.sh` builds three images the first time, or again with `--rebuild`: `gitreg-gateway`
-(Ignition 8.3.10 with git added), `gitreg-gitserver` (the TLS git servers) and `gitreg-runner`
-(Node, Playwright's Chromium, the docker CLI and JDK 17), from `test/regression/docker/*.Dockerfile`.
-When `build/` has no `GitIntegration-<version>*.modl`, it builds the module unsigned in the runner
-(`./gradlew build -Punsigned`, after clearing `build/moduleContent`). It then runs
-`run.sh --local` in the runner container, on the host network with the host's docker socket
-mounted, so the gateway and git-server containers it starts are the host's. The gateway is a
-throwaway container on port 8097; it asks whether to trust the unsigned module on its
-commissioning screen, and `commission.js` clicks through that (Trust Unsigned Module, then the
-licence). `--only` and `--keep` pass through to `run.sh` (below). Build a signed module first
-(`rm -rf build/moduleContent && ./gradlew build`) to test that one instead.
+`docker.sh` builds three images once, each labelled with its Dockerfile's hash so an edited
+Dockerfile rebuilds it (`--rebuild` forces all three): `gitreg-gateway` (Ignition 8.3.10 with git),
+`gitreg-gitserver` (the TLS git servers' tools) and `gitreg-runner` (Node, Playwright's Chromium,
+the docker CLI, JDK 17, curl, unzip, ssh-keygen). With no `.modl` in `build/` it builds the module
+unsigned (`./gradlew build -Punsigned`) in the runner. Then it runs `run.sh --local` in the runner,
+on the host network with the Docker socket: a throwaway gateway on port 8097 started with
+`-Dignition.allowunsignedmodules=true`, which `commission.js` trusts through the commissioning screen
+(Trust Unsigned Module, then the licence). `--only` and `--keep` pass through to `run.sh`.
 
-With a rig:
+With the rig tool and a signed build:
 
 ```bash
 rm -rf build/moduleContent && ./gradlew build
@@ -674,8 +671,7 @@ Three phases run only with `--only`:
 |---|---|
 | unit | `./gradlew test` |
 | designer-unit | `./gradlew :designer:test -x :web-ui:build` |
-| regression | `test/regression/run.sh --local` |
-| regression (Docker only; `--only web` for web) | `test/regression/docker.sh [--only <phase>[,<phase>]] [--keep] [--rebuild]` |
-| web | `test/regression/run.sh --local --only web` |
+| regression | `test/regression/docker.sh` (or `test/regression/run.sh --local`) |
+| web | `test/regression/docker.sh --only web` (or `test/regression/run.sh --local --only web`) |
 | scheduled | `test/regression/run.sh --local --only scheduled` |
 | designer | `test/regression/run.sh --local --only designer` |

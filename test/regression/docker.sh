@@ -11,9 +11,12 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 REBUILD=; ARGS=()
 for a in "$@"; do if [ "$a" = --rebuild ]; then REBUILD=1; else ARGS+=("$a"); fi; done
+# Each image is labelled with its Dockerfile's hash, so an edited Dockerfile rebuilds it.
 for i in gateway gitserver runner; do
-  if [ -n "$REBUILD" ] || ! docker image inspect "gitreg-$i" >/dev/null 2>&1; then
-    docker build -q -t "gitreg-$i" -f "$HERE/docker/$i.Dockerfile" "$HERE/docker" >/dev/null
+  f=$HERE/docker/$i.Dockerfile
+  h=$(sha256sum "$f" | cut -c1-16)
+  if [ -n "$REBUILD" ] || [ "$(docker image inspect -f '{{index .Config.Labels "gitreg.hash"}}' "gitreg-$i" 2>/dev/null)" != "$h" ]; then
+    docker build -q --label "gitreg.hash=$h" -t "gitreg-$i" -f "$f" "$HERE/docker" >/dev/null
   fi
 done
 VER=$(sed -n 's/^version=//p' "$REPO/version.properties")
