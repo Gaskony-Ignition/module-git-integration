@@ -109,35 +109,69 @@ class GitActionManagerTest {
     // ---------------------------------------------------------------- discard
 
     @Test
-    void discardTheGatewayRefusesIsReportedAndNothingIsReloaded() {
-        doReturn(false).when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
-        Edt.run(() -> discardHandler().accept(List.of("views/A")));
-        Edt.await("the error", () -> !fx.dialogs.isEmpty());
-        assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showMessageDialog",
-                "Failed to discard changes. The gateway log has the reason."));
-        verify(fx.frame, never()).updateProject();
-    }
-
-    @Test
-    void discardThatThrowsIsReported() {
-        doThrow(new RuntimeException("locked")).when(fx.rpc).discardChanges(anyString(), any());
-        Edt.run(() -> discardHandler().accept(List.of("views/A")));
-        Edt.await("the error", () -> !fx.dialogsSaying("Failed to discard changes: locked").isEmpty());
-        verify(fx.frame, never()).updateProject();
-    }
-
-    @Test
-    void discardDropsOnlyThatResourcesDesignerEditsAndReloads() {
+    void discardKeepsOnlyThatResourcesDesignerEditsReloadsAndOffersUndo() throws Exception {
         ResourcePath a = DesignerFixture.path("views/A");
         ResourcePath b = DesignerFixture.path("views/B");
         fx.unsaved(a);
         fx.unsaved(b);
-        doReturn(true).when(fx.rpc).discardChanges(PROJECT, List.of(a.toString()));
+        doReturn(List.of("Discarded 1 resource(s); Undo puts them back", "id1"))
+                .when(fx.rpc).discardChanges(PROJECT, List.of(a.toString()));
+        fx.option.set(1);
         Edt.run(() -> discardHandler().accept(List.of(a.toString())));
-        verify(fx.frame, timeout(10_000)).updateProject();
+        verify(fx.frame).updateProject();
         verify(fx.project).discardChanges(a);
         verify(fx.project, never()).discardChanges(b);
-        verify(hook, timeout(10_000)).refreshCommitPanel();
+        verify(hook).refreshCommitPanel();
+        // The gateway's own words, the same the Versioning page shows, with Undo beside OK.
+        assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showOptionDialog",
+                "Discarded 1 resource(s); Undo puts them back"));
+        verify(fx.rpc, never()).undoDiscard(anyString(), anyString());
+    }
+
+    @Test
+    void undoAfterADiscardPutsItBackThroughTheGatewayAndReloadsAgain() throws Exception {
+        doReturn(List.of("Discarded 1 resource(s); Undo puts them back", "id1"))
+                .when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
+        doReturn("Undid the discard").when(fx.rpc).undoDiscard(PROJECT, "id1");
+        fx.option.set(0);
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        verify(fx.rpc).undoDiscard(PROJECT, "id1");
+        verify(fx.frame, org.mockito.Mockito.times(2)).updateProject();
+        verify(hook, org.mockito.Mockito.times(2)).refreshCommitPanel();
+        assertThat(fx.dialogs).containsExactly(
+                new DesignerFixture.Shown("showOptionDialog", "Discarded 1 resource(s); Undo puts them back"),
+                new DesignerFixture.Shown("showMessageDialog", "Undid the discard"));
+    }
+
+    @Test
+    void anUndoTheGatewayRefusesSaysWhyAndReloadsNothingMore() throws Exception {
+        doReturn(List.of("Discarded 1 resource(s); Undo puts them back", "id1"))
+                .when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
+        doThrow(new Exception("The discard can no longer be undone: something else was done"))
+                .when(fx.rpc).undoDiscard(PROJECT, "id1");
+        fx.option.set(0);
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        assertThat(fx.dialogsSaying("Could not undo the discard: The discard can no longer be undone")).hasSize(1);
+        verify(fx.frame).updateProject();
+    }
+
+    @Test
+    void aDiscardWithNoUndoRecordedOnlySaysWhereItIsKept() throws Exception {
+        doReturn(List.of("Discarded 1 resource(s); they are kept in refs/gitcfg/backup/x-discard", ""))
+                .when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showMessageDialog",
+                "Discarded 1 resource(s); they are kept in refs/gitcfg/backup/x-discard"));
+        verify(fx.rpc, never()).undoDiscard(anyString(), anyString());
+    }
+
+    @Test
+    void discardThatThrowsIsReported() throws Exception {
+        doThrow(new RuntimeException("Reset, discard and undo are off in deployment mode Prod"))
+                .when(fx.rpc).discardChanges(anyString(), any());
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        assertThat(fx.dialogsSaying("Failed to discard changes: Reset, discard and undo are off")).hasSize(1);
+        verify(fx.frame, never()).updateProject();
     }
 
     // ---------------------------------------------------------------- snapshots

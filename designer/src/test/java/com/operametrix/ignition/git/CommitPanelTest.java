@@ -197,6 +197,37 @@ class CommitPanelTest {
         assertThat(Edt.call(() -> Swing.button(later, "Push").isEnabled())).isFalse();
     }
 
+    @Test
+    void discardSaysWhatIsKeptAndForHowLongThenSendsTheResource() {
+        List<List<String>> sent = new ArrayList<>();
+        panel.setOnDiscardRequested(sent::add);
+        fx.confirm.set(javax.swing.JOptionPane.YES_OPTION);
+        Edt.run(() -> panel.discardItem("views/A").doClick());
+        assertThat(sent).containsExactly(List.of("views/A"));
+        assertThat(fx.dialogsSaying("The gateway keeps them in a backup for 7 days")).hasSize(1);
+        assertThat(fx.dialogsSaying("Undo, offered next, puts them back")).hasSize(1);
+        assertThat(fx.dialogsSaying("cannot be undone")).isEmpty();
+    }
+
+    @Test
+    void aDeclinedDiscardSendsNothing() {
+        List<List<String>> sent = new ArrayList<>();
+        panel.setOnDiscardRequested(sent::add);
+        fx.confirm.set(javax.swing.JOptionPane.NO_OPTION);
+        Edt.run(() -> panel.discardItem("views/A").doClick());
+        assertThat(sent).isEmpty();
+    }
+
+    @Test
+    void thePolicysResetAndUndoDisablesDiscardWithTheReason() {
+        refuse("RESET_UNDO\toff in deployment mode Prod");
+        javax.swing.JMenuItem item = Edt.call(() -> panel.discardItem("views/A"));
+        assertThat(item.getText()).isEqualTo("Discard Changes (off in deployment mode Prod)");
+        assertThat(item.isEnabled()).isFalse();
+        refuse();
+        assertThat(Edt.call(() -> panel.discardItem("views/A").isEnabled())).isTrue();
+    }
+
     private JLabel changesLabel() {
         for (JLabel l : Swing.all(panel, JLabel.class)) {
             if (l.getText() != null && l.getText().contains("Changes")) {

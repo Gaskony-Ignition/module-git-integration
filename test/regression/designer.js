@@ -678,15 +678,48 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(shown.includes('dz-a'), `title=${w.title}`);
     });
 
-    await dz('Commit panel › Discard Changes (row menu) puts the file back', async () => {
+    // The discard backups on the gateway, refs/gitcfg/backup/<time>-discard.
+    const discardBackups = () => gq(PL, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((x) => /-discard(-\d+)?$/.test(x));
+    await dz('Commit panel › Discard Changes (row menu) puts the file back, keeping a backup ref', async () => {
       const t = changesTable();
       const r = changeRow(/util/);
+      const before = discardBackups().length;
       await rowMenu(mainTitle, colX(t, 'Resource'), r.y, 'Discard Changes');
       await answer('Discard Changes', 'Yes');
       // Only the discarded resource: Ignition rewrites other resources' JSON on its own (CLAUDE.md).
       const clean = await until(async () => (gq(PL, 'status --porcelain -- ignition/script-python/util') === '' ? true : null), 20000, 1000);
+      // The outcome, in the gateway's words, with Undo beside OK; OK keeps the discard.
+      await waitFor(() => find(exact('Discard Changes'), 'AbstractButton', '^Undo$').some((c) => c.showing), 15000, 'Undo offered').catch(() => {});
+      const said = hasWin('^Discard Changes$') ? texts('^Discard Changes$').join(' ') : '';
+      await answer('Discard Changes', 'OK');
       const gone = await waitFor(() => !changeRow(/util/), 20000, 'row gone').catch(() => false);
-      return pass(clean && !fileOf(PL, CODE).includes('dz-a') && gone, `status=${gq(PL, 'status --porcelain')} gone=${gone}`);
+      return pass(clean && !fileOf(PL, CODE).includes('dz-a') && gone && discardBackups().length === before + 1
+        && /Discarded 1 resource\(s\); Undo puts them back/.test(said),
+        `status=${gq(PL, 'status --porcelain')} gone=${gone} backups ${before}→${discardBackups().length} said=${said}`);
+    });
+
+    await dz('Commit panel › Undo after Discard Changes puts the change back from the backup, with no commit', async () => {
+      const head = headOf(PL);
+      const before = discardBackups().length;
+      writeFile(PL, CODE, fileOf(PL, CODE) + '\n# dz-u\n');
+      await dockTab('Commit');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
+      const r = await waitFor(() => changeRow(/util/), 20000, 'code.py row');
+      await rowMenu(mainTitle, colX(changesTable(), 'Resource'), r.y, 'Discard Changes');
+      await answer('Discard Changes', 'Yes');
+      const gone = await until(async () => (!fileOf(PL, CODE).includes('dz-u') ? true : null), 20000, 1000);
+      await answer('Discard Changes', 'Undo');
+      const back = await until(async () => (fileOf(PL, CODE).includes('dz-u') ? true : null), 20000, 1000);
+      const shown = await waitWin('^Undo$', 15000).catch(() => null);
+      const said = shown ? texts('^Undo$').join(' ') : '';
+      if (shown) await answer('Undo', 'OK');
+      const listed = await waitFor(() => changeRow(/util/), 20000, 'code.py row back').catch(() => null);
+      const passed = gone && back && discardBackups().length === before + 1 && headOf(PL) === head
+        && /Undid the discard/.test(said) && listed;
+      const detail = `gone=${gone} back=${back} backups ${before}→${discardBackups().length} head kept=${headOf(PL) === head} said=${said} listed=${!!listed}`;
+      // Put back as the checks after this expect it: code.py as committed.
+      g(PL, `checkout -q -- ${CODE}`);
+      return pass(passed, detail);
     });
 
     await dz('Commit panel › Themes snapshots the project\'s theme into the project', async () => {

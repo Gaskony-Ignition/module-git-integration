@@ -131,8 +131,13 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     }
 
     @Override
-    public boolean discardChanges(String projectName, List<String> paths) {
+    public List<String> discardChanges(String projectName, List<String> paths) throws Exception {
         return discardChangesImpl(projectName, paths);
+    }
+
+    @Override
+    public String undoDiscard(String projectName, String undoId) throws Exception {
+        return undoDiscardImpl(projectName, undoId);
     }
 
     @Override
@@ -275,7 +280,8 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     protected abstract Dataset getCommitHistoryImpl(String projectName, int skip, int limit);
     protected abstract List<String> getCommitFilesImpl(String projectName, String commitHash);
     protected abstract List<String> getCommitFileDiffImpl(String projectName, String commitHash, String filePath);
-    protected abstract boolean discardChangesImpl(String projectName, List<String> paths);
+    protected abstract List<String> discardChangesImpl(String projectName, List<String> paths) throws Exception;
+    protected abstract String undoDiscardImpl(String projectName, String undoId) throws Exception;
     protected abstract boolean checkoutCommitImpl(String projectName, String commitHash) throws Exception;
     protected abstract boolean revertCommitImpl(String projectName, String userName, String commitHash) throws Exception;
     protected abstract boolean initializeLocalProjectImpl(String projectName, String ignitionUser) throws Exception;

@@ -107,9 +107,20 @@ public interface GitScriptInterface {
      *  Returns a 2-element list: [oldContent, newContent]. */
     List<String> getCommitFileDiff(String projectName, String commitHash, String filePath);
 
-    /** Discard uncommitted changes for the given resource paths, reverting them to HEAD state.
-     *  Tracked files are checked out from HEAD; untracked files are deleted. */
-    boolean discardChanges(String projectName, List<String> paths);
+    /**
+     * Discard uncommitted changes to the given resource paths, as the Versioning page's Discard
+     * does: kept first in a backup ref ({@code refs/gitcfg/backup/<time>-discard}, 7 days) and
+     * recorded for Undo. Refused when the policy's Reset and undo is off. Returns
+     * [the outcome message, the id {@link #undoDiscard} takes ("" when Undo is not available)].
+     */
+    List<String> discardChanges(String projectName, List<String> paths) throws Exception;
+
+    /**
+     * Undo the discard {@link #discardChanges} returned {@code undoId} for, putting its files back
+     * from the backup; refused once anything else was done in the repository since. Returns the
+     * outcome message.
+     */
+    String undoDiscard(String projectName, String undoId) throws Exception;
 
     /**
      * Initialize a local-only git repository (no remote) for the given project.

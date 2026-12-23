@@ -230,23 +230,7 @@ public class CommitPanel extends JPanel {
                 menu.add(viewDiff);
                 menu.addSeparator();
 
-                JMenuItem discard = new JMenuItem("Discard Changes");
-                discard.setForeground(new Color(0xCC0000));
-                discard.addActionListener(a -> {
-                    int confirm = JOptionPane.showConfirmDialog(
-                            CommitPanel.this,
-                            "Discard changes to '" + resource + "'?\nThis cannot be undone.",
-                            "Discard Changes",
-                            JOptionPane.YES_NO_OPTION,
-                            JOptionPane.WARNING_MESSAGE
-                    );
-                    if (confirm == JOptionPane.YES_OPTION && onDiscardRequested != null) {
-                        List<String> paths = new ArrayList<>();
-                        paths.add(resource);
-                        onDiscardRequested.accept(paths);
-                    }
-                });
-                menu.add(discard);
+                menu.add(discardItem(resource));
 
                 menu.show(changesTable, e.getX(), e.getY());
             }
@@ -258,6 +242,32 @@ public class CommitPanel extends JPanel {
         centerPanel.add(tableSection, BorderLayout.CENTER);
 
         add(centerPanel, BorderLayout.CENTER);
+    }
+
+    /**
+     * The row menu's Discard Changes. The gateway keeps what it throws away in a backup first, so
+     * the confirmation says so instead of "cannot be undone"; the policy's Reset and undo governs it.
+     */
+    JMenuItem discardItem(String resource) {
+        JMenuItem discard = new JMenuItem(PolicyRefusals.label("Discard Changes", "RESET_UNDO"));
+        discard.setEnabled(PolicyRefusals.reason("RESET_UNDO") == null);
+        discard.setForeground(new Color(0xCC0000));
+        discard.addActionListener(a -> {
+            int confirm = JOptionPane.showConfirmDialog(
+                    CommitPanel.this,
+                    "Discard your changes to '" + resource + "'?\n\nThe gateway keeps them in a backup for 7 days,"
+                            + "\nand Undo, offered next, puts them back.",
+                    "Discard Changes",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE
+            );
+            if (confirm == JOptionPane.YES_OPTION && onDiscardRequested != null) {
+                List<String> paths = new ArrayList<>();
+                paths.add(resource);
+                onDiscardRequested.accept(paths);
+            }
+        });
+        return discard;
     }
 
     private List<String> getSelectedResources() {

@@ -21,8 +21,9 @@ registered on the EDT (they are per-thread, so the fixture keeps that EDT alive)
 They cover the actions (commit, push and force push, pull and its open-merge, unsaved-edit and
 gone-branch paths, fetch, checkout, checkout commit, create, delete and revert), the policy
 refusals that disable or refuse them, the Commit and History panels' wiring (Pull, Push and Fetch
-on the Commit panel and none on History, commit kept on failure and disabled while running, discard refused or failed, snapshots, amend, Load More), the
-status poll (an exception, a switch on the gateway with and without unsaved edits, the local-switch
+on the Commit panel and none on History, commit kept on failure and disabled while running,
+discard with its outcome and Undo, refused or failed, snapshots, amend, Load More), the status
+poll (an exception, a switch on the gateway with and without unsaved edits, the local-switch
 guard, a layout change), the change badges and their roll-up, the branch rows and the Remotes
 form's credential list.
 
@@ -251,7 +252,9 @@ Three phases run only with `--only`:
 | RPC getCommitHistory (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History › Load More loads the next page of commits" | designer |
 | RPC getCommitFiles (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History › double-click a commit opens Commit Detail with the files it changed" | designer |
 | RPC getCommitFileDiff (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit Detail › double-click a file shows its diff at that commit" | designer |
-| RPC discardChanges (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back" | designer |
+| RPC discardChanges (GitScriptInterface, called by the Designer; backup ref and Undo record as the page's Discard; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back, keeping a backup ref" | designer |
+| RPC undoDiscard (GitScriptInterface, called by the Designer; the page's Undo of that discard only; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Undo after Discard Changes puts the change back from the backup, with no commit" | designer |
+| Designer discard and its undo: Commit panel paths matched to the page's resources, backup ref, Undo record, undo refused once something else was done (logic) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/DesignerDiscardTest.java` discardKeepsABackupRecordsItForUndoAndUndoPutsItBack, aPathWithNoChangeIsRefusedAndNothingIsDiscarded, aPathOutsideTheProjectIsRefused, undoIsRefusedOnceAnotherActionCameAfterTheDiscard | unit |
 | RPC initializeLocalProject (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Init Repo › No, initialize locally › Initialize makes the repository and its first commit" | designer |
 | RPC checkoutCommit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History row menu › Checkout Commit detaches the repository at that commit" | designer |
 | RPC revertCommit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History row menu › Revert Commit makes a commit that undoes it" | designer |
@@ -542,7 +545,8 @@ Three phases run only with `--only`:
 | Commit disabled by policy with reason (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/CommitPanelTest.java` thePolicyDisablesCommitWithTheReasonAndARunningCommitOutlastsItsLifting | designer-unit |
 | Commit panel Refresh keeps ticked files (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/CommitPanelTest.java` aRefreshKeepsTheTickedFiles | designer-unit |
 | Commit panel refresh lists the changes (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/DesignerHookTest.java` refreshCommitPanelListsTheChanges | designer-unit |
-| Discard Changes row action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` discardDropsOnlyThatResourcesDesignerEditsAndReloads, discardTheGatewayRefusesIsReportedAndNothingIsReloaded | designer-unit |
+| Discard Changes row action: reload, the gateway's outcome with Undo, Undo through the gateway, refusals (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` discardKeepsOnlyThatResourcesDesignerEditsReloadsAndOffersUndo, undoAfterADiscardPutsItBackThroughTheGatewayAndReloadsAgain, anUndoTheGatewayRefusesSaysWhyAndReloadsNothingMore, aDiscardWithNoUndoRecordedOnlySaysWhereItIsKept, discardThatThrowsIsReported | designer-unit |
+| Discard Changes confirmation says what is kept and for how long; the policy's Reset and undo disables it (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/CommitPanelTest.java` discardSaysWhatIsKeptAndForHowLongThenSendsTheResource, aDeclinedDiscardSendsNothing, thePolicysResetAndUndoDisablesDiscardWithTheReason | designer-unit |
 | Snapshot Tags / Themes / Images action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` snapshotRunsOffTheEdtThenReloadsKeepingUnsavedEdits, failedSnapshotSaysWhichAndWhy | designer-unit |
 | View Diff action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` diffIsReadOffTheEdtAndShown, diffThatFailsSaysSo | designer-unit |
 | History panel refresh (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/DesignerHookTest.java` refreshHistoryPanelLoadsTheFirstPage | designer-unit |
@@ -580,7 +584,8 @@ Three phases run only with `--only`:
 | Commit panel: Snapshot Tags / Themes / Images buttons (real Designer) | designer | `test/regression/designer.js` "Commit panel › Tags snapshots…", "… Themes snapshots…", "… Images snapshots…" | designer |
 | Commit panel: Refresh (real Designer) | designer | `test/regression/designer.js` "Commit panel › Refresh lists a change made on the gateway at once" | designer |
 | Commit panel: View Diff row menu (real Designer) | designer | `test/regression/designer.js` "Commit panel › View Diff (row menu) shows the change" | designer |
-| Commit panel: Discard Changes row menu (real Designer) | designer | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back" | designer |
+| Commit panel: Discard Changes row menu, backup ref, outcome with Undo (real Designer) | designer | `test/regression/designer.js` "Commit panel › Discard Changes (row menu) puts the file back, keeping a backup ref" | designer |
+| Commit panel: Undo after Discard Changes (real Designer) | designer | `test/regression/designer.js` "Commit panel › Undo after Discard Changes puts the change back from the backup, with no commit" | designer |
 | History panel: Refresh toolbar button (real Designer) | designer | `test/regression/designer.js` "History › Refresh lists a commit made on the gateway" | designer |
 | Commit panel: Pull / Push / Fetch labelled buttons, none on History (real Designer) | designer | `test/regression/designer.js` "Commit panel › Pull, Push and Fetch are labelled buttons there, and History has none of them", "Commit panel › Push (one remote)…", "Commit panel › Fetch (one remote)…", "Fetch popup › Fetch…", "Pull popup › Pull…" | designer |
 | History panel: Load More (real Designer) | designer | `test/regression/designer.js` "History › Load More loads the next page of commits" | designer |

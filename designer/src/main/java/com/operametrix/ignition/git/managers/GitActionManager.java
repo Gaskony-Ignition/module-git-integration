@@ -908,29 +908,7 @@ public class GitActionManager {
 
         panel.setOnDiffRequested((resource, type) -> showDiffViewer(projectName, resource, type));
 
-        panel.setOnDiscardRequested(paths -> new Thread(() -> {
-            try {
-                if (!rpc.discardChanges(projectName, paths)) {
-                    // The gateway logged why; nothing was put back, so nothing is reloaded.
-                    SwingUtilities.invokeLater(() ->
-                            JOptionPane.showMessageDialog(context.getFrame(),
-                                    "Failed to discard changes. The gateway log has the reason.",
-                                    "Error", JOptionPane.ERROR_MESSAGE));
-                    return;
-                }
-                // Only the discarded resources' Designer edits go; the rest stay unsaved as they were.
-                SwingUtilities.invokeLater(() -> pullProjectFromGateway(new java.util.HashSet<>(paths)));
-                if (DesignerHook.instance != null) {
-                    DesignerHook.instance.refreshCommitPanel();
-                }
-            } catch (Exception e) {
-                logger.error("Error discarding changes", e);
-                SwingUtilities.invokeLater(() ->
-                        JOptionPane.showMessageDialog(context.getFrame(),
-                                "Failed to discard changes: " + e.getMessage(),
-                                "Error", JOptionPane.ERROR_MESSAGE));
-            }
-        }).start());
+        panel.setOnDiscardRequested(GitBaseAction::handleDiscardAction);
 
         panel.setOnCommitRequested((changes, message, amend) -> new Thread(() -> {
             boolean ok = false;

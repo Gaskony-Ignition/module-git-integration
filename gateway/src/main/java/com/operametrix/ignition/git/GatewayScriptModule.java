@@ -1288,17 +1288,62 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     }
 
     @Override
-    protected boolean discardChangesImpl(String projectName, List<String> paths) {
+    protected List<String> discardChangesImpl(String projectName, List<String> paths) throws Exception {
         projectName = project(projectName);
+        String who = caller(null);
+        // The page's Discard, so the same policy field governs it and the same Undo reverses it.
+        PolicyGate.check(PolicyGate.Action.RESET_UNDO);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
-        boolean result;
+        DesignerDiscard.Done done;
+        String branch;
         synchronized (GitManager.lockFor(repo)) {
-            result = GitManager.discardChanges(repo.root(), paths.stream().map(repo::toRepoPath).toList());
+            try (Git git = getGit(repo.root())) {
+                done = DesignerDiscard.discard(git, repo, projectName, paths, who);
+                branch = git.getRepository().getBranch();
+            }
         }
-        if (result) {
-            GitProjectManager.importProject(projectName);
+        PageReset.Result res = done.result();
+        loadDiscarded(projectName, res.changed());
+        GitAudit.record(GitAudit.DISCARD, who, projectName, branch, res.after().name(),
+                "discarded " + res.changed().size() + " file(s) of " + paths.size() + " resource(s); backup "
+                        + res.backup() + "; from the Designer");
+        if (done.undoId() == null) {
+            return List.of("Discarded " + paths.size() + " resource(s); they are kept in " + res.backup(), "");
         }
-        return result;
+        return List.of("Discarded " + paths.size() + " resource(s); Undo puts them back", done.undoId());
+    }
+
+    @Override
+    protected String undoDiscardImpl(String projectName, String undoId) throws Exception {
+        projectName = project(projectName);
+        String who = caller(null);
+        PolicyGate.check(PolicyGate.Action.RESET_UNDO);
+        RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        PageUndo.Undone u;
+        String branch;
+        String head;
+        synchronized (GitManager.lockFor(repo)) {
+            try (Git git = getGit(repo.root())) {
+                u = DesignerDiscard.undo(git, repo, projectName, undoId);
+                branch = git.getRepository().getBranch();
+                org.eclipse.jgit.lib.ObjectId h = git.getRepository().resolve("HEAD");
+                head = h == null ? "" : h.name();
+            }
+        }
+        loadDiscarded(projectName, u.changed());
+        PageUndo.Action a = u.action();
+        GitAudit.record(GitAudit.UNDO, who, projectName, branch, head, "undid the " + a.kind() + " by " + a.user()
+                + " (" + a.before() + " → " + a.after() + "); from the Designer");
+        return "Undid the " + a.kind();
+    }
+
+    /** Files a discard or its undo wrote, loaded into the running gateway as the page's routes do. */
+    private void loadDiscarded(String projectName, List<String> changed) {
+        if (changed.isEmpty()) {
+            return;
+        }
+        GitProjectManager.importProject(projectName);
+        context.getProjectManager().requestScan();
     }
 
     @Override

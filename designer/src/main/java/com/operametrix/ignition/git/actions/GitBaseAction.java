@@ -847,6 +847,56 @@ public class GitBaseAction {
         progress.setVisible(true);
     }
 
+    /**
+     * Discards the resources' uncommitted changes as the Versioning page does: the gateway keeps
+     * them in a backup for 7 days first, so the outcome offers Undo, which puts them back from it.
+     * Call on the EDT.
+     */
+    public static void handleDiscardAction(List<String> paths) {
+        java.awt.Frame frame = context.getFrame();
+        // Only the discarded resources' Designer edits go; the rest stay unsaved as they were.
+        java.util.Set<String> only = new java.util.HashSet<>(paths);
+        List<String> done;
+        try {
+            done = offEdt("Discarding", () -> rpc.discardChanges(projectName, paths));
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(frame, "Failed to discard changes: " + ex.getMessage(),
+                    "Discard Changes", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        pullProjectFromGateway(only);
+        refreshAfterDiscard();
+        String message = done.get(0);
+        String undoId = done.size() > 1 ? done.get(1) : "";
+        if (undoId.isEmpty() || PolicyRefusals.reason("RESET_UNDO") != null) {
+            JOptionPane.showMessageDialog(frame, message, "Discard Changes", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        Object[] options = {"Undo", "OK"};
+        int choice = JOptionPane.showOptionDialog(frame, message, "Discard Changes", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.INFORMATION_MESSAGE, null, options, options[1]);
+        if (choice != 0) {
+            return;
+        }
+        String undone;
+        try {
+            undone = offEdt("Undoing the discard", () -> rpc.undoDiscard(projectName, undoId));
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(frame, "Could not undo the discard: " + ex.getMessage(), "Undo",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        pullProjectFromGateway(only);
+        refreshAfterDiscard();
+        JOptionPane.showMessageDialog(frame, undone, "Undo", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private static void refreshAfterDiscard() {
+        if (instance != null) {
+            instance.refreshCommitPanel();
+        }
+    }
+
     public static void handleRevertCommitAction(String commitHash, String shortHash, String message) {
         if (!noUnsavedChanges("Revert")) {
             return;
