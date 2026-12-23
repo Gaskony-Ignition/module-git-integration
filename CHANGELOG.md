@@ -28,6 +28,12 @@ upstream's; everything below is this fork.
   a runner with Playwright, and clicks through the unsigned module's commissioning screen.
 - Match remote checks with uncommitted changes in play; GET /credentials checked for real; the
   Designer phase waits for the imports instead of a fixed 3 s.
+- Run with docker.sh on 23/12/2026: the gateway phases 190 of 191 (the one failure, a second
+  user's session closed by an earlier restart, is fixed in the suite) and the web phase 230 of 232
+  (the two failures were deliberate breaks, below). Each new check was seen to fail with its
+  behaviour broken: no Match remote backup, a count instead of the file list, no pinned remote tip,
+  one shared preview, no Reset and undo gate, the host asked inside the lock, no force-delete
+  backup, and on the page the file list and the policy gate removed.
 
 ## [4.11.0] - 2026-12-19
 
