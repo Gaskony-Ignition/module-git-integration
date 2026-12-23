@@ -42,7 +42,8 @@ upstream's; everything below is this fork.
 - Match remote keeps what it discards: the old branch tip and the uncommitted files go under
   `refs/gitcfg/backup/<time>-match-remote` for 7 days, as Reset's do, and the toast names the ref.
 - Match remote compares the uncommitted files themselves with the list it showed, not their count:
-  one file swapped for another at the same count was discarded unseen. The dialog now names them (three, then how many more, and so for the commits), fitting 1366×640.
+  one file swapped for another at the same count was discarded unseen. The dialog now names them
+  (three, then how many more, and so for the commits), fitting 1366×640.
 - Match remote's list has its own id, which the confirm must send: another user's preview, or the
   same user's in another tab, no longer stands in for it. A list is confirmed once, expires after
   10 minutes, and is dropped when its confirm is refused.
@@ -83,7 +84,18 @@ upstream's; everything below is this fork.
   (holdMs, commitInMs) instead of sleeping; the Designer phase waits for the imports instead of a
   fixed 3 s, and has checks for the Combined write permission and Discard's backup, which need a
   real Designer to run.
-RUNS_PLACEHOLDER
+- Release run, docker.sh on 23/12/2026, an unsigned build of this code (`--modl`: the sandbox's
+  runner could not reach Maven to build its own): gateway phases 193 of 193; web phase 233 of 233.
+  The gateway run's build predates the last change, the Match remote dialog's three-line lists,
+  which only the web phase sees. The Designer phase was not run here (no Designer): its new checks
+  for the Combined write permission and Discard's backup await a run on a real Designer.
+- Break-checks, each run separately and seen failing, then restored: no Match remote backup; a count
+  instead of the file list; no pinned remote tip; one shared preview; previews keyed by user, not
+  by id; no Reset and undo gate; a list kept after a policy refusal; the host asked inside the lock;
+  no force-delete backup; no Sync — replace backup; the Match remote file list removed, all 20
+  files listed, the Reset and undo gate removed from the button; GatewayWriteTest with the
+  Designer's user type ignored; BranchProtectionTest with a cold branch answered "not protected";
+  the unit tests with the developer's ~/.gitconfig read (122 of 269 failed).
 
 ## [4.11.0] - 2026-12-19
 
