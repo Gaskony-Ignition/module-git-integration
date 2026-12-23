@@ -302,6 +302,8 @@ export interface RemoteResp {
   branch?: string;
   // Secret prefill (the embedded secret itself is never returned).
   secretMode?: "inline" | "reference";
+  // A credential (SSH key or HTTPS token, typed or stored) is attached to the remote.
+  credential?: boolean;
   username?: string;
   providerName?: string;
   secretName?: string;

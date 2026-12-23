@@ -13,14 +13,7 @@ const FirstRun = ({ onGo }: { onGo?: () => void }) => {
   });
   const openTab = useOpenTab();
   const configured = !!remote?.configured;
-  const uri = remote?.uri ?? "";
-  // A remote with a way in: a stored secret, an HTTPS username (its token is never returned), or
-  // SSH, which takes its key with the URL.
-  const credential =
-    configured &&
-    (remote?.secretMode === "reference" ||
-      !!remote?.username ||
-      /^(ssh:\/\/|git@)/.test(uri));
+  const credential = configured && !!remote?.credential;
   const pushed =
     configured &&
     (remote?.lastPush?.ok === true ||

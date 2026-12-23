@@ -2832,6 +2832,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 }
                 boolean referenced = secret != null && secret.isReferenced();
                 o.addProperty("secretMode", referenced ? "reference" : "inline");
+                // Whether the remote has a credential at all (Set up versioning's third step).
+                o.addProperty("credential", secret != null);
                 // Which provider secret it names is for WRITE users only: POST /secret-ref.
                 ConfigSync.Settings sync = ConfigSync.get();
                 JsonObject delivery = new JsonObject();

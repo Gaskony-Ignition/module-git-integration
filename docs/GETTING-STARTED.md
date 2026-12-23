@@ -76,8 +76,8 @@ certificate the gateway does not trust: docs/TROUBLESHOOTING.md).
 
 Press **Save Changes** (top right) to save the remote and its credential together.
 
-The step ticks off when the saved remote uses a stored secret, has an HTTPS username, or has an
-SSH address (an SSH key comes with the address).
+The step ticks off once the saved remote has a credential: an HTTPS username and token, or an SSH
+key, typed or stored.
 
 ### 4. Push for the first time
 
