@@ -50,4 +50,11 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // JGit reads the developer's ~/.gitconfig (user.home) and XDG config: one with
+    // commit.gpgsign=true made every test that commits fail. The tests get an empty home instead.
+    val home = layout.buildDirectory.dir("test-home").get().asFile
+    doFirst { home.mkdirs() }
+    systemProperty("user.home", home.absolutePath)
+    environment("XDG_CONFIG_HOME", home.absolutePath)
+    environment("GIT_CONFIG_NOSYSTEM", "1")
 }

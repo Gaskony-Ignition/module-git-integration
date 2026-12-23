@@ -58,22 +58,32 @@ upstream's; everything below is this fork.
   holding the gateway repository's lock, which held up every auto-commit and Designer meanwhile.
   Callers ask before the lock; one that did not (a branch never asked about) treats the branch as
   held until the answer arrives, so pending config is never committed onto a protected branch.
+- The auto-commit checks again, under the repository lock, that the branch is not held and no commit
+  hold is running: a switch to a protected branch that began while it was about to commit no longer
+  has its pending config committed there.
+- In the Combined layout a Designer's Pull, Abort merge and Finish merge need the gateway's config
+  write permission too; its Pull follows the policy's Sync — pull, as the page's Pull does. A
+  Designer's Abort merge follows Reset and undo and keeps the merge's state in a backup ref, as the
+  page's does; so does Discard Changes (`refs/gitcfg/backup/<time>-discard`).
+- The scheduled Sync — replace keeps the local commits and uncommitted files it discards under
+  `refs/gitcfg/backup/<time>-sync-replace` for 7 days, as Match remote does.
 - Force-deleting a branch with unpushed or unmerged commits keeps its tip under
   `refs/gitcfg/backup/<time>-delete-<branch>` for 7 days, and says so. A Designer's delete in Combined
   takes the gateway repository's lock, as the page's does.
 
 ### Tests
 - `test/regression/docker.sh` runs the gateway and web suites with Docker alone: it builds the
-  module unsigned (`./gradlew build -Punsigned`), a gateway image with git, the git-server image and
-  a runner with Playwright, and clicks through the unsigned module's commissioning screen.
-- Match remote checks with uncommitted changes in play; GET /credentials checked for real; the
-  Designer phase waits for the imports instead of a fixed 3 s.
-- Run with docker.sh on 23/12/2026: the gateway phases 190 of 191 (the one failure, a second
-  user's session closed by an earlier restart, is fixed in the suite) and the web phase 230 of 232
-  (the two failures were deliberate breaks, below). Each new check was seen to fail with its
-  behaviour broken: no Match remote backup, a count instead of the file list, no pinned remote tip,
-  one shared preview, no Reset and undo gate, the host asked inside the lock, no force-delete
-  backup, and on the page the file list and the policy gate removed.
+  module unsigned (`./gradlew build -Punsigned`) each run, a gateway image with git, the git-server
+  image and a runner with Playwright, gives each run its own gateway on a free port, runs as the
+  calling user, and clicks through the unsigned module's commissioning screen.
+- The gateway's unit tests no longer read the developer's ~/.gitconfig (one with commit.gpgsign
+  failed 122 of them).
+- Match remote checks with uncommitted changes in play, per-list ids, two sessions of one user and
+  a 20-file dialog at 1366×640; GET /credentials checked for real; hold waits poll the gateway
+  (holdMs, commitInMs) instead of sleeping; the Designer phase waits for the imports instead of a
+  fixed 3 s, and has checks for the Combined write permission and Discard's backup, which need a
+  real Designer to run.
+RUNS_PLACEHOLDER
 
 ## [4.11.0] - 2026-12-19
 

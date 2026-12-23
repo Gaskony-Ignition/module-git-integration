@@ -901,6 +901,32 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         `named=${named} head=${head()} want ${tip} gone=${!onDisk(f)} backup=${made} kept="${kept}" ${await toastText()}`);
     });
 
+    await check('Changes › toolbar Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: six named, and 14 more; Cancel keeps them', async () => {
+      await inSync();
+      await holiday();
+      remoteCommit('dev', 'gateway', `echo m > config/zz-web-m20-r-${RUN}.txt && git add -A && git commit -qm "web match twenty"`);
+      await api('POST', '/config-fetch', {});
+      await api('POST', '/commit-hold', { repo: 'config' });
+      let out = {};
+      try {
+        const dir = `${DATA}/config/zz-web-m20-${RUN}`;
+        dexec(`mkdir -p ${dir} && ${Array.from({ length: 20 }, (_, i) => `echo ${i + 1} > ${dir}/f${i + 1}.txt`).join(' && ')} && chown -R 2003:2003 ${dir}`);
+        await open();
+        await pg.setViewportSize({ width: 1366, height: 640 });
+        await button('Match remote…', toolbar()).click();
+        const list = modal().getByRole('list', { name: 'Uncommitted changes discarded' });
+        await list.waitFor({ timeout: 15000 });
+        out = { named: await list.locator('code').count(), more: await list.getByText('and 14 more').count(), inside: await inside(modal()), ...(await scrolls(1366, 640)) };
+        await cancelModal();
+        out.kept = dexec(`ls ${DATA}/config/zz-web-m20-${RUN} | wc -l`) === '20';
+      } finally {
+        dexec(`rm -rf ${DATA}/config/zz-web-m20-${RUN}`);
+        await until(async () => (await remote()).holdMs === 0, 60000, 1000);
+      }
+      // The page behind (the history grid) may scroll on its own; the dialog must fit and the page not scroll.
+      return pass(out.named === 6 && out.more === 1 && out.inside === true && !out.page.length && out.kept, JSON.stringify(out));
+    });
+
     await check('History › toolbar Match remote… (gateway repository) discards local commits after the preview', async () => {
       await inSync();
       await holiday();

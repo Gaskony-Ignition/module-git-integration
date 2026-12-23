@@ -150,6 +150,21 @@ async function configChange() {
   const files = (await api('GET', '/commit-files?hash=' + c.hash)).json.files || [];
   return { name, commit: c, files };
 }
+// The auto-committer has tried to commit since now: with no hold left, a flush was scheduled
+// (commitInMs >= 0), then ran and either declined (-1: a protected branch, an open merge's retry
+// unscheduled) or rescheduled itself (commitInMs grew). What it did is for the check to read.
+async function flushRan(ms = 90000) {
+  const rem = async () => (await api('GET', '/remote')).json;
+  const scheduled = await until(async () => { const r = await rem(); return r.holdMs === 0 && r.commitInMs >= 0 ? r : null; }, ms, 500);
+  if (!scheduled) return false;
+  let last = scheduled.commitInMs;
+  return !!(await until(async () => {
+    const c = (await rem()).commitInMs;
+    const ran = c === -1 || c > last;
+    last = c;
+    return ran;
+  }, ms, 300));
+}
 async function project(name) { return ((await api('GET', '/projects')).json.projects || []).find((p) => p.name === name); }
 const fileIn = (rel) => dexec(`cat ${DATA}/${rel} 2>/dev/null || true`);
 // As the gateway's own user, so the gateway can later change or delete what it writes.
@@ -684,8 +699,8 @@ async function sep1() {
     const t0 = gwMs();
     const h = await api('POST', '/commit-hold', { repo: 'config' });
     asGw(`echo hold > ${DATA}/${rel}`);
-    // Two sweeps and their 2 s quiet period, with the hold still on.
-    await sleep(32000);
+    // Two sweeps and their 2 s quiet period, with the hold still on: 32 s of the 45 s by the gateway's clock.
+    await until(async () => (await api('GET', '/remote')).json.holdMs <= 13000, 40000, 1000);
     const held = cgit('.', `status --porcelain -- ${rel}`) === `?? ${rel}` && cgit('.', `log --format=%H -- ${rel}`) === '';
     const at = await until(async () => +(cgit('.', `log -1 --diff-filter=A --format=%ct -- ${rel}`) || 0) * 1000, 60000, 1000);
     const by = at ? cgit('.', `log -1 --diff-filter=A --format=%an -- ${rel}`) : '';
@@ -2082,10 +2097,10 @@ async function sep3() {
     const groups = ((await api('GET', '/conflicts?repo=config')).json.conflicts || []).map((g) => `${g.path}:${g.files.join('+')}`).join(',');
     const r1 = await api('POST', '/resolve-conflict', { repo: 'config', paths: [`${HP}/config.json`], take: 'theirs' });
     const r2 = await api('POST', '/resolve-conflict', { repo: 'config', paths: [MC], take: 'merged', content: 'both\n' });
-    // Everything resolved: a commit now would complete the merge. The pull's own hold (30 s) and the
-    // 15 s sweep both run out before this looks again.
+    // Everything resolved: a commit now would complete the merge. The pull's own hold runs out and the
+    // auto-committer tries the waiting change before this looks again.
     asGw(`echo waiting > ${DATA}/${MID}`);
-    await sleep(52000);
+    await flushRan();
     const held = { head: cgit('.', 'rev-parse HEAD') === ours, merge: refAt('.', 'MERGE_HEAD') === tip, mid: cgit('.', `status --porcelain -- ${MID}`) };
     const f = await api('POST', '/merge-finish', { repo: 'config' });
     const m = cgit('.', 'rev-parse HEAD');
@@ -2874,7 +2889,24 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
       && again.status >= 400 && /Open Match remote again/.test(again.text) && none.status >= 400 && keptStill,
     `first ${first.json.uncommitted} second ${second.json.uncommitted} ids ${first.json.previewId}/${second.json.previewId}; confirm ${late.status} ${late.text.slice(0, 120)} kept=${kept}; again ${again.status} ${again.text.slice(0, 80)}; no id ${none.status}; kept=${keptStill}`);
   });
-  await check('Match remote is refused while the "Reset and undo" policy is off, and the local commit stays', async () => {
+  await check('Sync — replace keeps the local commit it discards in a backup ref', async () => {
+    const T = Date.now();
+    const tip = remoteCommit('dev', 'gateway', `echo theirs > config/regtest-repl-theirs-${T}.txt && git add -A && git commit -qm "replace over a local commit"`);
+    const mine = commitFiles('.', { [`config/regtest-repl-${T}.txt`]: 'local only\n' }, `local only ${T}`);
+    const refs = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-sync-replace$/.test(r));
+    const before = refs();
+    const d = await api('POST', '/config-delivery', { mode: 'replace', branch: 'main', intervalSeconds: 3600 });
+    const s = await api('POST', '/config-sync-now', {});
+    await api('POST', '/config-delivery', { mode: 'off', branch: 'main', intervalSeconds: 3600 });
+    const made = refs().filter((r) => !before.includes(r));
+    const parent = made.length === 1 ? cgit('.', `rev-parse ${made[0]}^`) : '';
+    // The branch is the remote's now (an auto-commit may follow the rescan), and the local commit left it.
+    const onTip = cgit('.', `merge-base --is-ancestor ${tip} HEAD && echo y || echo n`) === 'y';
+    const mineGone = cgit('.', `merge-base --is-ancestor ${mine} HEAD && echo y || echo n`) === 'n';
+    return pass(ok(d) && ok(s) && made.length === 1 && parent === mine && onTip && mineGone,
+      `sync ${s.text.slice(0, 160)} backups ${made} parent ${parent.slice(0, 7)} want ${mine.slice(0, 7)} on tip=${onTip} local gone=${mineGone}`);
+  });
+  await check('Match remote is refused while the "Reset and undo" policy is off, the local commit stays, and the refused list is gone', async () => {
     await holdLapsed();
     await configChange();
     const head = cgit('.', 'rev-parse HEAD');
@@ -2885,9 +2917,13 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     // Saving the policy is itself a config commit, so the branch moves on; the local commit is still in it.
     const kept = cgit('.', `merge-base --is-ancestor ${head} HEAD && echo y || echo n`) === 'y';
     await setPolicy({});
+    // The policy's refusal dropped the list as well: with the policy back on, it is not taken.
+    const stale = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const on = await matchRemote();
-    return pass(off.status >= 400 && /Match remote.*off/.test(off.text) && kept && ok(on),
-      `off ${off.status} ${off.text.slice(0, 160)} head ${after.slice(0, 7)}/${head.slice(0, 7)} on ${on.status} ${on.text.slice(0, 100)}`);
+    // Refused as an unknown list, not for the branch having moved since (saving the policy moved it).
+    return pass(off.status >= 400 && /Match remote.*off/.test(off.text) && kept && stale.status >= 400
+      && stale.json.error === 'Open Match remote again to see what it would discard.' && ok(on),
+      `off ${off.status} ${off.text.slice(0, 160)} stale ${stale.status} ${stale.text.slice(0, 80)} head ${after.slice(0, 7)}/${head.slice(0, 7)} on ${on.status} ${on.text.slice(0, 100)}`);
   });
   await check('a change shows as pending at once, with the seconds until it is committed, and the delay is the policy\'s', async () => {
     const sv = await setPolicy({ commitQuietSeconds: 8 });
@@ -2923,7 +2959,8 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     await matchRemote();
     const top = await topCommit();
     await holidayNow('2026-12-27T00:00:00Z');
-    await sleep(20000);
+    // The auto-committer has looked at the change (and, the branch held, left it).
+    await flushRan();
     const r = await rem();
     const still = await topCommit();
     asColleague('mkdir -p config; echo hi > config/remote-note.txt; git add -A; git commit -qm "remote change"');

@@ -20,6 +20,7 @@ import {
   pullCmd,
   pushCmd,
 } from "./commands";
+import { ShortList } from "./CommitPanel";
 
 // Fetch, Pull (or Join remote history), Match remote and Push for the gateway repository,
 // with their refusals and confirm dialogs. The page header and the Graph tab's toolbar both place
@@ -260,16 +261,12 @@ export const useConfigRemoteActions = (
                     {matchPreview.uncommitted === 1 ? "" : "s"} are discarded
                     too:
                   </p>
-                  <ul>
-                    {(matchPreview.uncommittedFiles ?? [])
-                      .slice(0, 20)
-                      .map((f) => (
-                        <li key={f}>{f}</li>
-                      ))}
-                    {matchPreview.uncommitted > 20 ? (
-                      <li>… and {matchPreview.uncommitted - 20} more</li>
-                    ) : null}
-                  </ul>
+                  {/* Six, then "and N more": the dialog fits 1366×640 with no scroll. */}
+                  <ShortList
+                    label="Uncommitted changes discarded"
+                    items={matchPreview.uncommittedFiles ?? []}
+                    total={matchPreview.uncommitted}
+                  />
                 </>
               ) : null}
               <p>

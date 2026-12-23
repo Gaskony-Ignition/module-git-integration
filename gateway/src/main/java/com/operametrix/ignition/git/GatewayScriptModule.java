@@ -289,11 +289,18 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                            boolean importTheme,
                            boolean importImages) throws Exception {
 
+        RepoLocator.Repo repo = GitManager.repoFor(projectName);
+        if (repo.scoped()) {
+            // Combined: the pull merges into the gateway repository, every project and the config,
+            // so it is gated as the page's Pull is (the policy's Sync — pull) and needs the gateway
+            // write permission like a branch switch (the lead's review, 23/12/2026).
+            PolicyGate.checkDelivery("pull");
+            requireGatewayWrite("a pull");
+        }
         if (!projectHasRemote(projectName)) {
             throw new RuntimeException("No remote repository configured. Add a remote before pulling.");
         }
 
-        RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
             org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
             // The network fetch runs outside the gateway repository's lock, so a slow remote does
@@ -1665,26 +1672,39 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     @Override
     protected boolean abortMergeImpl(String projectName) {
         projectName = project(projectName);
+        String who = caller(null);
+        // As the page's Abort merge: the policy's Reset and undo, and the merge's state kept in a
+        // backup ref before the files go back (PageMerge.abort).
+        PolicyGate.check(PolicyGate.Action.RESET_UNDO);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
-            org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
-            boolean result;
+            requireGatewayWrite("aborting a merge");
             synchronized (GitManager.lockFor(repo)) {
                 ConfigAutoCommitter.hold(30_000);
-                result = GitManager.abortMerge(repo.root());
+                abortKeepingBackup(repo.root(), who);
             }
             // HEAD does not move, but the conflicted files on disk go back to it, config included.
             afterGatewayWide(projectName, null);
-            return result;
+            return true;
         }
-        boolean result;
         synchronized (GitManager.lockFor(repo)) {
-            result = GitManager.abortMerge(getProjectFolderPath(projectName));
+            abortKeepingBackup(getProjectFolderPath(projectName), who);
         }
-        if (result) {
-            GitProjectManager.importProject(projectName);
+        GitProjectManager.importProject(projectName);
+        return true;
+    }
+
+    private static void abortKeepingBackup(java.nio.file.Path root, String who) {
+        try (Git git = getGit(root)) {
+            PageMerge.Aborted a = PageMerge.abort(git, who);
+            GitAudit.record(GitAudit.MERGE_ABORT, who, null, git.getRepository().getBranch(),
+                    git.getRepository().resolve("HEAD").name(), "aborted the merge, " + a.changed().size()
+                            + " file(s) put back; backup " + a.backup() + "; from the Designer");
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
         }
-        return result;
     }
 
     @Override
@@ -1694,6 +1714,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
+            requireGatewayWrite("finishing a merge");
             boolean result;
             synchronized (GitManager.lockFor(repo)) {
                 result = GitManager.completeMergeCommit(repo.root(), projectName, userName);

@@ -1353,6 +1353,17 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       return pass(comb && /Not done: in the Combined layout a branch switch/.test(said) && branchOf(PL) === from,
         `combined=${comb} from=${from} now=${branchOf(PL)} said ${JSON.stringify(said.slice(0, 300))}`);
     });
+    await dz('Combined › Pull without the gateway\'s config write permission is refused, saying so, and moves nothing', async () => {
+      // A commit on the remote for the pull to bring in, were it allowed.
+      const before = cgit('.', 'rev-parse HEAD');
+      await dockTab('Commit');
+      await press(MAIN(), 'Pull', { cls: '^JButton ' });
+      await waitWin('^Pull$', 20000);
+      await press('^Pull$', 'Pull');
+      const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
+      closeErrors();
+      return pass(/Combined layout a pull/.test(said) && cgit('.', 'rev-parse HEAD') === before, `head ${before.slice(0, 7)}→${cgit('.', 'rev-parse HEAD').slice(0, 7)} said ${JSON.stringify(said.slice(0, 300))}`);
+    });
     await dz('Combined › Branch popup › Create Branch without the gateway\'s config write permission is refused and creates nothing', async () => {
       await openBranches();
       await pressTip(BM, 'Create Branch...');

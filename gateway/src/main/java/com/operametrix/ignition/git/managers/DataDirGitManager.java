@@ -616,6 +616,12 @@ public class DataDirGitManager {
             if (!isInitialized() || getStatus().isEmpty()) {
                 return false;
             }
+            // Checked again under the lock: a branch switch (to a protected branch) or a commit hold
+            // that began after the committer's own checks must not have its pending config committed.
+            // Under the lock the host is not waited on; a branch not yet asked about counts as held.
+            if (autoCommitHeld() || ConfigAutoCommitter.holdMs() > 0) {
+                return false;
+            }
             List<ConfigChange> status = getStatus();
             List<String> changed = status.stream().map(ConfigChange::path).toList();
             try (Git git = GitManager.getGit(dataDir())) {
@@ -2013,6 +2019,9 @@ public class DataDirGitManager {
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
         }
+        // Taken out before anything else, the policy included: a list is confirmed once, and any
+        // refusal drops it too.
+        KeptPreview kept = previewId == null ? null : PREVIEWS.remove(previewId);
         // A reset to the remote's branch: allowed where Sync — replace is, not where only pull is,
         // and, being a hard reset, only where the "Reset and undo" policy is on (Nigel, 22/12/2026).
         PolicyGate.checkDelivery("replace");
@@ -2030,8 +2039,6 @@ public class DataDirGitManager {
                 throw new RuntimeException(e);
             }
         }
-        // Taken out before anything else: a list is confirmed once, and a refusal drops it too.
-        KeptPreview kept = previewId == null ? null : PREVIEWS.remove(previewId);
         if (kept == null || !kept.who().equals(previewKey(who))
                 || System.currentTimeMillis() - kept.at() > PREVIEW_TTL_MS
                 || !kept.preview().head().equals(previewedHead)) {
@@ -2197,11 +2204,13 @@ public class DataDirGitManager {
                             .filter(p -> !isNestedRepo(p)).count();
                     List<String> files = changedBetween(repo, head, tip);
 
-                    // Match remote keeps what it throws away, as Reset does: the old HEAD plus the
-                    // uncommitted files as they are on disk, pruned after the same seven days.
+                    // Match remote and the scheduled Sync — replace keep what they throw away, as Reset
+                    // does: the old HEAD plus the uncommitted files as they are on disk, pruned after the
+                    // same seven days.
                     String backup = null;
-                    if (shown != null && head != null) {
-                        backup = PageReset.writeBackup(repo, head, uncommittedFiles(repo, git), "match-remote", who);
+                    if (head != null && (discardedCommits > 0 || discardedChanges > 0)) {
+                        backup = PageReset.writeBackup(repo, head, uncommittedFiles(repo, git),
+                                shown != null ? "match-remote" : "sync-replace", shown != null ? who : null);
                         PageReset.prune(repo, System.currentTimeMillis());
                     }
                     // Hold the auto-committer first: it must not commit the rescan's own events, or
