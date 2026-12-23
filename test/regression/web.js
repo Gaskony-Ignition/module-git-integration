@@ -829,7 +829,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         const all = modal().getByRole('list', { name: 'Uncommitted changes discarded' });
         out.all = await all.locator('code').count();
         out.boxScrolls = await all.evaluate((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto');
-        out.insideAll = await inside(modal());
+        // The list scrolls by design here, so the dialog's own box is what must fit the window.
+        const bb = await modal().first().boundingBox();
+        out.insideAll = !!bb && bb.y >= 0 && bb.x >= 0 && bb.y + bb.height <= 640 && bb.x + bb.width <= 1366;
         out.pageAll = (await scrolls(1366, 640)).page;
         await cancelModal();
         out.kept = dexec(`ls ${DATA}/config/zz-web-m20-${RUN} | wc -l`) === '20';
