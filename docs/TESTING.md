@@ -33,6 +33,24 @@ regression suite covers those in the real Designer.
 
 ## Regression suite
 
+With only Docker (Linux):
+
+```bash
+test/regression/docker.sh                    # sep1 … sync
+test/regression/docker.sh --only web         # the Versioning page, clicked
+```
+
+`docker.sh` builds three images once, each labelled with its Dockerfile's hash so an edited
+Dockerfile rebuilds it (`--rebuild` forces all three): `gitreg-gateway` (Ignition 8.3.10 with git),
+`gitreg-gitserver` (the TLS git servers' tools) and `gitreg-runner` (Node, Playwright's Chromium,
+the docker CLI, JDK 17, curl, unzip, ssh-keygen). With no `.modl` in `build/` it builds the module
+unsigned (`./gradlew build -Punsigned`) in the runner. Then it runs `run.sh --local` in the runner,
+on the host network with the Docker socket: a throwaway gateway on port 8097 started with
+`-Dignition.allowunsignedmodules=true`, which `commission.js` trusts through the commissioning screen
+(Trust Unsigned Module, then the licence). `--only` and `--keep` pass through to `run.sh`.
+
+With the rig tool and a signed build:
+
 ```bash
 rm -rf build/moduleContent && ./gradlew build
 test/regression/run.sh gitreg            # any free rig slot name
@@ -638,7 +656,7 @@ Three phases run only with `--only`:
 |---|---|
 | unit | `./gradlew test` |
 | designer-unit | `./gradlew :designer:test -x :web-ui:build` |
-| regression | `test/regression/run.sh --local` |
-| web | `test/regression/run.sh --local --only web` |
+| regression | `test/regression/docker.sh` (or `test/regression/run.sh --local`) |
+| web | `test/regression/docker.sh --only web` (or `test/regression/run.sh --local --only web`) |
 | scheduled | `test/regression/run.sh --local --only scheduled` |
 | designer | `test/regression/run.sh --local --only designer` |
