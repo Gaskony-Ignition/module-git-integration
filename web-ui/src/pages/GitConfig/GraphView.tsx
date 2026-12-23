@@ -1722,11 +1722,11 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
                   once pull request state is set up.
                 </p>
                 <p>
-                  <strong>Delete merged branches</strong> (Settings › Policy,
-                  on unless you turn it off) removes, after Fetch, a local branch only
-                  when the remote no longer has it and its commits are already
-                  in the remote&apos;s default branch. A branch with unmerged
-                  commits is never deleted.
+                  <strong>Delete merged branches</strong> (Settings › Policy, on
+                  unless you turn it off) removes, after Fetch, a local branch
+                  only when the remote no longer has it and its commits are
+                  already in the remote&apos;s default branch. A branch with
+                  unmerged commits is never deleted.
                 </p>
               </div>
             ) : null}
