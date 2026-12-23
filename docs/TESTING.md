@@ -321,7 +321,7 @@ definitions those phases would trip over. The three:
 | Settings › Policy: Delete merged branches tick | web | `test/regression/web.js` "Settings › Policy › Delete merged branches tick is saved both ways" | web |
 | Changes toolbar: Match remote… (preview, confirm) | web | `test/regression/web.js` "Changes › toolbar Match remote… discards local commits after the preview" | web |
 | Changes toolbar: Match remote… Cancel | web | `test/regression/web.js` "Changes › toolbar Match remote… › Cancel keeps the local commits" | web |
-| Changes toolbar: Match remote… names each uncommitted file and keeps them in a backup | web | `test/regression/web.js` "Changes › toolbar Match remote… names each uncommitted file it discards, and keeps them in a backup" | web |
+| Changes toolbar: Match remote… names each uncommitted file (one in the singular) and keeps them in a backup | web | `test/regression/web.js` "Changes › toolbar Match remote… names each uncommitted file it discards (one reads in the singular), and keeps them in a backup" | web |
 | Changes toolbar: Match remote… off with Reset and undo off | web | `test/regression/web.js` "Changes › toolbar Match remote… is off with Reset and undo off in the Git policy, and says why" | web |
 | Changes toolbar: Push, confirm | web | `test/regression/web.js` "Changes › toolbar Push sends the branch as writer" | web |
 | Changes toolbar: Push, Cancel | web | `test/regression/web.js` "Changes › toolbar Push › Cancel pushes nothing" | web |
@@ -501,7 +501,7 @@ definitions those phases would trip over. The three:
 | Settings › Git ignore: Show excluded tick | web | `test/regression/web.js` "Git ignore › Show excluded off hides excluded rows" | web |
 | Settings › Git ignore: Jump to | web | `test/regression/web.js` "Git ignore › Jump to opens just that folder" | web |
 | Settings › Git ignore: ? what is not versioned | web | `test/regression/web.js` "Git ignore › ? explains what is not versioned" | web |
-| Ignored changes notice: Git ignore link and Dismiss | web | `test/regression/web.js` "Ignored changes › Git ignore link and Dismiss" | web |
+| Ignored changes notice: on Changes and Settings › Git ignore only, Git ignore link and Dismiss | web | `test/regression/web.js` "Ignored changes › shown on Changes and Git ignore only; Git ignore link and Dismiss" | web |
 | Logs: Clear | web | `test/regression/web.js` "Logs › lists the events and Clear empties them" | web |
 | Settings › Remote: Use a different username tick | web | `test/regression/web.js` "Remote › Use a different username: unticked sends \"git\", ticked sends the name typed" | web |
 | Settings › Policy, Remote and Runner: Resource Definitions menu Create Override / Move Definition / Remove Override and the Collection / Select Definition pickers | web | `test/regression/web.js` "Policy/Remote/Runner › ⋮ Create Override, Collection Dev", "… Move Definition, Collection Prod", "… Remove Override" | web |

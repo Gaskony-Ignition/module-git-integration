@@ -158,7 +158,12 @@ const GitConfig = () => {
             <strong>{data.policy?.mode || "core"}</strong>
           </p>
         ) : null}
-        {initialized ? <IgnoredChangesNotice /> : null}
+        {/* Only where it is acted on: above Help, Logs or Projects it pushed the tab past 1366×640. */}
+        {initialized &&
+        (tab === "changes" ||
+          (tab === "settings" && settingsTab === "excluded")) ? (
+          <IgnoredChangesNotice />
+        ) : null}
         <div className="gitcfg-tabs" role="tablist">
           {TABS.map(([key, label]) => (
             <button

@@ -40,6 +40,8 @@ module.exports = (h) => {
       fs.mkdirSync(E.SHOTS, { recursive: true });
       if (!was || was.height !== height) await pg.setViewportSize({ width: 1366, height });
       await sleep(1200);
+      // A success toast from the check's own click is not part of the picture: up to 8 s for it to go.
+      await until(async () => ((await pg.getByText(/^Success/).count()) === 0 ? true : null), 8000, 400).catch(() => {});
       await pg.screenshot({ path: path.join(E.SHOTS, file), fullPage: full, animations: 'disabled' });
       console.log(`shot ${file}`);
     } catch (e) {
@@ -928,13 +930,13 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await api('POST', '/config-fetch', {});
       await open();
       await button('Match remote…', toolbar()).click();
-      await modal().getByText(/are discarded/).first().waitFor({ timeout: 15000 });
+      await modal().getByText(/(is|are) discarded/).first().waitFor({ timeout: 15000 });
       await confirm('Match remote');
       const got = await until(async () => head() === tip, 30000);
       return pass(got && onDisk('config/zz-web-match.txt'), `head=${head()} want ${tip} ${await toastText()}`);
     });
 
-    await check('Changes › toolbar Match remote… names each uncommitted file it discards, and keeps them in a backup', async () => {
+    await check('Changes › toolbar Match remote… names each uncommitted file it discards (one reads in the singular), and keeps them in a backup', async () => {
       await inSync();
       await holiday();
       const tip = remoteCommit('dev', 'gateway', `echo m > config/zz-web-mdirty-r-${RUN}.txt && git add -A && git commit -qm "web match dirty"`);
@@ -948,6 +950,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await open();
       await button('Match remote…', toolbar()).click();
       const named = await modal().getByText(f, { exact: true }).waitFor({ timeout: 15000 }).then(() => true, () => false);
+      // One file: "1 uncommitted change is discarded", not "are".
+      const said = (await modal().innerText()).replace(/\s+/g, ' ');
+      const singular = /\b1 uncommitted change is discarded\b/.test(said) && !/\b1 (uncommitted change|commit\b[^.:]*) are discarded/.test(said);
       await shot('versioning-match-remote.png', { height: 768 });
       await confirm('Match remote');
       const got = await until(async () => head() === tip, 30000);
@@ -955,8 +960,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const kept = made.length === 1 ? cgit('.', `show ${made[0]}:${f}`) : '';
       // The 45 s hold outlasts this check: the next one needs the auto-commit back.
       await until(async () => (await remote()).holdMs === 0, 60000, 1000);
-      return pass(named && got && !onDisk(f) && kept === 'unsaved',
-        `named=${named} head=${head()} want ${tip} gone=${!onDisk(f)} backup=${made} kept="${kept}" ${await toastText()}`);
+      return pass(named && singular && got && !onDisk(f) && kept === 'unsaved',
+        `named=${named} singular=${singular} head=${head()} want ${tip} gone=${!onDisk(f)} backup=${made} kept="${kept}" ${await toastText()}`);
     });
 
     await check('Changes › toolbar Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: three named, and 17 more, Show all lists the 20 in a box that scrolls; Cancel keeps them', async () => {
@@ -1003,7 +1008,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const { branch: b } = await upstreamOf();
       const want = `git fetch origin ${b}\ngit reset --hard origin/${b}\ngit clean -fd`;
       await button('Match remote…', toolbar()).click();
-      await modal().getByText(/are discarded/).first().waitFor({ timeout: 15000 });
+      await modal().getByText(/(is|are) discarded/).first().waitFor({ timeout: 15000 });
       await confirm('Match remote');
       const got = await until(async () => head() === tip, 30000);
       const last = await lastShows(want);
@@ -1035,7 +1040,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const before = head();
       await open();
       await button('Match remote…', toolbar()).click();
-      await modal().getByText(/are discarded/).first().waitFor({ timeout: 15000 });
+      await modal().getByText(/(is|are) discarded/).first().waitFor({ timeout: 15000 });
       await cancelModal();
       return pass(head() === before && !onDisk('config/zz-web-match-cancel.txt'), `head ${before}→${head()} file=${onDisk('config/zz-web-match-cancel.txt')}`);
     });
@@ -3345,6 +3350,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
         await graph(PA, head(RA));
         await button('File flow').click();
         await flowRow(`${F}/d.txt`).waitFor({ timeout: 30000 });
+        await shot('versioning-file-flow.png');
         const rows = {};
         for (const f of ['a', 'b', 'c', 'd']) rows[f] = await flowOf(`${F}/${f}.txt`);
         const note = (await pg.locator('.gitcfg-flow [role="note"]').innerText()).trim();
@@ -3414,7 +3420,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
             await pg.setViewportSize({ width: 1366, height: H });
             await sleep(700);
             out[`${view} ${H}`] = await fit();
-            if (H === 900) await shot(view === 'Graph' ? 'versioning-graph.png' : 'versioning-file-flow.png');
+            if (H === 900 && view === 'Graph') await shot('versioning-graph.png');
           }
           await pg.setViewportSize({ width: 1366, height: 640 });
           await sleep(500);
@@ -3739,7 +3745,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       await button('Expand').click();
       const deep = ((await api('GET', '/tree?path=config/resources')).json.entries || []).map((e) => e.name);
       const got = await until(async () => { const n = await rowNames(); return deep.every((w) => n.includes(w)) ? n : null; }, 20000, 500);
-      await shot('excluded-files.png', { height: 1500 });
+      await shot('excluded-files.png', { height: 1100 });
       return pass(got && deep.length > 0, `config/resources children ${deep.join(',')} not all shown`);
     });
 
@@ -3769,7 +3775,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
     });
 
     // ── Ignored changes notice ──
-    await check('Ignored changes › Git ignore link and Dismiss', async () => {
+    await check('Ignored changes › shown on Changes and Git ignore only; Git ignore link and Dismiss', async () => {
       const { name } = await holiday();
       await waitSettled();
       await api('POST', '/ignore', { exclude: [HOL(name)], include: [] });
@@ -3779,6 +3785,15 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       await shot('versioning-ignored-changes.png');
       await pg.locator('.gitcfg-ignored-notice').getByRole('button', { name: 'Git ignore' }).click();
       const onTab = await tabSelected('Git ignore');
+      // Shown on Git ignore too, and on no other tab: above Help it pushed Practice past 1366×640.
+      const onIgnore = await pg.locator('.gitcfg-ignored-notice').count();
+      const elsewhere = {};
+      for (const t of ['History', 'Projects', 'Logs', 'Help']) {
+        await tab(t);
+        await sleep(500);
+        elsewhere[t] = await pg.locator('.gitcfg-ignored-notice').count();
+      }
+      const only = onIgnore === 1 && Object.values(elsewhere).every((n) => n === 0);
       await open('Changes');
       await pg.locator('.gitcfg-ignored-notice summary').click();
       const acked = pg.waitForResponse((r) => r.url().includes('/ignored-changes-ack'), { timeout: 15000 }).then((r) => r.status(), () => 'no request');
@@ -3788,7 +3803,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       // On a miss: whether the click reached the gateway, and what is still listed (with change times).
       const left = gone ? [] : ((await api('GET', '/ignored-changes')).json.items || []).map((i) => `${i.resource}@${i.time} by ${i.actor}`);
       await api('POST', '/ignore', { exclude: [], include: [HOL(name)] });
-      return pass(listed && onTab && gone, `listed=${listed} tab=${onTab} ack=${ackStatus} dismissed=${gone} left=${JSON.stringify(left)}`);
+      return pass(listed && onTab && only && gone, `listed=${listed} tab=${onTab} on Git ignore ${onIgnore}, elsewhere ${JSON.stringify(elsewhere)} ack=${ackStatus} dismissed=${gone} left=${JSON.stringify(left)}`);
     });
 
     // ── Logs ──
@@ -3887,7 +3902,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
         await api('POST', '/config-fetch', {});
         await graph(undefined, head());
         out.match = await paletteChoose('match', 'Match remote…');
-        await modal().getByText(/are discarded/).first().waitFor({ timeout: 15000 });
+        await modal().getByText(/(is|are) discarded/).first().waitFor({ timeout: 15000 });
         await confirm('Match remote');
         out.matched = !!(await until(async () => head() === mt, 30000));
         // Join remote history…: on a remote that shares no history, this gateway goes on top.

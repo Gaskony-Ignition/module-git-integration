@@ -240,7 +240,8 @@ export const useConfigRemoteActions = (
                   <p className="gitcfg-join-head">
                     {matchPreview.ahead} commit
                     {matchPreview.ahead === 1 ? "" : "s"} on this gateway, not
-                    on the remote, are discarded:
+                    on the remote, {matchPreview.ahead === 1 ? "is" : "are"}{" "}
+                    discarded:
                   </p>
                   <ShortList
                     label="Commits discarded"
@@ -254,7 +255,8 @@ export const useConfigRemoteActions = (
                 <>
                   <p className="gitcfg-join-head">
                     {matchPreview.uncommitted} uncommitted change
-                    {matchPreview.uncommitted === 1 ? "" : "s"} are discarded
+                    {matchPreview.uncommitted === 1 ? "" : "s"}{" "}
+                    {matchPreview.uncommitted === 1 ? "is" : "are"} discarded
                     too:{" "}
                     {!showAllFiles &&
                     (matchPreview.uncommittedFiles?.length ?? 0) > 3 ? (
