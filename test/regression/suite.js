@@ -2920,8 +2920,9 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     // The policy's refusal dropped the list as well: with the policy back on, it is not taken.
     const stale = await api('POST', '/config-match-remote', { confirm: true, head: pv.json.head, previewId: pv.json.previewId });
     const on = await matchRemote();
+    // Refused as an unknown list, not for the branch having moved since (saving the policy moved it).
     return pass(off.status >= 400 && /Match remote.*off/.test(off.text) && kept && stale.status >= 400
-      && /Open Match remote again/.test(stale.text) && ok(on),
+      && stale.json.error === 'Open Match remote again to see what it would discard.' && ok(on),
       `off ${off.status} ${off.text.slice(0, 160)} stale ${stale.status} ${stale.text.slice(0, 80)} head ${after.slice(0, 7)}/${head.slice(0, 7)} on ${on.status} ${on.text.slice(0, 100)}`);
   });
   await check('a change shows as pending at once, with the seconds until it is committed, and the delay is the policy\'s', async () => {
