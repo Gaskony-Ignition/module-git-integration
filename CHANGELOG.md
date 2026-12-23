@@ -54,7 +54,11 @@ upstream's; everything below is this fork.
   (holdMs, commitInMs) instead of sleeping; the Designer phase waits for the imports instead of a
   fixed 3 s, and has checks for the Combined write permission and Discard's backup, which need a
   real Designer to run.
-RUNS_PLACEHOLDER
+- Release run, docker.sh on 23/12/2026 with an unsigned build of the final code (`./gradlew build
+  -Punsigned` from that commit, given with `--modl`: the sandbox's runner could not reach Maven to
+  build its own): gateway phases 194 of 194, web phase 233 of 233. The Designer phase was not run
+  here (no Designer): its checks for the Combined write permission, Discard's backup and the
+  Combined conflict resolve await a run on a real Designer.
 - Break-checks, each run separately and seen failing, then restored: no Match remote backup; a count
   instead of the file list; no pinned remote tip; one shared preview; previews keyed by user, not by
   id; no Reset and undo gate; a list kept after a policy refusal; the host asked inside the lock; no
