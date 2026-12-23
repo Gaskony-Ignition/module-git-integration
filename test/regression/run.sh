@@ -226,6 +226,6 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
 fi
 . "$ST/env"
 
-export GW_URL GW_PASS RIG_TOOL="$RIG" RIG_NAME="$NAME" RIG_RIG="${RIGNAME:-}" CONTAINER LOCAL \
+export IGNITION GW_URL GW_PASS RIG_TOOL="$RIG" RIG_NAME="$NAME" RIG_RIG="${RIGNAME:-}" CONTAINER LOCAL \
   GIT_PORT=$PORT BR W_PW R_PW ONLY STATE_DIR="$ST" MODL_VERSION=$VER
 node "$HERE/suite.js"
