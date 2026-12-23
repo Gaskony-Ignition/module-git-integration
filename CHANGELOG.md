@@ -76,6 +76,24 @@ upstream's; everything below is this fork.
   from the button; GatewayWriteTest with the Designer's user type ignored; BranchProtectionTest with
   a cold branch answered "not protected"; the unit tests with the developer's ~/.gitconfig read (122
   of 269 failed).
+- The Designer checks for the Combined write permission now withhold it by pointing it at a role
+  only a second user (dz-gwwrite) holds, which runs the config scans: withheld from admin, it also
+  refused admin's scan that should have given it back, so later checks failed with 403. Setup that
+  needs the permission (a remote, a push, the branch to check out) runs before it is withheld; git
+  status polls use `--no-optional-locks`, so they no longer take the index lock from the gateway.
+  New Designer checks: Complete Merge and Abort Merge refused in Combined without the permission,
+  and a README at a project root kept through a Designer checkout and Abort merge, the next Pull
+  going through. The Merge Conflicts popup stays open between the resolve and Complete/Abort checks
+  (closing it asks Abort Merge, whose prompt took the next check's clicks).
+- Run on 24/12/2026 on a signed build of the final code (`run.sh gitreg --rig oci`): default
+  phases 194 of 194, web 233 of 233, Designer 76 of 76.
+- Designer break-checks, each a signed build run on its own and seen failing, then restored: no Reset
+  and undo gate on Discard, and no write check on Pull, Abort merge, branch delete and branch switch
+  (Discard, Checkout, Delete and Pull checks failed); the loose-root-file fix reverted and no write
+  check on branch create (Create and README checks failed); no write check on resolving a conflict
+  outside the project (resolve check failed); no write check on Abort merge alone, and on Finish
+  merge alone (the Complete/Abort check failed each time). A pre-fix build showed "Failed to discard
+  changes: null" in the Discard check.
 
 ## [4.11.0] - 2026-12-19
 
