@@ -16,7 +16,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 module.exports = (h) => {
-  const { E, GW, SRV, BR, D, DATA, srv, fromSrv, api, plat, ok, check, pass, until, sleep, rsh, cgit, dexec,
+  const { E, GW, SRV, BR, D, DATA, srv, fromSrv, api, plat, call, session, ok, check, pass, until, sleep, rsh, cgit, dexec,
     remoteCommit, bareRev, logLines, project } = h;
   const C = E.DESIGNER_CONTAINER || 'ignition-designer-web';
   const TOOL = E.DESIGNER_DRIVE || '/Home-Claude/ignition-claude-toolkit/plugins/ignition/skills/designer-drive/tool';
@@ -699,18 +699,19 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
       const r = await waitFor(() => changeRow(/util/), 20000, 'util listed');
       const pol = await api('POST', '/policy', { resetUndo: false });
-      let said = '';
+      let said = '', shown = [];
       try {
         await rowMenu(mainTitle, colX(changesTable(), 'Resource'), r.y, 'Discard Changes');
         if (await waitWin('^Discard Changes$', 5000).catch(() => null)) await answer('Discard Changes', 'Yes');
         said = await waitFor(() => { const x = texts('').join(' '); return /Reset, discard and undo are off/.test(x) && x; }, 30000, 'the refusal').catch(() => '');
+        shown = windows().filter((w) => /error/i.test(w.title)).map((w) => texts(exact(w.title)).join(' '));
         windows().filter((w) => /error/i.test(w.title)).forEach((w) => closeWin(w.title));
       } finally {
         await api('POST', '/policy', {});
       }
       const still = fileOf(PL, CODE).includes('dz-policy');
       g(PL, `checkout -- ${CODE}`);
-      return pass(ok(pol) && !!said && still, `policy ${pol.status} said=${!!said} still edited=${still}`);
+      return pass(ok(pol) && !!said && still, `policy ${pol.status} said=${!!said} still edited=${still} error windows=${JSON.stringify(shown).slice(0, 400)}`);
     });
 
     await dz('Commit panel › Themes snapshots the project\'s theme into the project', async () => {
@@ -1286,23 +1287,74 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
 
     // ── Combined: a Designer's branch switch, create and delete act on the whole gateway repository,
     // so they need the gateway's config write permission as well as the policy's (4.11.1). The
-    // suite's admin has the Administrator role; the write permission is pointed at a role nobody
-    // has, then put back.
+    // Designer and the suite's own session are both admin, so withholding the permission from admin
+    // also refuses the suite's config scan, and with it the scan that would give it back. It is
+    // withheld by pointing it at a role only a second user, dz-gwwrite, has; that user's session
+    // runs the scans and reads the record back.
     const SECP = `${DATA}/config/resources/core/ignition/security-properties/config.json`;
-    let writeWas = null;
-    async function gatewayWriteRole(role) {
+    const USERS = `${DATA}/config/resources/core/ignition/user-source/default/users.json`;
+    const GWW = 'dz-gwwrite', GWW_ROLE = 'DzGatewayWrite';
+    let writeWas = null, writer = null;
+    const writeFileAsRoot = (f, text) => dexec(`echo ${Buffer.from(text).toString('base64')} | base64 -d > ${f}`);
+    const writerPlat = (m, p, b) => call(m, GW + '/data/api/v1' + p, b, {}, writer);
+    async function gatewayWriter() {
+      if (writer) return writer;
+      const u = JSON.parse(dexec(`cat ${USERS}`));
+      let role = u.roles.find((r) => r.rolename === GWW_ROLE);
+      if (!role) {
+        const admin = u.roles.find((r) => r.rolename === 'Administrator');
+        role = { ...admin, uuid: require('crypto').randomUUID(), rolename: GWW_ROLE };
+        u.roles.push(role);
+      }
+      if (!u.users.some((x) => x.username === GWW)) {
+        const copy = JSON.parse(JSON.stringify(u.users.find((x) => x.username === 'admin')));
+        Object.assign(copy, { username: GWW, uuid: require('crypto').randomUUID(), roles: [...copy.roles, role.uuid] });
+        u.users.push(copy);
+      }
+      writeFileAsRoot(USERS, JSON.stringify(u, null, 2) + '\n');
+      const s = await plat('POST', '/scan/config');
+      if (!ok(s)) throw new Error(`scan for ${GWW}: ${s.status}`);
+      // The user is there once it can sign in; session() throws until then.
+      writer = await until(async () => session(GWW, E.GW_PASS).catch(() => null), 30000, 2000);
+      if (!writer) throw new Error(`${GWW} could not sign in`);
+      return writer;
+    }
+    // withheld: true points the write permission at GWW_ROLE (admin lacks it); false puts it back.
+    async function gatewayWrite(withheld) {
+      await gatewayWriter();
       const j = JSON.parse(dexec(`cat ${SECP}`));
       if (writeWas === null) writeWas = j.writePermissions;
-      j.writePermissions = role
-        ? { type: 'AnyOf', securityLevels: [{ name: 'Authenticated', children: [{ name: 'Roles', children: [{ name: role, children: [] }] }] }] }
+      const want = withheld
+        ? { type: 'AnyOf', securityLevels: [{ name: 'Authenticated', children: [{ name: 'Roles', children: [{ name: GWW_ROLE, children: [] }] }] }] }
         : writeWas;
-      dexec(`echo ${Buffer.from(JSON.stringify(j, null, 2) + '\n').toString('base64')} | base64 -d > ${SECP}`);
-      await plat('POST', '/scan/config');
-      // The scan applies the record; as secondUser does in suite.js, give it a moment.
-      await sleep(5000);
+      j.writePermissions = want;
+      writeFileAsRoot(SECP, JSON.stringify(j, null, 2) + '\n');
+      const s = await writerPlat('POST', '/scan/config');
+      if (!ok(s)) throw new Error(`config scan as ${GWW}: ${s.status}`);
+      // In force once the gateway's own record reads back as written.
+      // Keys sorted: the file on disk and the API order them differently.
+      const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
+        ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+      const roles = (p) => JSON.stringify(sorted(p && p.securityLevels));
+      const live = await until(async () => {
+        const r = await writerPlat('GET', '/resources/singleton/ignition/security-properties');
+        return ok(r) && roles(r.json.config.writePermissions) === roles(want) ? true : null;
+      }, 30000, 1000);
+      if (!live) throw new Error(`write permission not ${withheld ? 'withheld' : 'restored'} after the scan`);
+      // The record change is config: let its auto-commit land before a check reads HEAD. Without
+      // --no-optional-locks each poll takes .git/index.lock, and the gateway's own add or branch
+      // switch then fails on it.
+      await until(async () => (cgit('.', '--no-optional-locks status --porcelain -- config/resources/core/ignition/security-properties') === '' ? true : null), 20000, 1000);
     }
     const saidWrite = () => texts('').join(' ').replace(/\s+/g, ' ');
-    const closeErrors = () => windows().filter((w) => /error/i.test(w.title)).forEach((w) => closeWin(w.title));
+    // A refusal's dialog is answered with its OK, as a user would: closed by the window manager, the
+    // Merge Conflicts popup under it took no clicks afterwards.
+    async function closeErrors() {
+      for (const w of windows().filter((x) => /error/i.test(x.title))) {
+        await press(exact(w.title), 'OK').catch(() => closeWin(w.title));
+        await waitGone(exact(w.title), 5000).catch(() => {});
+      }
+    }
     let combInited = false;
     async function toCombined() {
       if ((await api('GET', '/status')).json.layout === 'combined') return true;
@@ -1314,10 +1366,20 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const r = await api('POST', '/layout', { layout: 'combined', restoreHistory: false });
       return r.status === 200 && !!(await until(async () => ((await api('GET', '/status')).json.layout === 'combined' ? true : null), 60000, 1000));
     }
+    // A loose file at the project root, as a real project's README: with the merge and fetch
+    // checks' dz-*.txt it stays through the Combined checks below, and the last one checks it.
+    const README = '# DzL\n';
+    if (!only || only.test('Combined')) {
+      writeFile(PL, 'README.md', README);
+      g(PL, 'add README.md');
+      g(PL, 'commit -qm "dz: a README at the project root"');
+    }
     await dz('Combined › Branch popup › local Checkout without the gateway\'s config write permission is refused, saying so, and moves nothing', async () => {
       const comb = await toCombined();
-      await gatewayWriteRole('DzNobodyHasThis');
+      // Made before the permission is withheld: the gateway repository versions the security
+      // properties, so a branch made after would carry the withheld permission to whoever checks it out.
       g(PL, 'branch -f dz-cw main');
+      await gatewayWrite(true);
       const from = branchOf(PL);
       await openBranches();
       click(...centre(refreshButtons()[0]));
@@ -1325,78 +1387,34 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await rowMenu(BM, it.x, it.y, 'Checkout');
       if (await waitWin('^Checkout Branch$', 5000).catch(() => null)) await answer('Checkout Branch', 'Yes');
       const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
-      closeErrors();
+      await closeErrors();
       return pass(comb && /Not done: in the Combined layout a branch switch/.test(said) && branchOf(PL) === from,
         `combined=${comb} from=${from} now=${branchOf(PL)} said ${JSON.stringify(said.slice(0, 300))}`);
     });
-    await dz('Combined › Pull without the gateway\'s config write permission is refused, saying so, and moves nothing', async () => {
-      // A commit on the remote for the pull to bring in, were it allowed: the gateway repository's
-      // remote set, this gateway's history pushed there, and one commit more on top.
-      await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
-      await api('POST', '/push', {});
-      const incoming = remoteCommit('dev', 'gateway', `echo dz > config/dz-comb-pull.txt && git add -A && git commit -qm "dz comb pull"`).split('\n').pop();
-      await api('POST', '/config-fetch', {});
-      const before = cgit('.', 'rev-parse HEAD');
-      await dockTab('History');
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Pull$' });
-      await waitWin('^Pull Settings$', 20000);
-      await press('^Pull Settings$', 'Pull and Import');
-      const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
-      closeErrors();
-      const pulled = cgit('.', `merge-base --is-ancestor ${incoming} HEAD && echo y || echo n`) === 'y';
-      return pass(/Combined layout a pull/.test(said) && incoming && cgit('.', 'rev-parse HEAD') === before && !pulled,
-        `head ${before.slice(0, 7)}→${cgit('.', 'rev-parse HEAD').slice(0, 7)} incoming ${incoming.slice(0, 7)} pulled=${pulled} said ${JSON.stringify(said.slice(0, 300))}`);
-    });
-    await dz('Combined › Merge Conflicts › resolving a config file (outside the project) without the gateway\'s config write permission is refused and leaves it in conflict', async () => {
-      // With the permission: a Designer pull into a conflict on a config file, listed with a leading /.
-      await gatewayWriteRole(null);
-      const CF = 'config/dz-cfl.txt';
-      remoteCommit('dev', 'gateway', `echo theirs > ${CF} && git add -A && git commit -qm "dz cfl theirs"`);
-      dexec(`echo ours > ${DATA}/${CF} && chown 2003:2003 ${DATA}/${CF}`);
-      cgit('.', `add ${CF}`);
-      cgit('.', `commit -q -m "dz cfl ours" -- ${CF}`);
-      let said = '', still = false, listed = false;
-      try {
-        await openPull();
-        await press(PS, 'Pull and Import');
-        await waitWin(MC, 60000);
-        listed = !!(await waitFor(() => { const t = conflictRows(); return t && t.rows.some((r) => r.cells[0] === `/${CF}`) && t; }, 10000, 'the config row').catch(() => null));
-        // Without it: Accept Ours on that row is refused.
-        await gatewayWriteRole('DzNobodyHasThis');
-        await selectConflict(`/${CF}`);
-        await press(MC, 'Accept Ours');
-        said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
-        closeErrors();
-        still = cgit('.', 'diff --name-only --diff-filter=U').split('\n').includes(CF);
-      } finally {
-        closeWin('Merge Conflicts');
-        cgit('.', 'merge --abort 2>/dev/null || true');
-      }
-      return pass(listed && /resolving a conflict outside this project/.test(said) && still,
-        `listed=${listed} still in conflict=${still} said ${JSON.stringify(said.slice(0, 300))}`);
-    });
     await dz('Combined › Branch popup › Create Branch without the gateway\'s config write permission is refused and creates nothing', async () => {
+      await gatewayWrite(true);
       await openBranches();
       await pressTip(BM, 'Create Branch...');
       await waitWin('^Create New Branch$');
       await typeInto('^Create New Branch$', '^JTextField ', 0, 'dz-cw-new');
       await press('^Create New Branch$', 'Create');
       const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
-      closeErrors();
+      await closeErrors();
       return pass(/creating a branch/.test(said) && !branches().includes('dz-cw-new'), `branches=${branches().join(',')} said ${JSON.stringify(said.slice(0, 300))}`);
     });
     await dz('Combined › Branch popup › Delete without the gateway\'s config write permission is refused and keeps the branch', async () => {
+      await gatewayWrite(true);
       await openBranches();
       click(...centre(refreshButtons()[0]));
       const it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
       await rowMenu(BM, it.x, it.y, 'Delete');
       await answer('Confirm Delete', 'Yes');
       const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
-      closeErrors();
+      await closeErrors();
       return pass(/deleting a branch/.test(said) && branches().includes('dz-cw'), `branches=${branches().join(',')} said ${JSON.stringify(said.slice(0, 300))}`);
     });
     await dz('Combined › with the gateway\'s config write permission, Checkout, Create Branch and Delete in the Branch popup act on the gateway repository', async () => {
-      await gatewayWriteRole(null);
+      await gatewayWrite(false);
       const out = {};
       try {
         await openBranches();
@@ -1405,28 +1423,174 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         await rowMenu(BM, it.x, it.y, 'Checkout');
         if (await waitWin('^Checkout Branch$', 5000).catch(() => null)) await answer('Checkout Branch', 'Yes');
         out.switched = !!(await until(async () => (cgit('.', 'rev-parse --abbrev-ref HEAD') === 'dz-cw' ? true : null), 30000, 1000));
+        // The Designer reloads every project after a Combined switch; typing into the next dialog
+        // before it shows the new branch lost the keys.
+        out.shown = !!(await waitFor(() => statusText() === 'dz-cw', 60000, 'dz-cw on the status bar').catch(() => null));
         await openBranches();
         await pressTip(BM, 'Create Branch...');
         await waitWin('^Create New Branch$');
         await typeInto('^Create New Branch$', '^JTextField ', 0, 'dz-cw-made');
+        out.typed = find('^Create New Branch$', '^JTextField ').filter((c) => c.showing).map((c) => c.text).join(',');
         await press('^Create New Branch$', 'Create');
         out.created = !!(await until(async () => (cgit('.', "for-each-ref --format='%(refname:short)' refs/heads").split('\n').includes('dz-cw-made') ? true : null), 30000, 1000));
+        // Create goes on to check the new branch out, asking first.
+        if (await waitWin('^Checkout Branch$', 10000).catch(() => null)) await answer('Checkout Branch', 'Yes');
+        out.onMade = !!(await until(async () => (cgit('.', 'rev-parse --abbrev-ref HEAD') === 'dz-cw-made' ? true : null), 30000, 1000));
+        await waitFor(() => statusText() === 'dz-cw-made', 60000, 'dz-cw-made on the status bar').catch(() => null);
         cgit('.', 'checkout -q main');
         await openBranches();
         click(...centre(refreshButtons()[0]));
-        it = await waitFor(() => localItem(/^dz-cw-made/), 10000, 'dz-cw-made row');
+        it = await waitFor(() => localItem(/^dz-cw-made/), 10000, 'dz-cw-made row').catch(() => { throw new Error(`no dz-cw-made row; ${JSON.stringify(out)}`); });
         await rowMenu(BM, it.x, it.y, 'Delete');
         await answer('Confirm Delete', 'Yes');
+        // Auto-commits made while it was checked out leave it unmerged: the delete asks again.
+        if (await waitWin('^Delete Unmerged Branch$', 10000).catch(() => null)) await answer('Delete Unmerged Branch', 'Delete anyway');
         out.deleted = !!(await until(async () => (!cgit('.', "for-each-ref --format='%(refname:short)' refs/heads").split('\n').includes('dz-cw-made') ? true : null), 30000, 1000));
       } finally {
-        closeErrors();
+        await closeErrors();
         if (cgit('.', 'rev-parse --abbrev-ref HEAD') !== 'main') cgit('.', 'checkout -q main');
         cgit('.', 'branch -D dz-cw dz-cw-made 2>/dev/null || true');
-        await api('POST', '/layout', { layout: 'separate', restoreHistory: true, archiveLeftovers: true });
-        if (combInited) await api('POST', '/deinit', { removeRemote: true });
       }
-      return pass(out.switched && out.created && out.deleted, JSON.stringify(out));
+      return pass(out.switched && out.created && out.onMade && out.deleted, JSON.stringify(out));
     });
+    await dz('Combined › Pull without the gateway\'s config write permission is refused, saying so, and moves nothing', async () => {
+      // With the permission, a commit on the remote for the pull to bring in, were it allowed: the
+      // gateway repository's remote set, this gateway's history pushed there, one commit more on top.
+      await gatewayWrite(false);
+      const set = await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+      const pushed = await api('POST', '/push', {});
+      if (!ok(set) || !ok(pushed)) throw new Error(`remote ${set.status} push ${pushed.status} ${pushed.text.slice(0, 200)}`);
+      const incoming = remoteCommit('dev', 'gateway', `echo dz > config/dz-comb-pull.txt && git add -A && git commit -qm "dz comb pull"`).split('\n').pop();
+      // Then without it.
+      await gatewayWrite(true);
+      const before = cgit('.', 'rev-parse HEAD');
+      await dockTab('History');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Pull$' });
+      await waitWin('^Pull Settings$', 20000);
+      await press('^Pull Settings$', 'Pull and Import');
+      const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
+      await closeErrors();
+      const pulled = cgit('.', `merge-base --is-ancestor ${incoming} HEAD && echo y || echo n`) === 'y';
+      return pass(/Combined layout a pull/.test(said) && incoming && cgit('.', 'rev-parse HEAD') === before && !pulled,
+        `head ${before.slice(0, 7)}→${cgit('.', 'rev-parse HEAD').slice(0, 7)} incoming ${incoming.slice(0, 7)} pulled=${pulled} said ${JSON.stringify(said.slice(0, 300))}`);
+    });
+    // One Designer pull into a conflict on two config files (outside the project, listed with a
+    // leading /), made with the permission; the next two checks act on that merge without it.
+    const CF1 = 'config/dz-cfl1.txt', CF2 = 'config/dz-cfl2.txt';
+    const merging = () => cgit('.', 'rev-parse -q --verify MERGE_HEAD || true') !== '';
+    const unmergedCfg = () => cgit('.', 'diff --name-only --diff-filter=U').split('\n').filter(Boolean);
+    async function pullIntoConfigConflict() {
+      await gatewayWrite(false);
+      remoteCommit('dev', 'gateway', `echo theirs > ${CF1} && echo theirs > ${CF2} && git add -A && git commit -qm "dz cfl theirs"`);
+      dexec(`echo ours > ${DATA}/${CF1} && echo ours > ${DATA}/${CF2} && chown 2003:2003 ${DATA}/${CF1} ${DATA}/${CF2}`);
+      cgit('.', `add ${CF1} ${CF2}`);
+      cgit('.', `commit -q -m "dz cfl ours" -- ${CF1} ${CF2}`);
+      await openPull();
+      await press(PS, 'Pull and Import');
+      // The conflict popup, or the Pull message saying why there is none.
+      const w = await waitFor(() => hasWin(MC) || hasWin('^Pull$'), 60000, 'the Merge Conflicts popup');
+      if (!new RegExp(MC).test(w.title)) {
+        const said = texts('^Pull$').join(' ').slice(0, 600);
+        closeWin('Pull');
+        throw new Error(`the pull said: ${said}`);
+      }
+      return !!(await waitFor(() => { const t = conflictRows(); return t && [CF1, CF2].every((f) => t.rows.some((r) => r.cells[0] === `/${f}`)) && t; }, 10000, 'the config rows').catch(() => null));
+    }
+    // Ends the merge as a user with the permission would: closing the popup offers Abort Merge.
+    async function endConfigConflict() {
+      await gatewayWrite(false);
+      await closeErrors();
+      if (hasWin(MC)) {
+        closeWin('Merge Conflicts');
+        if (await waitWin('^Abort Merge$', 5000).catch(() => null)) await answer('Abort Merge', 'Yes');
+        await waitGone(MC, 30000).catch(() => {});
+      }
+      await closeErrors();
+      cgit('.', 'merge --abort 2>/dev/null || true');
+    }
+    await dz('Combined › Merge Conflicts › resolving a config file (outside the project) without the gateway\'s config write permission is refused and leaves it in conflict', async () => {
+      const listed = await pullIntoConfigConflict();
+      // Without it: Accept Ours on that row is refused. The merge stays open for the next check.
+      await gatewayWrite(true);
+      await selectConflict(`/${CF1}`);
+      await press(MC, 'Accept Ours');
+      const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
+      await closeErrors();
+      const still = unmergedCfg().includes(CF1);
+      return pass(listed && /resolving a conflict outside this project/.test(said) && still,
+        `listed=${listed} still in conflict=${still} said ${JSON.stringify(said.slice(0, 300))}`);
+    });
+    // On that merge with every file resolved (with the permission), neither Complete Merge nor
+    // Abort Merge ends it without the permission.
+    await dz('Combined › Merge Conflicts › Complete Merge and Abort Merge without the gateway\'s config write permission are refused, saying so, and leave the merge in progress', async () => {
+      const out = { open: merging() && !!hasWin(MC) };
+      try {
+        if (!out.open) throw new Error('no merge open from the previous check');
+        await gatewayWrite(false);
+        // A row first: the refusal's dialog has just closed, and a first click only activates.
+        await selectConflict(`/${CF2}`);
+        await press(MC, 'Accept All Ours');
+        out.resolved = !!(await until(async () => (!unmergedCfg().length ? true : null), 15000, 500));
+        if (!out.resolved) {
+          out.said = windows().filter((w) => /error/i.test(w.title)).map((w) => texts(exact(w.title)).join(' ')).join(' | ');
+          throw new Error(`Accept All Ours left ${unmergedCfg().join(',')} in conflict; ${out.said.slice(0, 300)}`);
+        }
+        const head = cgit('.', 'rev-parse HEAD');
+        await gatewayWrite(true);
+        await press(MC, 'Complete Merge');
+        out.complete = await waitFor(() => /finishing a merge/.test(saidWrite()) && saidWrite(), 30000, 'the Complete refusal').catch(() => '');
+        await closeErrors();
+        out.afterComplete = { merging: merging(), head: cgit('.', 'rev-parse HEAD') === head };
+        await press(MC, 'Abort Merge');
+        await answer('Abort Merge', 'Yes');
+        out.abort = await waitFor(() => /aborting a merge/.test(saidWrite()) && saidWrite(), 30000, 'the Abort refusal').catch(() => '');
+        await closeErrors();
+        // An abort drops MERGE_HEAD and puts the files back; refused, the merge is still open with
+        // its resolutions staged.
+        out.afterAbort = { merging: merging(), head: cgit('.', 'rev-parse HEAD') === head, staged: !unmergedCfg().length };
+      } finally {
+        await endConfigConflict();
+      }
+      const kept = (x) => x && x.merging && x.head;
+      return pass(out.resolved && /Not done: in the Combined layout finishing a merge/.test(out.complete) && kept(out.afterComplete)
+        && /Not done: in the Combined layout aborting a merge/.test(out.abort) && kept(out.afterAbort),
+        JSON.stringify({ ...out, complete: (out.complete || '').slice(0, 200), abort: (out.abort || '').slice(0, 200) }));
+    });
+    // After the Designer checkout (the check with the permission) and the Abort Merge above, which
+    // reload every project: the README is where it was, and the Designer, holding no unsaved edits,
+    // pulls. Before 4.11.1 each loose root file came back as an unsaved edit and blocked this pull.
+    await dz('Combined › a README at the project root stays put through a Designer checkout and Abort Merge, and the next Designer Pull goes through', async () => {
+      await gatewayWrite(false);
+      const incoming = remoteCommit('dev', 'gateway', `echo dz > config/dz-after.txt && git add -A && git commit -qm "dz after"`).split('\n').pop();
+      const isIn = () => cgit('.', `merge-base --is-ancestor ${incoming} HEAD && echo y || echo n`) === 'y';
+      await openPull();
+      await press(PS, 'Pull and Import');
+      // The remote still holds the conflict checks' commit, so the pull stops in the popup again:
+      // with the permission, take theirs and complete it there.
+      const w = await waitFor(() => hasWin(MC) || hasWin('^(Pull|Error)$') || (isIn() && { title: '' }), 60000, 'the pull').catch(() => null);
+      let said = '';
+      if (w && new RegExp(MC).test(w.title)) {
+        await selectConflict(`/${CF1}`);
+        await press(MC, 'Accept All Theirs');
+        await until(async () => (!unmergedCfg().length ? true : null), 15000, 500);
+        await press(MC, 'Complete Merge');
+        await waitGone(MC, 30000).catch(() => {});
+        await until(async () => (isIn() ? true : null), 30000, 1000);
+      }
+      said = windows().filter((x) => /^(Pull|Error)$/.test(x.title)).map((x) => texts(exact(x.title)).join(' ')).join(' | ').slice(0, 400);
+      closeWin('Pull');
+      await closeErrors();
+      const pulled = isIn();
+      const readme = fileOf(PL, 'README.md') === README.trim() && cgit('.', `--no-optional-locks status --porcelain -- projects/${PL}/README.md`) === '';
+      return pass(pulled && readme && !said, `pulled=${pulled} readme=${readme} popup=${!!(w && w.title)} said ${JSON.stringify(said)}`);
+    });
+    // Back to Separate, and the permission given back, for the sessions that follow.
+    if (writer || combInited || (await api('GET', '/status')).json.layout === 'combined') {
+      if (writer) await gatewayWrite(false);
+      if (merging() || hasWin(MC)) await endConfigConflict();
+      await api('POST', '/layout', { layout: 'separate', restoreHistory: true, archiveLeftovers: true });
+      if (combInited) await api('POST', '/deinit', { removeRemote: true });
+    }
 
     // ── session 3: the practice project, its own repository and origin in either layout ────
     const PP = 'Git_Practice';

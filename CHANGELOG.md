@@ -38,6 +38,15 @@ upstream's; everything below is this fork.
   files it discards under `refs/gitcfg/backup/<time>-sync-replace` for 7 days, as Match remote does.
 - In the Combined layout, resolving a conflict in a file outside the open project (config, another
   project) from the Designer needs the gateway's config write permission.
+- A Designer action the gateway refused through a call that declares no exception (Discard
+  Changes, Abort merge, resolving a conflict, Commit and others) said "Failed to discard changes:
+  null": the client wraps the gateway's error, and its own message is empty. The Designer now shows
+  the gateway's reason, such as "Reset, discard and undo are off on this gateway (Git policy)."
+- A loose file at a project's root (a README, a .gitattributes) was imported as an empty folder
+  resource of that name. In the Combined layout, after a Designer checkout or Abort merge reloaded the
+  projects, the Designer held each one as an unsaved edit and refused its next Pull or Checkout until
+  it was saved. Root files are no longer imported; only files below a module folder are resources.
+  4.11.0 has the same import code (since 4.0), so this is not new in 4.11.1.
 - Force-deleting a branch with unpushed or unmerged commits keeps its tip under
   `refs/gitcfg/backup/<time>-delete-<branch>` for 7 days, and says so. A Designer's delete in Combined
   takes the gateway repository's lock, as the page's does.
