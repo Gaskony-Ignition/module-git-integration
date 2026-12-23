@@ -57,6 +57,35 @@ public class GitTagManager {
         }
     }
 
+    /**
+     * The provider's tag configuration under {@code paths}, recursive, local properties only. 8.3's
+     * {@code getTagConfigsAsync(List, boolean, boolean)} became {@code getTagConfigsAsync(TagConfigQuery)}
+     * in 2027; that class is not in the 8.3 SDK this is built against, so the 2027 call is made by
+     * reflection, only where the 8.3 method is missing.
+     */
+    static CompletableFuture<List<TagConfigurationModel>> readConfigs(TagProvider provider, List<TagPath> paths)
+            throws ReflectiveOperationException {
+        try {
+            return provider.getTagConfigsAsync(paths, true, true);
+        } catch (NoSuchMethodError | AbstractMethodError e) {
+            return byQuery(provider, paths);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static CompletableFuture<List<TagConfigurationModel>> byQuery(TagProvider provider, List<TagPath> paths)
+            throws ReflectiveOperationException {
+        Class<?> query = Class.forName("com.inductiveautomation.ignition.common.tags.config.model.TagConfigQuery",
+                true, TagProvider.class.getClassLoader());
+        Object b = query.getMethod("builder").invoke(null);
+        b.getClass().getMethod("tagPaths", List.class).invoke(b, paths);
+        b.getClass().getMethod("recursive", boolean.class).invoke(b, true);
+        b.getClass().getMethod("localPropsOnly", boolean.class).invoke(b, true);
+        Object q = b.getClass().getMethod("build").invoke(b);
+        return (CompletableFuture<List<TagConfigurationModel>>) TagProvider.class
+                .getMethod("getTagConfigsAsync", query).invoke(provider, q);
+    }
+
     public static void exportTag(Path projectFolderPath) {
         Path tagFolderPath = projectFolderPath.resolve("tags");
         clearDirectory(tagFolderPath);
@@ -69,8 +98,7 @@ public class GitTagManager {
                 List<TagPath> tagPaths = new ArrayList<>();
                 tagPaths.add(typesPath);
 
-                CompletableFuture<List<TagConfigurationModel>> cfTagModels =
-                        tagProvider.getTagConfigsAsync(tagPaths, true, true);
+                CompletableFuture<List<TagConfigurationModel>> cfTagModels = readConfigs(tagProvider, tagPaths);
                 List<TagConfigurationModel> tModels;
                 try {
                     tModels = cfTagModels.get(30, TimeUnit.SECONDS);

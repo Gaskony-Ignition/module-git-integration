@@ -81,13 +81,47 @@ final class ProjectProps {
         try {
             for (Object o : new XMLDeserializer().initDefaults().deserialize(dataBin).getRootObjects()) {
                 if (o instanceof GlobalProps g) {
-                    return g.getIdp() == null ? "" : g.getIdp().trim();
+                    return idpOf(g);
                 }
             }
         } catch (Exception | LinkageError e) {
             logger.debug("Could not read project properties.", e);
         }
         return null;
+    }
+
+    /**
+     * The identity provider the properties name, "" for none. 8.3 has one ({@code getIdp()}); 2027
+     * replaced it with a list ({@code getIdps()}, each with a name), read by reflection since the
+     * 8.3 SDK this is built against has no such method. Several are joined with ", "; null when
+     * they cannot be read.
+     */
+    static String idpOf(GlobalProps g) {
+        try {
+            return g.getIdp() == null ? "" : g.getIdp().trim();
+        } catch (NoSuchMethodError e) {
+            return idpsOf(g);
+        }
+    }
+
+    static String idpsOf(Object g) {
+        try {
+            Object list = g.getClass().getMethod("getIdps").invoke(g);
+            if (!(list instanceof java.util.Collection<?> c)) {
+                return list == null ? "" : null;
+            }
+            java.util.List<String> names = new java.util.ArrayList<>();
+            for (Object p : c) {
+                Object n = p == null ? null : p.getClass().getMethod("getName").invoke(p);
+                if (n != null && !n.toString().isBlank()) {
+                    names.add(n.toString().trim());
+                }
+            }
+            return String.join(", ", names);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            logger.debug("Could not read the project's identity providers.", e);
+            return null;
+        }
     }
 
     private static String sha(byte[] b) {

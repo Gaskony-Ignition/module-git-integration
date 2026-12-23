@@ -2,7 +2,8 @@
 # The gateway and web suites with nothing but Docker (Linux; the daemon's socket is shared with a
 # runner container on the host network, which gives that container root on the host: run it only
 # where that is acceptable). See docs/TESTING.md.
-#   test/regression/docker.sh [--only <phase>[,<phase>]] [--keep] [--rebuild] [--modl <file>]
+#   test/regression/docker.sh [--ignition <version>] [--only <phase>[,<phase>]] [--keep] [--rebuild] [--refusal] [--modl <file>]
+# --ignition picks the gateway (8.3.10 unless given; 2027.2.0-beta4 builds and installs the 2027 file, -Ptarget2027).
 # Builds three images (gitreg-gateway: Ignition 8.3.10 with git; gitreg-gitserver; gitreg-runner:
 # Node, Playwright, the docker CLI, JDK 17), rebuilding one whose Dockerfile changed. Builds the
 # module afresh, unsigned, in the runner (or takes the .modl --modl names), then runs
@@ -12,22 +13,26 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
-REBUILD=; MODL_GIVEN=; ARGS=()
+REBUILD=; MODL_GIVEN=; ARGS=(); IGNITION=${IGNITION:-8.3.10}
 while [ $# -gt 0 ]; do
   case $1 in
     --rebuild) REBUILD=1; shift ;;
     --modl) MODL_GIVEN=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
+    --ignition) IGNITION=$2; shift 2 ;;
     *) ARGS+=("$1"); shift ;;
   esac
 done
 # Each image is labelled with its Dockerfile's hash, so an edited Dockerfile rebuilds it.
+# The gateway image is tagged with its Ignition version (gitreg-gateway:<version>).
 for i in gateway gitserver runner; do
   f=$HERE/docker/$i.Dockerfile
   h=$(sha256sum "$f" | cut -c1-16)
-  if [ -n "$REBUILD" ] || [ "$(docker image inspect -f '{{index .Config.Labels "gitreg.hash"}}' "gitreg-$i" 2>/dev/null)" != "$h" ]; then
-    docker build -q --label "gitreg.hash=$h" -t "gitreg-$i" -f "$f" "$HERE/docker" >/dev/null
+  t=gitreg-$i; [ "$i" != gateway ] || t=gitreg-gateway:$IGNITION
+  if [ -n "$REBUILD" ] || [ "$(docker image inspect -f '{{index .Config.Labels "gitreg.hash"}}' "$t" 2>/dev/null)" != "$h" ]; then
+    docker build -q --build-arg IGNITION="$IGNITION" --label "gitreg.hash=$h" -t "$t" -f "$f" "$HERE/docker" >/dev/null
   fi
 done
+T27=; SUFFIX=; case $IGNITION in 2027*) T27=-Ptarget2027; SUFFIX=-ignition2027 ;; esac
 VER=$(sed -n 's/^version=//p' "$REPO/version.properties")
 # Its own gateway per run, gitreg-docker-<time>-<pid>, so two runs never share or remove each other's;
 # GITREG_NAME names one to reuse (kept by an earlier --keep run) on the port it already publishes.
@@ -38,7 +43,7 @@ mkdir -p "$REPO/build/gitreg-home"
 # same. As the calling user, with the socket's group, so build/ and the Gradle cache stay theirs.
 RUN=(docker run --rm --network host -u "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)"
   -v /var/run/docker.sock:/var/run/docker.sock -v "$REPO:$REPO" -w "$REPO"
-  -e HOME="$REPO/build/gitreg-home" -e IMAGE=gitreg-gateway -e GITSERVER_IMAGE=gitreg-gitserver
+  -e HOME="$REPO/build/gitreg-home" -e IGNITION="$IGNITION" -e IMAGE="gitreg-gateway:$IGNITION" -e GITSERVER_IMAGE=gitreg-gitserver
   -e TMPDIR="$REPO/build" -e LOCAL_NAME="$NAME")
 [ -t 1 ] && RUN+=(-t)
 if [ -n "$MODL_GIVEN" ]; then
@@ -48,8 +53,9 @@ if [ -n "$MODL_GIVEN" ]; then
   RUN+=(-v "$MODL:$MODL:ro")
 else
   # Always built for this run: a .modl left in build/ may be from other sources.
-  "${RUN[@]}" gitreg-runner sh -c 'rm -rf build/moduleContent build/GitIntegration-*.modl && ./gradlew --no-daemon -q build -Punsigned'
-  MODL=$REPO/build/GitIntegration-$VER.unsigned.modl
+  # (--refusal wants the other version's file: run.sh says so; give it with --modl.)
+  "${RUN[@]}" gitreg-runner sh -c "rm -rf build/moduleContent build/GitIntegration-*.modl && ./gradlew --no-daemon -q build -Punsigned $T27"
+  MODL=$REPO/build/GitIntegration-$VER$SUFFIX.unsigned.modl
 fi
 # A free port, picked on the host network the gateway publishes to, unless the gateway is reused.
 exec "${RUN[@]}" -e MODL="$MODL" -e PORT="$PORT" gitreg-runner sh -c \
