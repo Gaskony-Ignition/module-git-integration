@@ -9,7 +9,7 @@ upstream's; everything below is this fork.
 - Match remote keeps what it discards: the old branch tip and the uncommitted files go under
   `refs/gitcfg/backup/<time>-match-remote` for 7 days, as Reset's do, and the toast names the ref.
 - Match remote compares the uncommitted files themselves with the list it showed, not their count:
-  one file swapped for another at the same count was discarded unseen. The dialog now names them.
+  one file swapped for another at the same count was discarded unseen. The dialog now names them (three, then how many more, and so for the commits), fitting 1366×640.
 - Match remote's list has its own id, which the confirm must send: another user's preview, or the
   same user's in another tab, no longer stands in for it. A list is confirmed once, expires after
   10 minutes, and is dropped when its confirm is refused.

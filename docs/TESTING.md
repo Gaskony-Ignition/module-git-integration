@@ -309,7 +309,7 @@ Three phases run only with `--only`:
 | Header: Match remote… (preview, confirm) | web | `test/regression/web.js` "Header › Match remote… discards local commits after the preview" | web |
 | Header: Match remote… Cancel | web | `test/regression/web.js` "Header › Match remote… › Cancel keeps the local commits" | web |
 | Header: Match remote… names each uncommitted file and keeps them in a backup | web | `test/regression/web.js` "Header › Match remote… names each uncommitted file it discards, and keeps them in a backup" | web |
-| Header: Match remote… with 20 uncommitted files fits 1366×640 (six named, the rest counted) | web | `test/regression/web.js` "Header › Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: six named, and 14 more; Cancel keeps them" | web |
+| Header: Match remote… with 20 uncommitted files fits 1366×640 (three named, the rest counted) | web | `test/regression/web.js` "Header › Match remote… with 20 uncommitted files fits 1366×640 with no page scroll: three named, and 17 more; Cancel keeps them" | web |
 | Header: Match remote… off with Reset and undo off | web | `test/regression/web.js` "Header › Match remote… is off with Reset and undo off in the Git policy, and says why" | web |
 | Header: Remote sync (Push), confirm | web | `test/regression/web.js` "Header › Remote sync › Push sends the branch as writer" | web |
 | Header: Remote sync, Cancel | web | `test/regression/web.js` "Header › Remote sync › Cancel pushes nothing" | web |

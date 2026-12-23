@@ -238,20 +238,12 @@ export const useConfigRemoteActions = (
                     {matchPreview.ahead === 1 ? "" : "s"} on this gateway, not
                     on the remote, are discarded:
                   </p>
-                  <ul>
-                    {(matchPreview.commits ?? []).map((c, i) => (
-                      <li key={i}>{c}</li>
-                    ))}
-                    {matchPreview.ahead >
-                    (matchPreview.commits?.length ?? 0) ? (
-                      <li>
-                        … and{" "}
-                        {matchPreview.ahead -
-                          (matchPreview.commits?.length ?? 0)}{" "}
-                        more
-                      </li>
-                    ) : null}
-                  </ul>
+                  <ShortList
+                    label="Commits discarded"
+                    items={matchPreview.commits ?? []}
+                    total={matchPreview.ahead}
+                    max={3}
+                  />
                 </>
               ) : null}
               {matchPreview?.uncommitted ? (
@@ -261,11 +253,12 @@ export const useConfigRemoteActions = (
                     {matchPreview.uncommitted === 1 ? "" : "s"} are discarded
                     too:
                   </p>
-                  {/* Six, then "and N more": the dialog fits 1366×640 with no scroll. */}
+                  {/* Three of each, then "and N more": the dialog fits 1366×640 with no scroll. */}
                   <ShortList
                     label="Uncommitted changes discarded"
                     items={matchPreview.uncommittedFiles ?? []}
                     total={matchPreview.uncommitted}
+                    max={3}
                   />
                 </>
               ) : null}
