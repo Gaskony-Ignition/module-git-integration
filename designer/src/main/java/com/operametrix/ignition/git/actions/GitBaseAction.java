@@ -400,17 +400,17 @@ public class GitBaseAction {
     }
 
     public static void handleCheckoutAction(String branchName) {
-        if (refusedBranchChange("Checkout Branch") || offerOpenMerge() || !noUnsavedChanges("Checkout")) {
+        if (refusedBranchChange("Switch branch") || offerOpenMerge() || !noUnsavedChanges("Switch")) {
             return;
         }
         if (gatewayWide()) {
             int choice = JOptionPane.showConfirmDialog(context.getFrame(),
                     // Line breaks of our own: a JOptionPane never wraps, and one line was 1468 px wide.
-                    "Check out " + branchName + "?\n\nThis gateway keeps every project and its config in one"
+                    "Switch to " + branchName + "?\n\nThis gateway keeps every project and its config in one"
                             + " repository,\nso this switches the gateway config and every project on it,"
                             + " not only this one.\nIt is refused while anything in that repository is"
                             + " uncommitted:\ncommit or discard this project's changes first.",
-                    "Checkout Branch", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+                    "Switch branch", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
             if (choice != JOptionPane.YES_OPTION) {
                 return;
             }
@@ -418,7 +418,7 @@ public class GitBaseAction {
         try {
             closeAllEditorTabs();
             beginLocalSwitch();
-            offEdt("Checking out " + branchName, () -> rpc.checkoutBranch(projectName, branchName));
+            offEdt("Switching to " + branchName, () -> rpc.checkoutBranch(projectName, branchName));
             pullProjectFromGateway();
         } catch (Exception ex) {
             ErrorUtil.showError(ex);
@@ -577,7 +577,7 @@ public class GitBaseAction {
 
     /**
      * A merge an earlier pull left open (the Designer was closed while it was in conflict) blocks
-     * every later pull and checkout. When there is one, offer its conflict dialog, where it is
+     * every later pull and branch switch. When there is one, offer its conflict dialog, where it is
      * completed or aborted, and return true.
      */
     public static boolean offerOpenMerge() {
@@ -592,7 +592,7 @@ public class GitBaseAction {
         }
         int c = JOptionPane.showConfirmDialog(context.getFrame(),
                 "A merge from an earlier pull is still open, with " + files.size() + " file(s) in conflict."
-                        + "\nNothing can be pulled or checked out until it is completed or aborted."
+                        + "\nNothing can be pulled and no branch switched until it is finished or aborted."
                         + "\n\nOpen it now?",
                 "Merge in progress", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
         if (c == JOptionPane.YES_OPTION) {

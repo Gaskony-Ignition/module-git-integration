@@ -127,7 +127,7 @@ public class InitRepoPopup extends JDialog {
         gbc.gridwidth = 1;
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
-        formPanel.add(new JLabel("Repository URI:"), gbc);
+        formPanel.add(new JLabel("Repository URL:"), gbc);
         gbc.gridx = 1;
         gbc.gridwidth = 2;
         gbc.fill = GridBagConstraints.HORIZONTAL;

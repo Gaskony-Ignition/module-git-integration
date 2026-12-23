@@ -189,6 +189,7 @@ class GitBaseActionTest {
         fx.confirm.set(JOptionPane.NO_OPTION);
         Edt.run(() -> GitBaseAction.handlePullAction("origin", false, false, false));
         assertThat(fx.dialogsSaying("A merge from an earlier pull is still open, with 1 file(s)")).hasSize(1);
+        assertThat(fx.dialogsSaying("no branch switched until it is finished or aborted")).hasSize(1);
         verify(fx.rpc, never()).pull(anyString(), anyString(), anyString(), anyBoolean(), anyBoolean(), anyBoolean());
     }
 
@@ -246,7 +247,7 @@ class GitBaseActionTest {
         verify(fx.tabs, never()).close(any(ResourcePath.class), anyBoolean());
     }
 
-    // ---------------------------------------------------------------- checkout
+    // ---------------------------------------------------------------- switch
 
     @Test
     void checkoutClosesTabsSwitchesOffTheEdtAndReloads() throws Exception {
@@ -266,6 +267,7 @@ class GitBaseActionTest {
         Edt.run(() -> GitBaseAction.handleCheckoutAction("dev"));
         assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showMessageDialog",
                 "Branch changes are off in deployment mode Prod."));
+        assertThat(fx.titles).containsExactly("Switch branch");
         verify(fx.tabs, never()).close(any(ResourcePath.class), anyBoolean());
         assertThat(fx.rpcCalls).doesNotContain("checkoutBranch", "getConflictingFiles");
     }
@@ -274,9 +276,25 @@ class GitBaseActionTest {
     void checkoutWithUnsavedEditsKeepsTheTabs() throws Exception {
         fx.unsaved(DesignerFixture.path("views/Unsaved"));
         Edt.run(() -> GitBaseAction.handleCheckoutAction("dev"));
-        assertThat(fx.dialogsSaying("Checkout reloads this project")).hasSize(1);
+        assertThat(fx.dialogsSaying("Switch reloads this project")).hasSize(1);
+        assertThat(fx.titles).containsExactly("Switch");
         verify(fx.tabs, never()).close(any(ResourcePath.class), anyBoolean());
         verify(fx.rpc, never()).checkoutBranch(anyString(), anyString());
+    }
+
+    @Test
+    void switchInTheCombinedLayoutAsksInTheSwitchWordsAndDeclinedDoesNothing() throws Exception {
+        // The layout the status poll keeps, set on the hook as a poll would.
+        java.lang.reflect.Field layout = DesignerHook.class.getDeclaredField("layout");
+        layout.setAccessible(true);
+        layout.set(hook, "combined");
+        fx.confirm.set(JOptionPane.NO_OPTION);
+        Edt.run(() -> GitBaseAction.handleCheckoutAction("dev"));
+        assertThat(fx.dialogsSaying("Switch to dev?")).hasSize(1);
+        assertThat(fx.dialogsSaying("Check out")).isEmpty();
+        assertThat(fx.titles).containsExactly("Switch branch");
+        verify(fx.rpc, never()).checkoutBranch(anyString(), anyString());
+        verify(fx.tabs, never()).close(any(ResourcePath.class), anyBoolean());
     }
 
     @Test

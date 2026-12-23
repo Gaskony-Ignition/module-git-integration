@@ -816,7 +816,7 @@ public class GitActionManager {
             public void onAbortMerge() {
                 int confirm = JOptionPane.showConfirmDialog(this,
                         "Abort the merge? All changes from the pull will be discarded.",
-                        "Abort Merge", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+                        "Abort merge", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
                 if (confirm != JOptionPane.YES_OPTION || !GitBaseAction.noUnsavedChanges("Abort merge")) return;
 
                 new Thread(() -> {
@@ -843,7 +843,7 @@ public class GitActionManager {
 
             @Override
             public void onCompleteMerge() {
-                if (!GitBaseAction.noUnsavedChanges("Complete merge")) {
+                if (!GitBaseAction.noUnsavedChanges("Finish merge")) {
                     return;
                 }
                 new Thread(() -> {
@@ -857,7 +857,7 @@ public class GitActionManager {
                         logger.error("Error completing merge", e);
                         SwingUtilities.invokeLater(() ->
                                 JOptionPane.showMessageDialog(this,
-                                        "Failed to complete merge: " + e.getMessage(),
+                                        "Failed to finish the merge: " + e.getMessage(),
                                         "Error", JOptionPane.ERROR_MESSAGE));
                     } finally {
                         if (DesignerHook.instance != null) {

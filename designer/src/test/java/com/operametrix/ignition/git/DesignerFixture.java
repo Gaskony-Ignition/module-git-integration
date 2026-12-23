@@ -63,6 +63,8 @@ public final class DesignerFixture implements AutoCloseable {
     public final ResourcePath openTab = path("views/Open");
 
     public final List<Shown> dialogs = new CopyOnWriteArrayList<>();
+    /** The titles of the JOptionPane dialogs shown, in order. */
+    public final List<String> titles = new CopyOnWriteArrayList<>();
     /** What JOptionPane.showConfirmDialog answers. */
     public final AtomicInteger confirm = new AtomicInteger(JOptionPane.CLOSED_OPTION);
     /** What JOptionPane.showOptionDialog answers (the option's index). */
@@ -140,6 +142,10 @@ public final class DesignerFixture implements AutoCloseable {
             dialogsOffEdt.add(name);
         }
         dialogs.add(new Shown(name, messageOf(inv.getArguments())));
+        Object[] args = inv.getArguments();
+        if (args.length > 2 && args[2] instanceof String) {
+            titles.add((String) args[2]);
+        }
         switch (name) {
             case "showConfirmDialog":
                 return confirm.get();

@@ -87,7 +87,7 @@ public class RemotesPopup extends JDialog {
         panel.add(buildSectionHeader("Configured Remotes", addBtn), BorderLayout.NORTH);
 
         // Table
-        tableModel = new DefaultTableModel(new String[]{"Name", "URL"}, 0) {
+        tableModel = new DefaultTableModel(new String[]{"Name", "Repository URL"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
                 return false;
@@ -218,7 +218,7 @@ public class RemotesPopup extends JDialog {
         gbc.gridwidth = 1;
         gbc.fill = GridBagConstraints.NONE;
         gbc.weightx = 0;
-        formPanel.add(new JLabel("URL:"), gbc);
+        formPanel.add(new JLabel("Repository URL:"), gbc);
         gbc.gridx = 1;
         gbc.gridwidth = 2;
         gbc.fill = GridBagConstraints.HORIZONTAL;
@@ -412,7 +412,7 @@ public class RemotesPopup extends JDialog {
             return;
         }
         if (url.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Remote URL is required.",
+            JOptionPane.showMessageDialog(this, "Repository URL is required.",
                     "Validation Error", JOptionPane.WARNING_MESSAGE);
             return;
         }

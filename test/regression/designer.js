@@ -514,10 +514,10 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     await dz('Init Repo › Yes, clone from remote, then Back returns to the choice', async () => {
       await configure();
       await press(IR, 'Yes, clone from remote');
-      await comp(IR, 'JLabel', '^Repository URI:$');
+      await comp(IR, 'JLabel', '^Repository URL:$');
       await press(IR, 'Back');
       const back = await waitFor(() => find(IR, 'AbstractButton', '^No, initialize locally$').length, 5000, 'choice card').catch(() => false);
-      const form = find(IR, 'JLabel', '^Repository URI:$').length;
+      const form = find(IR, 'JLabel', '^Repository URL:$').length;
       return pass(back && !form, `choice=${back} formShowing=${form}`);
     });
 
@@ -534,7 +534,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     });
 
     await dz('Init Repo › Yes, clone from remote › Initialize clones it, behind the progress dialog', async () => {
-      if (!find(IR, 'JLabel', '^Repository URI:$').length) {
+      if (!find(IR, 'JLabel', '^Repository URL:$').length) {
         if (!hasWin(IR)) await configure();
         await press(IR, 'Yes, clone from remote');
         await typeInto(IR, '^JTextField ', 0, `${SRV.dev}/example-b.git`);
@@ -828,7 +828,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     bareRepo('dev', RL);
     bareRepo('prod', RL);
     bareRepo('dev', `${RL}-moved`);
-    const remotesTable = () => tableWith(MR, 'Name|URL');
+    const remotesTable = () => tableWith(MR, 'Name|Repository URL');
     const openRemotes = async () => {
       if (!hasWin(MR)) await statusTip('Manage Remotes');
       await waitWin(MR);
@@ -1043,22 +1043,22 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       if (w) closeWin(w.title);
       return pass(w && /ours r1 a/.test(all) && /theirs r1 a/.test(all), `window=${w && w.title} ours=${/ours r1 a/.test(all)} theirs=${/theirs r1 a/.test(all)}`);
     });
-    await dzk('Merge Conflict › Accept Ours resolves the file to our side', async () => {
+    await dzk('Merge Conflict › Take ours resolves the file to our side', async () => {
       await selectConflict('dz-a.txt');
-      await press(MC, 'Accept Ours');
+      await press(MC, 'Take ours');
       const done = await until(async () => (!unmerged().includes('dz-a.txt') ? true : null), 15000, 500);
-      return pass(done && fileOf(PL, 'dz-a.txt') === 'ours r1 a' && unmerged().includes('dz-b.txt') && statusOf('dz-a.txt') === 'Accepted Ours',
+      return pass(done && fileOf(PL, 'dz-a.txt') === 'ours r1 a' && unmerged().includes('dz-b.txt') && statusOf('dz-a.txt') === 'Took ours',
         `a=${fileOf(PL, 'dz-a.txt')} unmerged=${unmerged()} status=${statusOf('dz-a.txt')}`);
     });
-    await dzk('Merge Conflict › Accept Theirs resolves the file to their side', async () => {
+    await dzk('Merge Conflict › Take theirs resolves the file to their side', async () => {
       await selectConflict('dz-b.txt');
-      await press(MC, 'Accept Theirs');
+      await press(MC, 'Take theirs');
       const done = await until(async () => (!unmerged().length ? true : null), 15000, 500);
-      return pass(done && fileOf(PL, 'dz-b.txt') === 'theirs r1 b' && statusOf('dz-b.txt') === 'Accepted Theirs',
+      return pass(done && fileOf(PL, 'dz-b.txt') === 'theirs r1 b' && statusOf('dz-b.txt') === 'Took theirs',
         `b=${fileOf(PL, 'dz-b.txt')} unmerged=${unmerged()}`);
     });
-    await dzk('Merge Conflict › Complete Merge commits a merge with both parents', async () => {
-      await press(MC, 'Complete Merge');
+    await dzk('Merge Conflict › Finish merge commits a merge with both parents', async () => {
+      await press(MC, 'Finish merge');
       const gone = await waitGone(MC, 30000).catch(() => false);
       const parents = gq(PL, 'rev-list --parents -n1 HEAD').split(' ').length - 1;
       return pass(gone && parents === 2 && !mergeHead() && fileOf(PL, 'dz-a.txt') === 'ours r1 a' && fileOf(PL, 'dz-b.txt') === 'theirs r1 b',
@@ -1066,30 +1066,30 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     });
 
     if (MERGE) { diverge('r2'); preMerge = headOf(PL); }
-    await dzk('Merge Conflict › Accept All Theirs resolves every file to their side', async () => {
+    await dzk('Merge Conflict › Take theirs for all resolves every file to their side', async () => {
       await pullIntoConflict();
-      await press(MC, 'Accept All Theirs');
+      await press(MC, 'Take theirs for all');
       const done = await until(async () => (!unmerged().length ? true : null), 15000, 500);
       return pass(done && fileOf(PL, 'dz-a.txt') === 'theirs r2 a' && fileOf(PL, 'dz-b.txt') === 'theirs r2 b',
         `a=${fileOf(PL, 'dz-a.txt')} b=${fileOf(PL, 'dz-b.txt')}`);
     });
-    await dzk('Merge Conflict › Abort Merge (confirmed) puts the branch back as it was', async () => {
-      await press(MC, 'Abort Merge');
-      await answer('Abort Merge', 'Yes');
+    await dzk('Merge Conflict › Abort merge (confirmed) puts the branch back as it was', async () => {
+      await press(MC, 'Abort merge');
+      await answer('Abort merge', 'Yes');
       const gone = await waitGone(MC, 30000).catch(() => false);
       return pass(gone && !mergeHead() && headOf(PL) === preMerge && fileOf(PL, 'dz-a.txt') === 'ours r2 a' && !gq(PL, 'status --porcelain -- dz-a.txt dz-b.txt'),
         `merging=${mergeHead()} head=${headOf(PL) === preMerge} a=${fileOf(PL, 'dz-a.txt')}`);
     });
-    await dzk('Merge Conflict › Accept All Ours resolves every file to our side', async () => {
+    await dzk('Merge Conflict › Take ours for all resolves every file to our side', async () => {
       await pullIntoConflict();
-      await press(MC, 'Accept All Ours');
+      await press(MC, 'Take ours for all');
       const done = await until(async () => (!unmerged().length ? true : null), 15000, 500);
       const ok1 = done && fileOf(PL, 'dz-a.txt') === 'ours r2 a' && fileOf(PL, 'dz-b.txt') === 'ours r2 b';
-      await press(MC, 'Complete Merge');
+      await press(MC, 'Finish merge');
       await waitGone(MC, 30000).catch(() => false);
       return pass(ok1 && !mergeHead(), `a=${fileOf(PL, 'dz-a.txt')} b=${fileOf(PL, 'dz-b.txt')} merging=${mergeHead()}`);
     });
-    if (hasWin(MC)) { closeWin('Merge Conflicts'); await sleep(800); if (hasWin('^Abort Merge$')) await answer('Abort Merge', 'Yes'); }
+    if (hasWin(MC)) { closeWin('Merge Conflicts'); await sleep(800); if (hasWin('^Abort merge$')) await answer('Abort merge', 'Yes'); }
 
     // Branches.
     const BM = exact('Branch Management');
@@ -1144,11 +1144,11 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const after = await waitFor(() => localItem(/^dz-gw/), 10000, 'dz-gw').catch(() => null);
       return pass(!before && after, `before=${before} after=${!!after}`);
     });
-    await dz('Branch popup › local Checkout (row menu) switches branch', async () => {
+    await dz('Branch popup › local Switch (row menu) switches branch', async () => {
       await openBranches();
       const from = branchOf(PL);
       const it = localItem(/^main/);
-      await rowMenu(BM, it.x, it.y, 'Checkout');
+      await rowMenu(BM, it.x, it.y, 'Switch');
       const on = await until(async () => (branchOf(PL) === 'main' ? true : null), 30000, 1000);
       return pass(from !== 'main' && on, `from=${from} now=${branchOf(PL)}`);
     });
@@ -1163,10 +1163,10 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const seen = after ? '' : ` fetches=${newLog(n).length} ref=${!!gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote')} windows=${JSON.stringify(windows().map((w) => w.title))}`;
       return pass(!before && after && gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote'), `before=${before} after=${!!after}${seen}`);
     });
-    await dz('Branch popup › remote Checkout (row menu) checks out a tracking branch', async () => {
+    await dz('Branch popup › remote Switch (row menu) switches to a tracking branch', async () => {
       await openBranches();
       const it = await waitFor(() => remoteItem(/origin\/dz-remote/), 10000, 'remote row');
-      await rowMenu(BM, it.x, it.y, 'Checkout');
+      await rowMenu(BM, it.x, it.y, 'Switch');
       const on = await until(async () => (branchOf(PL) === 'dz-remote' ? true : null), 30000, 1000);
       const content = on && exists(PL, 'dz-remote.txt');
       return pass(on && content, `branch=${branchOf(PL)} file=${content}`);
