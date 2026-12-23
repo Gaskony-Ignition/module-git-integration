@@ -66,7 +66,14 @@ IGNITION=2027.2.0-beta4 test/regression/docker.sh --modl build/GitIntegration-<v
 ```
 
 Give a run its own container with `GITREG_NAME=<name>`. A file installed on the other version is
-refused by the platform ("required Ignition version" does not match); the gateway log says so.
+refused by the platform at start-up, and the gateway log says so, e.g. `Module "Git Integration" requires
+Ignition 2027.2.0 (b0) and is not compatible with Ignition 8.3.10`.
+
+The 2027 build compiles against IA's 2027 SDK (`2027.2.0-beta1`) and needs a JDK 25 for Gradle to find
+(its jars are Java 25 class files); the 8.3 build stays on 17. The suites are the same on both: the
+login and the Versioning page work on 2027 as they are. One check differs: the legacy importer check
+(`scheduled`) cannot seed a SimpleORM table on 2027, so against the 2027 file it checks that no
+importer ran.
 
 With the rig tool and a signed build:
 
