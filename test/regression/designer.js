@@ -798,22 +798,15 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
         && !fileOf(PL, CSS).includes('dz-b'), `subject=${gq(PL, 'log -1 --format=%s')}`);
     });
 
-    const backToMain = async () => {
-      // The gateway's own checkout; the Designer follows it on its next status poll. Forced: the
-      // re-import after the detaching checkout rewrote project.json (same content, keys reordered).
-      g(PL, 'checkout -q -f main');
-      await waitFor(() => statusText() === 'main', 30000, 'branch label main').catch(() => {});
-    };
-    await dz('Commit Detail › Checkout detaches the repository at that commit', async () => {
+    await dz('Commit Detail › offers Revert Commit and no Checkout, and opening it moves nothing', async () => {
       closeWin(hasWin('^Commit: ')?.title || '');
-      const initial = gq(PL, 'rev-list --max-parents=0 HEAD');
+      const head = headOf(PL);
       const w = await openDetail(/^Initial commit/);
-      await press(exact(w.title), 'Checkout');
-      await answer('Checkout Commit', 'Yes');
-      const done = await until(async () => (headOf(PL) === initial ? true : null), 30000, 1000);
-      const detached = branchOf(PL) === 'HEAD';
-      await backToMain();
-      return pass(done && detached, `head=${headOf(PL).slice(0, 7)} detached=${detached}`);
+      const revert = find(exact(w.title), 'AbstractButton', '^Revert Commit').filter((c) => c.showing).length;
+      const checkout = find(exact(w.title), 'AbstractButton', '^Checkout').filter((c) => c.showing).length;
+      closeWin(w.title);
+      return pass(revert === 1 && checkout === 0 && headOf(PL) === head && branchOf(PL) === 'main',
+        `revert=${revert} checkout=${checkout} branch=${branchOf(PL)}`);
     });
 
     await dz('History row menu › Revert Commit makes a commit that undoes it', async () => {
@@ -829,16 +822,16 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(after && !exists(PL, 'dz-x.txt') && /^Revert/.test(gq(PL, 'log -1 --format=%s')), `subject=${gq(PL, 'log -1 --format=%s')}`);
     });
 
-    await dz('History row menu › Checkout Commit detaches the repository at that commit', async () => {
+    await dz('History row menu › offers Revert Commit and no Checkout Commit', async () => {
       await historyRefresh();
-      const initial = gq(PL, 'rev-list --max-parents=0 HEAD');
       const r = await waitFor(() => historyRow(/^Initial commit/), 10000, 'row');
-      await rowMenu(mainTitle, colX(historyTable(), 'Message'), r.y, 'Checkout Commit');
-      await answer('Checkout Commit', 'Yes');
-      const done = await until(async () => (headOf(PL) === initial ? true : null), 30000, 1000);
-      const detached = branchOf(PL) === 'HEAD';
-      await backToMain();
-      return pass(done && detached, `head=${headOf(PL).slice(0, 7)} detached=${detached}`);
+      activate(mainTitle);
+      rclick(colX(historyTable(), 'Message'), r.y);
+      const revert = await waitFor(() => find('', 'JMenuItem', '^Revert Commit').find((c) => c.showing), 8000, 'the row menu').catch(() => null);
+      const checkout = find('', 'JMenuItem', '^Checkout').filter((c) => c.showing).length;
+      key('Escape');
+      await sleep(500);
+      return pass(revert && checkout === 0, `revert=${!!revert} checkout=${checkout}`);
     });
 
     await dz('History › Load More loads the next page of commits', async () => {

@@ -308,29 +308,13 @@ class GitBaseActionTest {
     }
 
     @Test
-    void checkoutCommitAsksFirstAndRunsOffTheEdt() throws Exception {
-        fx.confirm.set(JOptionPane.YES_OPTION);
-        Edt.run(() -> GitBaseAction.handleCheckoutCommitAction("abc123full", "abc123"));
-        verify(fx.rpc).checkoutCommit(PROJECT, "abc123full");
-        verify(fx.frame).updateProject();
-        verify(hook).localSwitch(false);
-    }
-
-    @Test
-    void checkoutCommitDeclinedDoesNothing() throws Exception {
-        fx.confirm.set(JOptionPane.NO_OPTION);
-        Edt.run(() -> GitBaseAction.handleCheckoutCommitAction("abc123full", "abc123"));
-        verify(fx.rpc, never()).checkoutCommit(anyString(), anyString());
-        verify(fx.tabs, never()).close(any(ResourcePath.class), anyBoolean());
-    }
-
-    @Test
-    void checkoutCommitRefusedByPolicyAsksNothing() throws Exception {
-        refuse("BRANCH_SWITCH\toff in deployment mode Prod");
-        fx.confirm.set(JOptionPane.YES_OPTION);
-        Edt.run(() -> GitBaseAction.handleCheckoutCommitAction("abc123full", "abc123"));
-        assertThat(fx.dialogsSaying("Check out commit")).isEmpty();
-        verify(fx.rpc, never()).checkoutCommit(anyString(), anyString());
+    void checkoutCommitIsGoneFromTheDesignerAndTheRpc() {
+        // It left the repository on no branch; nothing in the Designer or the RPC offers it now.
+        java.util.function.Predicate<Class<?>> offersIt = c -> java.util.Arrays.stream(c.getDeclaredMethods())
+                .anyMatch(m -> m.getName().equals("checkoutCommit") || m.getName().equals("handleCheckoutCommitAction")
+                        || m.getName().equals("onCheckoutRequested") || m.getName().equals("setOnCheckoutRequested"));
+        assertThat(offersIt).rejects(com.operametrix.ignition.git.GitScriptInterface.class, GitBaseAction.class,
+                com.operametrix.ignition.git.CommitDetailPopup.class, com.operametrix.ignition.git.HistoryPanel.class);
     }
 
     // ---------------------------------------------------------------- branches

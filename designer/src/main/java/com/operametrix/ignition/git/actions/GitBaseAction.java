@@ -772,41 +772,6 @@ public class GitBaseAction {
         }
     }
 
-    public static void handleCheckoutCommitAction(String commitHash, String shortHash) {
-        if (refusedBranchChange("Checkout Commit") || offerOpenMerge() || !noUnsavedChanges("Checkout")) {
-            return;
-        }
-        int choice = JOptionPane.showConfirmDialog(context.getFrame(),
-                "Check out commit " + shortHash + "?\n\n"
-                        + "This will put the repository in 'detached HEAD' state.\n"
-                        + "Any new commits will not belong to a branch.\n"
-                        + "To keep changes, create a new branch first."
-                        + (gatewayWide()
-                                ? "\n\nThis gateway keeps every project and its config in one repository,"
-                                + "\nso this switches the gateway config and every project on it.\nIt is"
-                                + " refused while anything in that repository is uncommitted."
-                                : ""),
-                "Checkout Commit", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-
-        if (choice != JOptionPane.YES_OPTION) return;
-
-        try {
-            closeAllEditorTabs();
-            beginLocalSwitch();
-            offEdt("Checking out " + shortHash, () -> rpc.checkoutCommit(projectName, commitHash));
-            pullProjectFromGateway();
-        } catch (Exception ex) {
-            ErrorUtil.showError(ex);
-        } finally {
-            endLocalSwitch();
-            if (instance != null) {
-                instance.refreshBranchLabel();
-                instance.refreshCommitPanel();
-                instance.refreshHistoryPanel();
-            }
-        }
-    }
-
     public static void handleFetchAction(String remoteName) {
         InitProgressDialog progress = new InitProgressDialog(context.getFrame(), "Fetching");
         new SwingWorker<Void, Void>() {

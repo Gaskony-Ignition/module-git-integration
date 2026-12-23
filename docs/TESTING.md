@@ -19,7 +19,7 @@ off it. `JOptionPane`, `ErrorUtil` and the progress dialog are Mockito static an
 registered on the EDT (they are per-thread, so the fixture keeps that EDT alive).
 
 They cover the actions (commit, push and force push, pull and its open-merge, unsaved-edit and
-gone-branch paths, fetch, checkout, checkout commit, create, delete and revert), the policy
+gone-branch paths, fetch, branch switch, create, delete and revert), the policy
 refusals that disable or refuse them, the Commit and History panels' wiring (Pull, Push and Fetch
 on the Commit panel and none on History, commit kept on failure and disabled while running,
 discard with its outcome and Undo, refused or failed, snapshots, amend, Load More), the status
@@ -256,7 +256,6 @@ Three phases run only with `--only`:
 | RPC undoDiscard (GitScriptInterface, called by the Designer; the page's Undo of that discard only; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Undo after Discard Changes puts the change back from the backup, with no commit" | designer |
 | Designer discard and its undo: Commit panel paths matched to the page's resources, backup ref, Undo record, undo refused once something else was done (logic) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/DesignerDiscardTest.java` discardKeepsABackupRecordsItForUndoAndUndoPutsItBack, aPathWithNoChangeIsRefusedAndNothingIsDiscarded, aPathOutsideTheProjectIsRefused, undoIsRefusedOnceAnotherActionCameAfterTheDiscard | unit |
 | RPC initializeLocalProject (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Init Repo › No, initialize locally › Initialize makes the repository and its first commit" | designer |
-| RPC checkoutCommit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History row menu › Checkout Commit detaches the repository at that commit" | designer |
 | RPC revertCommit (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "History row menu › Revert Commit makes a commit that undoes it" | designer |
 | RPC hasRemoteRepository (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Push popup › Push sends the branch to the remote picked" | designer |
 | RPC fetch (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Fetch popup › Fetch brings the remote branch in and changes no files" | designer |
@@ -563,7 +562,7 @@ Three phases run only with `--only`:
 | Switch branch action: Switch words in its dialogs (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` checkoutClosesTabsSwitchesOffTheEdtAndReloads, checkoutRefusedByPolicyKeepsTheTabsAndAsksNothing, checkoutWithUnsavedEditsKeepsTheTabs, switchInTheCombinedLayoutAsksInTheSwitchWordsAndDeclinedDoesNothing | designer-unit |
 | Create branch action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` createBranchCreatesThenChecksOut | designer-unit |
 | Delete branch action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` deleteOfAnUnmergedBranchWarnsWithTheCountThenForces, deleteOfAProtectedBranchIsOnlyReported | designer-unit |
-| History row menu Checkout Commit action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` checkoutCommitAsksFirstAndRunsOffTheEdt, checkoutCommitDeclinedDoesNothing | designer-unit |
+| Checkout Commit removed: no row menu item, Commit Detail button, action or RPC (logic) | designer | `designer/src/test/java/com/operametrix/ignition/git/HistoryPanelTest.java` aCommitsRowMenuOffersRevertButNoCheckout; `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` checkoutCommitIsGoneFromTheDesignerAndTheRpc | designer-unit |
 | History row menu Revert Commit action (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/actions/GitBaseActionTest.java` revertAsksThenRevertsOffTheEdtAndReloads, failedRevertDoesNotReload | designer-unit |
 | Remotes form credential choice (logic only) | designer | `designer/src/test/java/com/operametrix/ignition/git/RemotesPopupTest.java` editingTheUrlKeepsThePickedCredential, aCredentialIsAttachedOnlyToARemoteTheGatewayAccepted | designer-unit |
 | Remotes in Combined layout read-only (mock RPC) | designer | `designer/src/test/java/com/operametrix/ignition/git/managers/GitActionManagerTest.java` remotesInTheCombinedLayoutAreShownReadOnly | designer-unit |
@@ -589,10 +588,10 @@ Three phases run only with `--only`:
 | History panel: Refresh toolbar button (real Designer) | designer | `test/regression/designer.js` "History › Refresh lists a commit made on the gateway" | designer |
 | Commit panel: Pull / Push / Fetch labelled buttons, none on History (real Designer) | designer | `test/regression/designer.js` "Commit panel › Pull, Push and Fetch are labelled buttons there, and History has none of them", "Commit panel › Push (one remote)…", "Commit panel › Fetch (one remote)…", "Fetch popup › Fetch…", "Pull popup › Pull…" | designer |
 | History panel: Load More (real Designer) | designer | `test/regression/designer.js` "History › Load More loads the next page of commits" | designer |
-| History panel: row menu Checkout Commit (real Designer) | designer | `test/regression/designer.js` "History row menu › Checkout Commit detaches the repository at that commit" | designer |
+| History panel: row menu has no Checkout Commit (real Designer) | designer | `test/regression/designer.js` "History row menu › offers Revert Commit and no Checkout Commit" | designer |
 | History panel: row menu Revert Commit (real Designer) | designer | `test/regression/designer.js` "History row menu › Revert Commit makes a commit that undoes it" | designer |
 | History panel: row opens Commit Detail popup (real Designer) | designer | `test/regression/designer.js` "History › double-click a commit opens Commit Detail with the files it changed" | designer |
-| Commit Detail popup: file diff, Checkout, Revert Commit (real Designer) | designer | `test/regression/designer.js` "Commit Detail › double-click a file shows its diff…", "… Revert Commit…", "… Checkout…" | designer |
+| Commit Detail popup: file diff, Revert Commit, no Checkout (real Designer) | designer | `test/regression/designer.js` "Commit Detail › double-click a file shows its diff…", "… Revert Commit…", "Commit Detail › offers Revert Commit and no Checkout, and opening it moves nothing" | designer |
 | Diff viewer popup opens (real Designer) | designer | `test/regression/designer.js` "Diff viewer popup opens on a double-click of a change" | designer |
 | Pull popup (titled Pull): Images/Themes/Tags ticks, Pull, Cancel (real Designer) | designer | `test/regression/designer.js` "Pull popup › Pull merges the remote branch and imports the ticked tags, theme and images", "Pull popup › Cancel pulls nothing" | designer |
 | Push popup: remote pick, Push, Cancel (real Designer) | designer | `test/regression/designer.js` "Push popup › Push sends the branch to the remote picked", "Push popup › Cancel pushes nothing" | designer |

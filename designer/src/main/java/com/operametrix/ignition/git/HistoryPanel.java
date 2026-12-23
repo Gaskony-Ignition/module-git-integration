@@ -43,7 +43,6 @@ public class HistoryPanel extends JPanel {
     private Runnable onLoadMore;
     private Consumer<CommitNode> onCommitSelected;
     private Consumer<CommitNode> onRevertRequested;
-    private Consumer<CommitNode> onCheckoutRequested;
 
     public HistoryPanel() {
         setLayout(new BorderLayout(0, 4));
@@ -94,21 +93,7 @@ public class HistoryPanel extends JPanel {
                     int row = historyTable.rowAtPoint(e.getPoint());
                     if (row >= 0 && row < nodes.size()) {
                         historyTable.setRowSelectionInterval(row, row);
-                        JPopupMenu menu = new JPopupMenu();
-                        // Disabled with the reason when the gateway's Git policy refuses it.
-                        JMenuItem checkoutItem = new JMenuItem(PolicyRefusals.label("Checkout Commit", "BRANCH_SWITCH"));
-                        checkoutItem.setEnabled(PolicyRefusals.reason("BRANCH_SWITCH") == null);
-                        checkoutItem.addActionListener(ev -> {
-                            if (onCheckoutRequested != null) onCheckoutRequested.accept(nodes.get(row));
-                        });
-                        menu.add(checkoutItem);
-                        JMenuItem revertItem = new JMenuItem(PolicyRefusals.label("Revert Commit", "DESIGNER_COMMIT"));
-                        revertItem.setEnabled(PolicyRefusals.reason("DESIGNER_COMMIT") == null);
-                        revertItem.addActionListener(ev -> {
-                            if (onRevertRequested != null) onRevertRequested.accept(nodes.get(row));
-                        });
-                        menu.add(revertItem);
-                        menu.show(historyTable, e.getX(), e.getY());
+                        rowMenu(row).show(historyTable, e.getX(), e.getY());
                     }
                 }
             }
@@ -147,6 +132,22 @@ public class HistoryPanel extends JPanel {
         bottomPanel.add(statusLabel);
 
         add(bottomPanel, BorderLayout.SOUTH);
+    }
+
+    /**
+     * A commit's row menu. No Checkout Commit: it left the repository on no branch, where new
+     * commits are easily lost, and Revert or a branch switch does what people wanted from it.
+     */
+    JPopupMenu rowMenu(int row) {
+        JPopupMenu menu = new JPopupMenu();
+        // Disabled with the reason when the gateway's Git policy refuses it.
+        JMenuItem revertItem = new JMenuItem(PolicyRefusals.label("Revert Commit", "DESIGNER_COMMIT"));
+        revertItem.setEnabled(PolicyRefusals.reason("DESIGNER_COMMIT") == null);
+        revertItem.addActionListener(ev -> {
+            if (onRevertRequested != null) onRevertRequested.accept(nodes.get(row));
+        });
+        menu.add(revertItem);
+        return menu;
     }
 
     private void configureColumns() {
@@ -396,9 +397,5 @@ public class HistoryPanel extends JPanel {
 
     public void setOnRevertRequested(Consumer<CommitNode> onRevertRequested) {
         this.onRevertRequested = onRevertRequested;
-    }
-
-    public void setOnCheckoutRequested(Consumer<CommitNode> onCheckoutRequested) {
-        this.onCheckoutRequested = onCheckoutRequested;
     }
 }

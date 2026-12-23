@@ -106,7 +106,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     }
 
     /**
-     * Combined layout: moving the gateway repository to another branch or commit changes every
+     * Combined layout: moving the gateway repository to another branch changes every
      * project and the gateway's config, so a Designer user needs the gateway's config write
      * permission (Security › General) as well as the policy's Branch switch (Nigel, 22/12/2026).
      * A gateway route has already required it.
@@ -1344,37 +1344,6 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         }
         GitProjectManager.importProject(projectName);
         context.getProjectManager().requestScan();
-    }
-
-    @Override
-    protected boolean checkoutCommitImpl(String projectName, String commitHash) throws Exception {
-        projectName = project(projectName);
-        PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
-        RepoLocator.Repo repo = GitManager.repoFor(projectName);
-        if (repo.scoped()) {
-            requireGatewayWrite("checking out a commit");
-            org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
-            boolean result;
-            synchronized (GitManager.lockFor(repo)) {
-                ConfigAutoCommitter.hold(30_000);
-                result = GitManager.checkoutCommit(repo, commitHash);
-            }
-            afterGatewayWide(projectName, before);
-            auditRestore(projectName, commitHash);
-            return result;
-        }
-        boolean result;
-        synchronized (GitManager.lockFor(repo)) {
-            result = GitManager.checkoutCommit(getProjectFolderPath(projectName), commitHash);
-        }
-        GitProjectManager.importProject(projectName);
-        auditRestore(projectName, commitHash);
-        return result;
-    }
-
-    private static void auditRestore(String projectName, String commitHash) {
-        GitAudit.record(GitAudit.RESTORE, caller(null), projectName, null, commitHash,
-                "checked out this commit from the Designer");
     }
 
     @Override
