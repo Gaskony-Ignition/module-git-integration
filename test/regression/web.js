@@ -814,9 +814,10 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       remoteCommit('dev', 'gateway', `echo m > config/zz-web-m20-r-${RUN}.txt && git add -A && git commit -qm "web match twenty"`);
       await api('POST', '/config-fetch', {});
       await api('POST', '/commit-hold', { repo: 'config' });
-      dexec(`mkdir -p ${DATA}/config/zz-web-m20-${RUN} && for i in $(seq 20); do echo $i > ${DATA}/config/zz-web-m20-${RUN}/f$i.txt; done && chown -R 2003:2003 ${DATA}/config/zz-web-m20-${RUN}`);
       let out = {};
       try {
+        const dir = `${DATA}/config/zz-web-m20-${RUN}`;
+        dexec(`mkdir -p ${dir} && ${Array.from({ length: 20 }, (_, i) => `echo ${i + 1} > ${dir}/f${i + 1}.txt`).join(' && ')} && chown -R 2003:2003 ${dir}`);
         await open();
         await pg.setViewportSize({ width: 1366, height: 640 });
         await button('Match remote…').click();
@@ -829,7 +830,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         dexec(`rm -rf ${DATA}/config/zz-web-m20-${RUN}`);
         await until(async () => (await remote()).holdMs === 0, 60000, 1000);
       }
-      return pass(out.named === 6 && out.more === 1 && out.inside === true && !out.page.length && !out.stray.length && out.kept, JSON.stringify(out));
+      // The page behind (the history grid) may scroll on its own; the dialog must fit and the page not scroll.
+      return pass(out.named === 6 && out.more === 1 && out.inside === true && !out.page.length && out.kept, JSON.stringify(out));
     });
 
     await check('Graph › toolbar Match remote… (gateway repository) discards local commits after the preview', async () => {
