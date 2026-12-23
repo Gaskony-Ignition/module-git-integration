@@ -67,8 +67,11 @@ module.exports = (h) => {
     return pg;
   }
   // A top tab, or 'Settings › Remote' for one of Settings' own tabs.
+  const SETTINGS_TABS = ['Remote', 'Credentials', 'Policy', 'Runner', 'Git ignore'];
   const tab = async (name) => {
-    for (const part of name.split(' › ')) await pg.getByRole('tab', { name: part, exact: true }).first().click();
+    // A Settings tab named alone (as the Policy, Remote and Runner loops do) is under Settings.
+    const path = SETTINGS_TABS.includes(name) ? `Settings › ${name}` : name;
+    for (const part of path.split(' › ')) await pg.getByRole('tab', { name: part, exact: true }).first().click();
   };
   const button = (name, scope = pg) => scope.getByRole('button', { name, exact: true });
   const modal = () => pg.locator('[data-component="web-ui.modal"]');
@@ -953,7 +956,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com -C ${DATA} merge origin/main`, { allowFail: true });
       const mid = (await status()).midOperation;
       await open();
-      await button('Abort merge…').click();
+      await button('Abort merge…', pg.locator('.gitcfg-header-actions')).click();
       await confirm('Abort merge');
       const done = await until(async () => !(await status()).midOperation, 30000);
       const content = dexec(`cat ${DATA}/config/zz-web-conflict.txt`);
@@ -996,7 +999,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com -C ${DATA} merge origin/main`, { allowFail: true });
       const mid = (await status()).midOperation;
       await open();
-      await button('Abort merge…').click();
+      await button('Abort merge…', pg.locator('.gitcfg-header-actions')).click();
       await cancelModal();
       const still = (await status()).midOperation;
       const markers = dexec(`cat ${DATA}/config/zz-web-conflict2.txt`).includes('<<<<<<<');
@@ -1146,7 +1149,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
 
     await check('History › Show older commits draws the next 200 (the Gateway history tab\'s Load older commits)', async () => {
       rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c "cd ${DATA} && for i in \\$(seq 205); do git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com commit -q --allow-empty -m \\"web filler \\$i\\"; done"`);
-      const total = +cgit('.', 'rev-list --all --count');
+      // What the graph draws: commits reachable from the branches, remote branches, tags and HEAD
+      // (not the backup and stash refs --all would add).
+      const total = +cgit('.', 'rev-list --count --branches --remotes --tags HEAD');
       await graph(undefined, head());
       const rows = pg.locator('.gitcfg-graph-rows li');
       const first = await until(async () => (await rows.count()) === 200, 20000, 500);
@@ -1206,7 +1211,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await confirm('Switch');
       const tracked = await until(async () => branchOf() === `web-sw-${RUN}` && onDisk(`config/zz-web-sw-${RUN}.txt`)
         && cgit('.', `rev-parse --abbrev-ref web-sw-${RUN}@{upstream}`) === `origin/web-sw-${RUN}`, 30000);
-      await api('POST', '/branch-checkout', { repo: 'config', branch: 'web-remote' });
+      // Back on main, as the double-click check before this one left it, for the checks after.
+      await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
       return pass(local && tracked, `local=${!!local} tracked=${!!tracked} branch=${branchOf()} ${await toastText()}`);
     });
 
@@ -2379,7 +2385,8 @@ with zipfile.ZipFile(out, 'w') as z:
       gc.rsBase = base;
       gc.rsTip = head(RA);
       await graph(PA, gc.rsTip);
-      const text = await resetDialog(base);
+      // Hard is the default since 4.12.0; Mixed is behind Advanced.
+      const text = await resetDialog(base, 'Mixed');
       await button('Reset', modal()).click();
       const moved = await until(async () => head(RA) === base, 30000, 500);
       const st = cgit(RA, `status --porcelain -uall -- ${RS}`);
@@ -3611,7 +3618,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       return pass(!raw && !ticked && saveOn && same && tracked('config/zz-web-fetch.txt'), `raw view=${raw} ticked=${ticked} saveEnabled=${saveOn} .gitignore same=${same}`);
     });
 
-    await check('Git ignore › Discard my edit and reload follows the gateway\'s new .gitignore', async () => {
+    await check('Git ignore › an open edit notices the gateway\'s .gitignore changed by a pull elsewhere; Discard my edit and reload follows it', async () => {
       await inSync();
       const mark = `# web-remote-${Date.now()}`;
       remoteCommit('dev', 'gateway', `echo '${mark}' >> .gitignore && git commit -qam "web remote ignore"`);
@@ -3620,7 +3627,8 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       await button('Edit .gitignore').click();
       const ta = pg.getByLabel('Raw .gitignore');
       await ta.fill((await ta.inputValue()) + '\n# my draft\n');
-      await pg.getByRole('button', { name: /^Pull/ }).click();
+      // The pull happens elsewhere (Changes, another user, a delivery): the open editor notices.
+      await api('POST', '/config-pull', {});
       await button('Discard my edit and reload').click({ timeout: 30000 });
       const shown = await ta.inputValue();
       const file = dexec(`cat ${DATA}/.gitignore`);

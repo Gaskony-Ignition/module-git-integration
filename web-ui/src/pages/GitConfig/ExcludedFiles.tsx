@@ -405,7 +405,11 @@ const ExcludedFiles = () => {
   const [expandGen, setExpandGen] = React.useState(0);
   const [typed, setTyped] = React.useState("");
   const [query, setQuery] = React.useState("");
-  const { data: ignore } = useGetIgnoreQuery();
+  // Read again every 10 s while an edit is open: a pull, a delivery or another user can change the
+  // file underneath it (Pull is no longer in the header beside this tab, 4.12.0).
+  const { data: ignore } = useGetIgnoreQuery(undefined, {
+    pollingInterval: draft !== null ? 10000 : 0,
+  });
   const { data: status } = useGetStatusQuery();
   // The text the draft started from: if the gateway's file moves on under an unsaved edit,
   // saving would overwrite that change with stale text.

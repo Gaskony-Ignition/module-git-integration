@@ -485,7 +485,7 @@ Three phases run only with `--only`:
 | Git ignore: Edit .gitignore (raw text) Save | web | `test/regression/web.js` "Git ignore › Edit .gitignore saves the raw text" | web |
 | Git ignore: switch view with unsaved ticks, Discard | web | `test/regression/web.js` "Git ignore › switching view with unsaved ticks › Discard drops them" | web |
 | Git ignore: switch view with unsaved ticks, Keep editing | web | `test/regression/web.js` "Git ignore › switching view with unsaved ticks › Keep editing keeps them" | web |
-| Git ignore: Discard my edit and reload | web | `test/regression/web.js` "Git ignore › Discard my edit and reload follows the gateway's new .gitignore" | web |
+| Git ignore: Discard my edit and reload | web | `test/regression/web.js` "Git ignore › an open edit notices the gateway's .gitignore changed by a pull elsewhere; Discard my edit and reload follows it" | web |
 | Git ignore: Collapse | web | `test/regression/web.js` "Git ignore › Collapse shows only the top level" | web |
 | Git ignore: open a folder (twisty) | web | `test/regression/web.js` "Git ignore › a folder opens to its contents" | web |
 | Git ignore: Expand | web | `test/regression/web.js` "Git ignore › Expand opens three levels" | web |
