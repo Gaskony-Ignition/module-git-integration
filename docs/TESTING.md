@@ -69,8 +69,8 @@ Their test CA goes into the gateway JVM's truststore. Every request is logged wi
 server and user, which is how the suite proves a credential reached only its own server.
 
 `--local` does the same with a stock gateway container `gitreg-local` on this machine (port
-8097) and the git servers on the local docker bridge; use it when the rig cannot reach the
-servers (the oci rig's firewall only lets 22 in).
+8097) and the git servers on the local docker bridge; it is the last resort, for when every rig is
+full.
 
 It then runs `suite.js`. By default: `sep1` (Separate), `comb` (Combined), `sep2` (Separate
 again, history restored), `sep3`, `audit`, `merged`, `modes` (core, then a restart in `Dev`,
@@ -668,7 +668,15 @@ Three phases run only with `--only`:
 |---|---|
 | unit | `./gradlew test` |
 | designer-unit | `./gradlew :designer:test -x :web-ui:build` |
-| regression | `test/regression/docker.sh` (or `test/regression/run.sh --local`) |
-| web | `test/regression/docker.sh --only web` (or `test/regression/run.sh --local --only web`) |
-| scheduled | `test/regression/run.sh --local --only scheduled` |
-| designer | `test/regression/run.sh --local --only designer` |
+| regression | `test/regression/run.sh gitreg --rig oci` |
+| web | `test/regression/run.sh gitweb --rig oci --only web` |
+| scheduled | `test/regression/run.sh gitsched --rig oci --only scheduled` |
+| designer | `test/regression/run.sh gitdes --rig oci --only designer` |
+
+These are the release run: from the repository root, on a clean tree, with the signed
+`build/GitIntegration-<version>.modl` that the release builds. On a rig `run.sh` installs only a signed
+file (the `rig modl` route: the file in `data/var/ignition/modl` and a `data/modules.json` entry with its
+`certFingerprint`, no `-Dignition.allowunsignedmodules`) and exits 2 if `build/` holds only the unsigned
+one. Each suite has its own rig name, so two of them never share or remove each other's gateway.
+Everyday runs without a signed file use `test/regression/docker.sh` (add `--only web` for the page),
+which builds and installs the unsigned module, or `test/regression/run.sh --local` with `--only <phase>`.
