@@ -30,6 +30,24 @@ module.exports = (h) => {
     })).catch((e) => e.message);
     fs.writeFileSync(`${base}.txt`, `${name}\n\n${JSON.stringify(a11y)}\n\n${await pg.locator('body').innerText().catch((e) => e.message)}`);
   }
+  // The README's and docs' pictures (test/regression/shots.sh): with SHOTS naming a folder, the page
+  // as it is at that moment of a check, at 1366 wide and `height` high (the viewport goes back to
+  // what it was), into SHOTS/<file>. Off without SHOTS; never fails a check.
+  async function shot(file, { height = 900, full = false } = {}) {
+    if (!E.SHOTS || !pg) return;
+    const was = pg.viewportSize();
+    try {
+      fs.mkdirSync(E.SHOTS, { recursive: true });
+      if (!was || was.height !== height) await pg.setViewportSize({ width: 1366, height });
+      await sleep(1200);
+      await pg.screenshot({ path: path.join(E.SHOTS, file), fullPage: full, animations: 'disabled' });
+      console.log(`shot ${file}`);
+    } catch (e) {
+      console.log(`shot ${file} failed: ${e.message.split('\n')[0]}`);
+    } finally {
+      if (was && was.height !== height) await pg.setViewportSize(was).catch(() => {});
+    }
+  }
   const check = (name, fn) => hcheck(name, async () => {
     let r;
     try {
@@ -758,6 +776,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await loaded('git');
       await pg.locator('#cfg-custom-user-input').check();
       await pg.locator('#cfg-username-input').fill('writer');
+      await shot('versioning-remote.png', { height: 1150 });
       await button('Save Changes').click();
       const on = await until(async () => { const j = await remote(); return j.username === 'writer' ? j : null; }, 20000);
       const asWriter = (await fetchLog()).some((l) => /-dev writer .*upload-pack.* 200$/.test(l));
@@ -818,6 +837,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const box = await head.getByLabel('Delete merged branches').count();
       const onToolbar = await toolbar().getByRole('button', { name: /^(Fetch|Pull|Match remote…|Push)/ }).count();
       const cfg = await head.getByRole('button', { name: 'Configure versioning' }).count();
+      await shot('versioning-sync.png', { height: 640 });
       return pass(inHeader === 0 && box === 0 && onToolbar === 4 && cfg === 1, `header buttons ${inHeader}, tick ${box}, toolbar ${onToolbar}, configure ${cfg}`);
     });
 
@@ -870,6 +890,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await d.locator('.gitcfg-diff-rows').waitFor({ timeout: 15000 });
       const shown = await d.innerText();
       const diff = /2026-12-24/.test(shown) && /2026-10-31/.test(shown);
+      await shot('versioning-changes.png');
       // The same button, reading Hide while the change is open, closes it.
       const toggle = panelRow(HOL(name)).getByRole('button', { name: `What changed in ${HOL(name)}` });
       const hideLabel = (await toggle.innerText()).trim();
@@ -927,6 +948,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await open();
       await button('Match remote…', toolbar()).click();
       const named = await modal().getByText(f, { exact: true }).waitFor({ timeout: 15000 }).then(() => true, () => false);
+      await shot('versioning-match-remote.png', { height: 768 });
       await confirm('Match remote');
       const got = await until(async () => head() === tip, 30000);
       const made = refs().filter((r) => !before.includes(r));
@@ -1134,6 +1156,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         await box.click();
         const opt = pg.getByRole('option', { name: 'Sync — replace (not allowed by policy)', exact: true });
         const disabled = (await opt.getAttribute('aria-disabled', { timeout: 10000 })) === 'true';
+        await shot('versioning-policy-refused.png', { height: 640 });
         // Clicked anyway: a disabled option takes no pointer events, so force the click through.
         await opt.click({ force: true });
         await pg.keyboard.press('Escape');
@@ -1634,6 +1657,7 @@ rm -rf ${eqo} ${eqm}`);
       await d.getByLabel('Branch', { exact: true }).fill('main');
       await d.getByLabel('Every (seconds, minimum 30)', { exact: true }).fill('3600');
       await d.locator('#gitcfg-field-authenticate-as').fill('admin');
+      await shot('versioning-project-drawer.png', { height: 1100 });
       await drawerSave();
       const p = await until(async () => { const x = await project(PA); return x.delivery === 'sync-pull' ? x : null; }, 20000);
       return pass(p && p.syncBranch === 'main' && p.syncIntervalSeconds === 3600 && p.syncUser === 'admin', `${JSON.stringify(await project(PA)).slice(0, 300)} ${await toastText()}`);
@@ -1663,6 +1687,7 @@ rm -rf ${eqo} ${eqm}`);
       await open('Projects');
       await button('Sync now', row(PA)).click();
       const got = await until(async () => dexec(`cat ${DATA}/projects/${PA}/${h.CODE}`).includes(`web-sync-${RUN}`), 30000);
+      await shot('versioning-projects.png');
       return pass(got, `code.py=${dexec(`cat ${DATA}/projects/${PA}/${h.CODE}`).slice(0, 80)} ${await toastText()}`);
     });
 
@@ -2074,6 +2099,7 @@ with zipfile.ZipFile(out, 'w') as z:
       const rb = await commitRow(gc.c2).boundingBox();
       await commitRow(gc.c2).click({ button: 'right', position: { x: rb.width - 3, y: rb.height / 2 } });
       await ctxMenu().waitFor({ timeout: 10000 });
+      await shot('versioning-graph-menu.png', { height: 640 });
       out.menu = { inside: await inside(ctxMenu()), items: await ctxMenu().getByRole('menuitem').count(), ...(await scrolls(1366, 640)) };
       await pg.setViewportSize({ width: 1366, height: 640 });
       for (const [item, kind] of [['Create branch here…', 'branch'], ['Create tag here…', 'tag']]) {
@@ -2340,6 +2366,7 @@ with zipfile.ZipFile(out, 'w') as z:
       await openConflict(VG);
       const pane = (n) => cview().locator(`section.gitcfg-conflict-pane[aria-label="${n}"]`).innerText().catch(() => '');
       const sides = { base: await pane('Base'), ours: await pane('Ours (this gateway)'), theirs: await pane('Theirs (incoming)') };
+      await shot('versioning-conflicts.png');
       // Each pane is headed once: the title, not a second copy above the diff's own header.
       const once = ['Base', 'Ours (this gateway)', 'Theirs (incoming)'].every((t, i) => [sides.base, sides.ours, sides.theirs][i].split(t).length === 2);
       const fit = await scrolls(1366, 640);
@@ -3093,6 +3120,7 @@ with zipfile.ZipFile(out, 'w') as z:
       await graph(PA, local);
       await button('Push…', toolbar()).click();
       const shown = await shownIn(modal());
+      await shot('versioning-push-confirm.png', { height: 640 });
       await confirm('Push');
       const pushed = await until(async () => bareRev('dev', 'example-a', 'refs/heads/main') === local
         && bareRev('dev', 'example-a', `refs/tags/eq-pt-${RUN}`) === local, 30000);
@@ -3194,6 +3222,7 @@ with zipfile.ZipFile(out, 'w') as z:
       const pop = options().filter({ hasText: 'Pop' }).first();
       const popText = await pop.innerText();
       const disabled = await pop.getAttribute('aria-disabled');
+      await shot('versioning-palette.png', { height: 640 });
       // A person can still click it; Playwright waits for aria-disabled to clear unless forced.
       await pop.click({ force: true });
       const stayed = await palette().isVisible();
@@ -3385,6 +3414,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
             await pg.setViewportSize({ width: 1366, height: H });
             await sleep(700);
             out[`${view} ${H}`] = await fit();
+            if (H === 900) await shot(view === 'Graph' ? 'versioning-graph.png' : 'versioning-file-flow.png');
           }
           await pg.setViewportSize({ width: 1366, height: 640 });
           await sleep(500);
@@ -3488,6 +3518,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       await button('Read repository', d).click();
       await d.getByLabel('Project name', { exact: true }).waitFor({ timeout: 30000 });
       await d.getByLabel('Project name', { exact: true }).fill(PADD);
+      await shot('versioning-add-project.png', { height: 1100 });
       await drawerSave();
       const p = await until(async () => { const x = await project(PADD); return x && x.versioned ? x : null; }, 60000);
       return pass(p && onDisk(`projects/${PADD}/project.json`) && head(`projects/${PADD}`) === bareRev('dev', 'example-b', 'main'),
@@ -3502,6 +3533,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       await button('Check', row(WRITER)).click();
       const after = await until(async () => { const c = (await creds()).find((x) => x.id === id.writer && x.type === 'HTTPS'); return c.check && c.check.checkedAt > before ? c : null; }, 30000);
       const lines = newLog(n);
+      await shot('versioning-credentials.png');
       return pass(after && lines.some((l) => /-dev writer .*example-a.* 200$/.test(l)), `checkedAt ${before}→${after && after.check.checkedAt} log=${lines.join(' | ').slice(0, 200)}`);
     });
 
@@ -3552,6 +3584,8 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       await box('commitQuietSeconds').fill('7');
       await box('githubHosts').fill('github.com, ghe.example.com');
       await box('allowedRemoteHosts').fill(`${BR}, *.example.com`);
+      if (E.SHOTS) await box('pullFastForwardOnly').scrollIntoViewIfNeeded().catch(() => {});
+      await shot('versioning-policy-branches.png', { height: 1100 });
       await button('Save Changes').click();
       const d = await until(async () => { const j = (await api('GET', '/definition?type=policy&collection=core')).json; return j.commitQuietSeconds === 7 ? j : null; }, 20000);
       const s = await status();
@@ -3567,7 +3601,9 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
     await check('Policy › ? shows what a setting allows', async () => {
       await open('Settings › Policy');
       await pg.getByRole('button', { name: 'About Push to remotes' }).click();
-      return pass(await pg.getByText(/Sending commits to a remote, from a Designer or this page/).first().isVisible(), 'help not shown');
+      const shown = await pg.getByText(/Sending commits to a remote, from a Designer or this page/).first().isVisible();
+      await shot('versioning-policy.png', { height: 1950 });
+      return pass(shown, 'help not shown');
     });
 
     await check('Policy › Audit log › Edit saves the profile choice', async () => {
@@ -3703,6 +3739,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       await button('Expand').click();
       const deep = ((await api('GET', '/tree?path=config/resources')).json.entries || []).map((e) => e.name);
       const got = await until(async () => { const n = await rowNames(); return deep.every((w) => n.includes(w)) ? n : null; }, 20000, 500);
+      await shot('excluded-files.png', { height: 1500 });
       return pass(got && deep.length > 0, `config/resources children ${deep.join(',')} not all shown`);
     });
 
@@ -3739,6 +3776,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       const listed = await until(async () => ((await api('GET', '/ignored-changes')).json.items || []).some((i) => i.resource.endsWith(`holiday/${name}`)), 40000, 5000);
       await open('Changes');
       await pg.locator('.gitcfg-ignored-notice summary').click();
+      await shot('versioning-ignored-changes.png');
       await pg.locator('.gitcfg-ignored-notice').getByRole('button', { name: 'Git ignore' }).click();
       const onTab = await tabSelected('Git ignore');
       await open('Changes');
@@ -3758,6 +3796,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       const ev = await events();
       await open('Logs');
       const first = await pg.locator('table.gitcfg-table tbody tr').first().innerText();
+      await shot('versioning-logs.png', { height: 1000 });
       await button('Clear').click();
       const gone = await until(async () => (await events()).length === 0, 15000);
       const empty = await pg.getByText('Nothing yet.').waitFor({ timeout: 15000 }).then(() => true, () => false);
@@ -3973,6 +4012,10 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       await check(`${tabName} › ⋮ Create Override, Collection Dev`, async () => {
         const before = await singletonDef(type, 'core');
         await singletonTab(tabName);
+        if (tabName === 'Policy') {
+          await platItem('Create Override').waitFor({ timeout: 10000 }).catch(() => {});
+          await shot('versioning-definition-menu.png', { height: 640 });
+        }
         await platItem('Create Override').click();
         await pickCollection('Dev');
         await confirm('Create Override');
@@ -4125,6 +4168,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/${PR}`);
         out.push = !!(await until(async () => cgit(PO, 'rev-parse main') === c, 30000, 1000));
         out.commitStep = !!(await stepDone('commit'));
         out.pushStep = !!(await stepDone('push'));
+        await shot('versioning-practice.png');
         await button('Have Grace push a change').click();
         out.grace = !!(await until(async () => cgit(PO, "log -1 --format='%an|%s' main") === 'Grace|Add shift note 1', 30000, 1000));
         await button('Open in Changes').click();
@@ -4566,6 +4610,7 @@ git -c safe.directory='*' -c user.name=t -c user.email=t@example.com commit -q -
       await inSync();
       const before = head();
       const d = await layoutTab();
+      await shot('versioning-layout.png');
       await button('Switch to Combined…', d).click();
       await cancelModal();
       return pass((await status()).layout === 'separate' && head() === before && !tracked(`projects/${PA}/project.json`),

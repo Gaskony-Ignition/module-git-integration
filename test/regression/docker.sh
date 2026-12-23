@@ -39,7 +39,7 @@ mkdir -p "$REPO/build/gitreg-home"
 RUN=(docker run --rm --network host -u "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)"
   -v /var/run/docker.sock:/var/run/docker.sock -v "$REPO:$REPO" -w "$REPO"
   -e HOME="$REPO/build/gitreg-home" -e IMAGE=gitreg-gateway -e GITSERVER_IMAGE=gitreg-gitserver
-  -e TMPDIR="$REPO/build" -e LOCAL_NAME="$NAME")
+  -e TMPDIR="$REPO/build" -e LOCAL_NAME="$NAME" ${SHOTS:+-e SHOTS="$SHOTS"})
 [ -t 1 ] && RUN+=(-t)
 if [ -n "$MODL_GIVEN" ]; then
   [ -f "$MODL_GIVEN" ] || { echo "no $MODL_GIVEN" >&2; exit 2; }

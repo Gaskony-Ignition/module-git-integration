@@ -84,7 +84,8 @@ async function login() {
 }
 // A signed-in browser context of its own for one gateway user, and its CSRF token.
 async function session(user, password) {
-  const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+  // SHOTS (shots.sh): the pictures at twice the pixels, as the README's are.
+  const ctx = await browser.newContext({ ignoreHTTPSErrors: true, deviceScaleFactor: E.SHOTS ? 2 : 1 });
   // The Create token page is on the git server, which a rig keeps on its own docker network; the check is the URL the
   // button opens, so serve a stub for that path where this browser cannot reach the server.
   if (!E.LOCAL) await ctx.route(`https://${BR}:${PORT}/settings/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'token page' }));
