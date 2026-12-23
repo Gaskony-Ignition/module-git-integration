@@ -37,6 +37,7 @@ import {
   ResetMode,
   useResetPreviewQuery,
   useResetMutation,
+  useRestoreMutation,
   useGetUndoStateQuery,
   useUndoMutation,
   Stash,
@@ -141,7 +142,7 @@ const headline = (g: BranchGraphResp, project?: string): React.ReactNode => {
     );
   }
   if (g.scope === "config") {
-    return <>The gateway config is on {b}.</>;
+    return <>The gateway repository is on {b}.</>;
   }
   return (
     <>
@@ -150,9 +151,13 @@ const headline = (g: BranchGraphResp, project?: string): React.ReactNode => {
   );
 };
 
+// Changes: what is uncommitted or in conflict, and the remote's buttons. History: the graph.
+type Mode = "changes" | "history";
+
 interface Props {
   project?: string;
   config?: boolean;
+  mode?: Mode;
 }
 
 // Says so when the checked-out branch is one the host protects: nothing to set, the gateway asks.
@@ -677,7 +682,11 @@ const ResetDialog = ({
   onClose: () => void;
   onConfirm: (sha: string, mode: ResetMode) => void;
 }) => {
-  const [mode, setMode] = React.useState<ResetMode>("mixed");
+  // Hard by default: "back to how it was then", with the current state kept in a backup. Soft and
+  // Mixed leave the work as staged or uncommitted changes, which needs git to make sense of, so
+  // they wait behind Advanced.
+  const [mode, setMode] = React.useState<ResetMode>("hard");
+  const [advanced, setAdvanced] = React.useState(false);
   const { data: p, isFetching } = useResetPreviewQuery(
     { ...repo, sha: sha ?? "", mode },
     { skip: !sha },
@@ -691,20 +700,31 @@ const ResetDialog = ({
       modalConfig={{
         confirmationText: (
           <div className="gitcfg gitcfg-reset">
-            <div role="radiogroup" aria-label="Reset mode">
-              {MODES.map((m) => (
-                <label key={m.value} className="gitcfg-check" title={m.help}>
-                  <input
-                    type="radio"
-                    name="gitcfg-reset-mode"
-                    value={m.value}
-                    checked={mode === m.value}
-                    onChange={() => setMode(m.value)}
-                  />
-                  <span>{m.label}</span>
-                </label>
-              ))}
-            </div>
+            {advanced ? (
+              <div role="radiogroup" aria-label="Reset mode">
+                {MODES.map((m) => (
+                  <label key={m.value} className="gitcfg-check" title={m.help}>
+                    <input
+                      type="radio"
+                      name="gitcfg-reset-mode"
+                      value={m.value}
+                      checked={mode === m.value}
+                      onChange={() => setMode(m.value)}
+                    />
+                    <span>{m.label}</span>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="gitcfg-linkbtn"
+                aria-expanded={false}
+                onClick={() => setAdvanced(true)}
+              >
+                Advanced: keep the changes (Soft, Mixed)
+              </button>
+            )}
             <p className="gitcfg-hint">
               {MODES.find((m) => m.value === mode)?.help}
             </p>
@@ -868,7 +888,7 @@ const StashButtons = ({
   const [open, setOpen] = React.useState(false);
   const [message, setMessage] = React.useState("");
   const top = stashes.find((s) => s.inScope);
-  const where = repo.config ? "the gateway configuration" : repo.project;
+  const where = repo.config ? "the gateway repository" : repo.project;
   return (
     <>
       <Button
@@ -956,7 +976,7 @@ const StashButtons = ({
 
 // One repository's commit graph with search, its branches, tags and stashes beside it, and the
 // commit picked. The lanes come from the gateway, so this only draws.
-const RepoGraph = ({ project, config }: Props) => {
+const RepoGraph = ({ project, config, mode = "history" }: Props) => {
   const {
     data: g,
     isFetching,
@@ -994,6 +1014,8 @@ const RepoGraph = ({ project, config }: Props) => {
   });
   const [configOpen, setConfigOpen] = React.useState(false);
   const [target, setTarget] = React.useState<string | null>(null);
+  const [restore, { isLoading: restoring }] = useRestoreMutation();
+  const [restoreSha, setRestoreSha] = React.useState<string | null>(null);
   // resolve: a pull refused on conflicts, which the person may pull again leaving the merge open.
   const [refusal, setRefusal] = React.useState<{
     message: string;
@@ -1428,7 +1450,7 @@ const RepoGraph = ({ project, config }: Props) => {
   const stashItems = (st: Stash): MenuItem[] => {
     const outside = st.inScope
       ? ""
-      : `It also holds files outside ${config ? "the gateway configuration" : project}; pick that in the Repository list to use it.`;
+      : `It also holds files outside ${config ? "the gateway repository" : project}; pick that in the Repository list to use it.`;
     const off = commitRefused || outside;
     return [
       {
@@ -1464,6 +1486,19 @@ const RepoGraph = ({ project, config }: Props) => {
         toasts.notifySuccess(r.message);
       })
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
+  };
+  const doRestore = () => {
+    const hash = restoreSha;
+    setRestoreSha(null);
+    if (!hash) return;
+    restore({ hash })
+      .unwrap()
+      .then(() =>
+        toasts.notifySuccess(
+          `Restored the gateway's config to ${hash.slice(0, 7)}`,
+        ),
+      )
+      .catch(errorToast(toasts, "Restore failed"));
   };
   const menuItems = (sha: string): MenuItem[] => {
     const merge =
@@ -1508,6 +1543,19 @@ const RepoGraph = ({ project, config }: Props) => {
               : `Moves ${g.branch} to this commit: soft, mixed or hard. Shows what it would do first.`),
         onSelect: () => setResetting(sha),
       },
+      ...(config
+        ? [
+            {
+              // The Gateway history tab's Restore (4.12.0 folded it in here): this commit's config,
+              // applied to the running gateway and committed on top, so nothing is rewritten.
+              text: "Restore this version…",
+              disabled: restoring,
+              title:
+                "Makes the gateway's config exactly as it was in this commit and applies it without a restart, recorded as a new commit on the branch you are on. The history before it stays.",
+              onSelect: () => setRestoreSha(sha),
+            },
+          ]
+        : []),
       { text: "Copy SHA", onSelect: () => copySha(toasts, sha) },
     ];
   };
@@ -1591,7 +1639,7 @@ const RepoGraph = ({ project, config }: Props) => {
           />
         ) : null}
 
-        {gatewayScope && hasRemote && g.branch ? (
+        {mode === "history" && gatewayScope && hasRemote && g.branch ? (
           <div className="gitcfg-branch-tools">
             <div className="gitcfg-branch-tool-row">
               {remoteBranches.length ? (
@@ -1659,7 +1707,7 @@ const RepoGraph = ({ project, config }: Props) => {
                   <strong>Merge into {g.branch} from</strong> is not a branch
                   switcher: it merges the last fetched copy of that branch into{" "}
                   {g.branch}. To work on a branch that exists only on the
-                  remote, use its Check out button in the list. The merge is: a
+                  remote, use its Switch button in the list. The merge is: a
                   fast-forward when {g.branch} has nothing of its own, otherwise
                   a merge commit. Refused while anything is uncommitted; a
                   conflict changes nothing and lists the files. Fetch first to
@@ -1685,7 +1733,47 @@ const RepoGraph = ({ project, config }: Props) => {
           </div>
         ) : null}
 
-        {refusal ? (
+        {refusal?.resolve ? (
+          // A pull refused on conflicts is a state to act on, not a passing error: it says what
+          // collides and offers the way through.
+          <section
+            className="gitcfg-conflicts-state"
+            role="alert"
+            aria-label="Conflicts"
+          >
+            <h4>Conflicts: Pull stopped</h4>
+            <p>
+              {refusal.files.length === 1
+                ? "This resource was"
+                : `These ${refusal.files.length} resources were`}{" "}
+              changed both here and on the remote, so nothing was pulled and
+              nothing changed. Resolve conflicts pulls again and leaves the
+              merge open: for each one, Take ours, Take theirs or edit it, then
+              Finish merge. Abort merge puts everything back.
+            </p>
+            <ul>
+              {refusal.files.map((f) => (
+                <li key={f}>
+                  <code>{f}</code>
+                </li>
+              ))}
+            </ul>
+            <p className="gitcfg-hint">{refusal.message}</p>
+            <div className="gitcfg-actions">
+              <Button
+                colorClass="primary"
+                disabled={!!commitRefused}
+                title={commitRefused || undefined}
+                onClick={() => setConfirmResolve(true)}
+              >
+                Resolve conflicts…
+              </Button>
+              <Button colorClass="secondary" onClick={() => setRefusal(null)}>
+                Not now
+              </Button>
+            </div>
+          </section>
+        ) : refusal ? (
           <div className="gitcfg-refusal" role="alert">
             <p>{refusal.message}</p>
             {refusal.files.length ? (
@@ -1697,36 +1785,30 @@ const RepoGraph = ({ project, config }: Props) => {
                 ))}
               </ul>
             ) : null}
-            {refusal.resolve ? (
-              <Button
-                colorClass="secondary"
-                disabled={!!commitRefused}
-                title={commitRefused || undefined}
-                onClick={() => setConfirmResolve(true)}
-              >
-                Pull and resolve conflicts…
-              </Button>
-            ) : null}
           </div>
         ) : null}
 
         <div className="gitcfg-graph-search">
-          <TextInput
-            label="Search commits"
-            placeholder="Text to find"
-            value={typed}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              setTyped(e.target.value)
-            }
-          />
-          <SelectInput
-            label="Search in"
-            value={field}
-            values={SEARCH_FIELDS}
-            onChange={(e: unknown) =>
-              setField((selectValue(e) as SearchField) || "message")
-            }
-          />
+          {mode === "history" ? (
+            <>
+              <TextInput
+                label="Search commits"
+                placeholder="Text to find"
+                value={typed}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setTyped(e.target.value)
+                }
+              />
+              <SelectInput
+                label="Search in"
+                value={field}
+                values={SEARCH_FIELDS}
+                onChange={(e: unknown) =>
+                  setField((selectValue(e) as SearchField) || "message")
+                }
+              />
+            </>
+          ) : null}
           <span className="gitcfg-palette-open">
             <button
               type="button"
@@ -1773,148 +1855,180 @@ const RepoGraph = ({ project, config }: Props) => {
           style={bodyHeight ? { height: bodyHeight } : undefined}
         >
           <GitCommand cmd={last} label="Last action as a git command" compact />
-          <div className="gitcfg-graph-cols">
-            <ScrollBox className="gitcfg-side" wrapClassName="gitcfg-side-wrap">
-              <div
-                className="gitcfg-view-switch"
-                role="group"
-                aria-label="View"
+          <div className={`gitcfg-graph-cols is-${mode}`}>
+            {mode === "history" ? (
+              <ScrollBox
+                className="gitcfg-side"
+                wrapClassName="gitcfg-side-wrap"
               >
-                {(["graph", "flow"] as const).map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    className={`gitcfg-linkbtn${view === v ? " is-on" : ""}`}
-                    aria-pressed={view === v}
-                    onClick={() => setView(v)}
-                  >
-                    {v === "graph" ? "Graph" : "File flow"}
-                  </button>
-                ))}
-              </div>
-              {g.activity?.length ? <Activity days={g.activity} /> : null}
-              <h4>Local branches</h4>
-              <ul className="gitcfg-side-list" aria-label="Local branches">
-                {localRefs.map((b) => {
-                  const current = b.name === g.branch;
-                  return (
-                    <li
-                      key={b.name}
-                      data-ref={`local:${b.name}`}
-                      className={current ? "is-current" : ""}
-                      tabIndex={current ? -1 : 0}
-                      title={`${b.upstream || "no upstream"} · ${b.subject}${
-                        current ? "" : " — double-click to check out"
-                      }`}
-                      onDoubleClick={current ? undefined : activate(b.name)}
-                      onKeyDown={current ? undefined : activate(b.name)}
+                <div
+                  className="gitcfg-view-switch"
+                  role="group"
+                  aria-label="View"
+                >
+                  {(["graph", "flow"] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className={`gitcfg-linkbtn${view === v ? " is-on" : ""}`}
+                      aria-pressed={view === v}
+                      onClick={() => setView(v)}
                     >
-                      <span className="gitcfg-side-name">
-                        {current ? "● " : ""}
-                        {b.name}
-                      </span>
-                      {!current && !b.protectedReason ? (
-                        <button
-                          type="button"
-                          className="gitcfg-linkbtn"
-                          disabled={deleting || !!switchRefused}
-                          title={
-                            switchRefused ||
-                            "Deletes the local branch only; the remote is not touched."
-                          }
-                          onClick={() => setDeleteTarget(b.name)}
-                        >
-                          Delete
-                        </button>
-                      ) : null}
-                      <span className="gitcfg-badges">{badges(b)}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-              <h4>Remote branches</h4>
-              <ul className="gitcfg-side-list" aria-label="Remote branches">
-                {remoteRefs.map((r) => {
-                  const short = r.name.replace(/^[^/]+\//, "");
-                  const twin = localNames.has(short);
-                  const current = twin && short === g.branch;
-                  // Its local twin is the same switch; a remote-only one gets a tracking branch.
-                  const branch = twin ? short : r.name;
-                  return (
-                    <li
-                      key={r.name}
-                      data-ref={`remote:${r.name}`}
-                      tabIndex={current ? -1 : 0}
-                      title={
-                        current
-                          ? "Checked out"
-                          : twin
-                            ? `Double-click to check out ${short}`
-                            : "Double-click to create a local branch that tracks it and check it out. Nothing is merged."
-                      }
-                      onDoubleClick={current ? undefined : activate(branch)}
-                      onKeyDown={current ? undefined : activate(branch)}
-                    >
-                      <span className="gitcfg-side-name">{r.name}</span>
-                      {twin ? null : (
-                        <span className="gitcfg-badges">
-                          <Chip alt>remote only</Chip>
+                      {v === "graph" ? "Graph" : "File flow"}
+                    </button>
+                  ))}
+                </div>
+                {g.activity?.length ? <Activity days={g.activity} /> : null}
+                <h4>Local branches</h4>
+                <ul className="gitcfg-side-list" aria-label="Local branches">
+                  {localRefs.map((b) => {
+                    const current = b.name === g.branch;
+                    return (
+                      <li
+                        key={b.name}
+                        data-ref={`local:${b.name}`}
+                        className={current ? "is-current" : ""}
+                        tabIndex={current ? -1 : 0}
+                        title={`${b.upstream || "no upstream"} · ${b.subject}${
+                          current ? "" : " — Switch, or double-click"
+                        }`}
+                        onDoubleClick={current ? undefined : activate(b.name)}
+                        onKeyDown={current ? undefined : activate(b.name)}
+                      >
+                        <span className="gitcfg-side-name">
+                          {current ? "● " : ""}
+                          {b.name}
                         </span>
-                      )}
+                        {current ? null : (
+                          <button
+                            type="button"
+                            className="gitcfg-linkbtn"
+                            disabled={switching || !!switchRefused}
+                            title={
+                              switchRefused ||
+                              `Switches to ${b.name}: its files replace the ones here. Asks first.`
+                            }
+                            aria-label={`Switch to ${b.name}`}
+                            onClick={() => setTarget(b.name)}
+                          >
+                            Switch
+                          </button>
+                        )}
+                        {!current && !b.protectedReason ? (
+                          <button
+                            type="button"
+                            className="gitcfg-linkbtn"
+                            disabled={deleting || !!switchRefused}
+                            title={
+                              switchRefused ||
+                              "Deletes the local branch only; the remote is not touched."
+                            }
+                            onClick={() => setDeleteTarget(b.name)}
+                          >
+                            Delete
+                          </button>
+                        ) : null}
+                        <span className="gitcfg-badges">{badges(b)}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <h4>Remote branches</h4>
+                <ul className="gitcfg-side-list" aria-label="Remote branches">
+                  {remoteRefs.map((r) => {
+                    const short = r.name.replace(/^[^/]+\//, "");
+                    const twin = localNames.has(short);
+                    const current = twin && short === g.branch;
+                    // Its local twin is the same switch; a remote-only one gets a tracking branch.
+                    const branch = twin ? short : r.name;
+                    return (
+                      <li
+                        key={r.name}
+                        data-ref={`remote:${r.name}`}
+                        tabIndex={current ? -1 : 0}
+                        title={
+                          current
+                            ? "The branch you are on"
+                            : twin
+                              ? `Switch (or double-click) to switch to ${short}`
+                              : "Switch (or double-click) to create a local branch that tracks it and switch to it. Nothing is merged."
+                        }
+                        onDoubleClick={current ? undefined : activate(branch)}
+                        onKeyDown={current ? undefined : activate(branch)}
+                      >
+                        <span className="gitcfg-side-name">{r.name}</span>
+                        {current ? null : (
+                          <button
+                            type="button"
+                            className="gitcfg-linkbtn"
+                            disabled={switching || !!switchRefused}
+                            title={switchRefused || undefined}
+                            aria-label={`Switch to ${r.name}`}
+                            onClick={() => setTarget(branch)}
+                          >
+                            Switch
+                          </button>
+                        )}
+                        {twin ? null : (
+                          <span className="gitcfg-badges">
+                            <Chip alt>remote only</Chip>
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                <h4>Tags</h4>
+                <ul className="gitcfg-side-list" aria-label="Tags">
+                  {tags.map((t) => (
+                    <li key={t.name} data-ref={`tag:${t.name}`}>
+                      <span className="gitcfg-side-name">{t.name}</span>
+                      <button
+                        type="button"
+                        className="gitcfg-linkbtn"
+                        disabled={deletingTag || !!switchRefused}
+                        title={
+                          switchRefused ||
+                          "Deletes the tag here; a copy already pushed stays on the remote."
+                        }
+                        onClick={() => setTagDelete(t.name)}
+                      >
+                        Delete
+                      </button>
                     </li>
-                  );
-                })}
-              </ul>
-              <h4>Tags</h4>
-              <ul className="gitcfg-side-list" aria-label="Tags">
-                {tags.map((t) => (
-                  <li key={t.name} data-ref={`tag:${t.name}`}>
-                    <span className="gitcfg-side-name">{t.name}</span>
-                    <button
-                      type="button"
-                      className="gitcfg-linkbtn"
-                      disabled={deletingTag || !!switchRefused}
-                      title={
-                        switchRefused ||
-                        "Deletes the tag here; a copy already pushed stays on the remote."
-                      }
-                      onClick={() => setTagDelete(t.name)}
+                  ))}
+                </ul>
+                <h4>Stashes</h4>
+                <ul className="gitcfg-side-list" aria-label="Stashes">
+                  {stashes.map((st) => (
+                    <li
+                      key={st.ref}
+                      data-ref={`stash:${st.ref}`}
+                      className={st.inScope ? "" : "is-dim"}
+                      title={`${st.ref} · ${st.files} file(s) · ${age(st.time)}`}
                     >
-                      Delete
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <h4>Stashes</h4>
-              <ul className="gitcfg-side-list" aria-label="Stashes">
-                {stashes.map((st) => (
-                  <li
-                    key={st.ref}
-                    data-ref={`stash:${st.ref}`}
-                    className={st.inScope ? "" : "is-dim"}
-                    title={`${st.ref} · ${st.files} file(s) · ${age(st.time)}`}
-                  >
-                    <span className="gitcfg-side-name">{st.message}</span>
-                    <button
-                      type="button"
-                      className="gitcfg-linkbtn"
-                      aria-haspopup="menu"
-                      onClick={(e) => {
-                        const r = e.currentTarget.getBoundingClientRect();
-                        setStashMenu({
-                          stash: st,
-                          x: r.left,
-                          y: r.bottom,
-                          back: e.currentTarget,
-                        });
-                      }}
-                    >
-                      Actions
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </ScrollBox>
+                      <span className="gitcfg-side-name">{st.message}</span>
+                      <button
+                        type="button"
+                        className="gitcfg-linkbtn"
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          setStashMenu({
+                            stash: st,
+                            x: r.left,
+                            y: r.bottom,
+                            back: e.currentTarget,
+                          });
+                        }}
+                      >
+                        Actions
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </ScrollBox>
+            ) : null}
 
             {conflictGroup ? (
               <ConflictView
@@ -1926,7 +2040,7 @@ const RepoGraph = ({ project, config }: Props) => {
                   setRefusal(message ? { message, files: [] } : null)
                 }
               />
-            ) : view === "flow" ? (
+            ) : mode === "changes" ? null : view === "flow" ? (
               <ScrollBox
                 className="gitcfg-graph-pane"
                 wrapClassName="gitcfg-graph-wrap"
@@ -2022,7 +2136,7 @@ const RepoGraph = ({ project, config }: Props) => {
               </ScrollBox>
             )}
 
-            {conflictGroup ? null : selected ? (
+            {conflictGroup ? null : selected && mode === "history" ? (
               <ScrollBox
                 className="gitcfg-commit-detail"
                 wrapClassName="gitcfg-detail-wrap"
@@ -2055,6 +2169,14 @@ const RepoGraph = ({ project, config }: Props) => {
               >
                 <CommitPanel repo={{ project, config }} data={uncommitted} />
               </ScrollBox>
+            ) : mode === "changes" ? (
+              <div className="gitcfg-commit-detail gitcfg-nothing">
+                <p>
+                  Nothing to commit: every change{" "}
+                  {gatewayRepo ? "on this gateway" : `to ${project}`} is in a
+                  commit. History shows them.
+                </p>
+              </div>
             ) : null}
           </div>
         </div>
@@ -2069,7 +2191,7 @@ const RepoGraph = ({ project, config }: Props) => {
                 {combined
                   ? "Switches the whole gateway: config and every project. Open Designers pick it up on their next refresh."
                   : config
-                    ? "Switches the gateway config."
+                    ? "Switches the gateway repository (the gateway's config)."
                     : `Switches ${project} for everyone editing it on this gateway. Open Designers pick it up on their next refresh.`}
                 {target ? (
                   <GitCommand cmd={switchCmd(target, remoteOnly(target))} />
@@ -2182,7 +2304,7 @@ const RepoGraph = ({ project, config }: Props) => {
                     onChange={(_e: unknown, checked: boolean) =>
                       setCheckoutAfter(checked)
                     }
-                    label="Check out after creating"
+                    label="Switch to it after creating"
                   />
                 )}
                 {making ? (
@@ -2243,7 +2365,7 @@ const RepoGraph = ({ project, config }: Props) => {
         <Modal
           open={confirmResolve}
           type="confirm"
-          title="Pull and resolve conflicts"
+          title="Resolve conflicts"
           modalConfig={{
             confirmationText: (
               <>
@@ -2251,12 +2373,27 @@ const RepoGraph = ({ project, config }: Props) => {
                 {confirmResolve ? <GitCommand cmd={resolvePullCmd()} /> : null}
               </>
             ),
-            primaryText: "Pull and resolve",
+            primaryText: "Resolve conflicts",
             secondaryText: "Cancel",
             warningGeneral: true,
           }}
           onClose={() => setConfirmResolve(false)}
           onConfirm={doResolvePull}
+        />
+        <Modal
+          open={!!restoreSha}
+          type="confirm"
+          title="Restore this version"
+          modalConfig={{
+            confirmationText: restoreSha
+              ? `Restore the gateway's config to ${restoreSha.slice(0, 7)}? This rewrites config on disk to exactly this version — any uncommitted config changes (including new, untracked files) are discarded — and applies it to the running gateway immediately, so live resources (database/device connections, etc.) may briefly drop. Inline encrypted secrets are tied to this gateway's encryption key.`
+              : "",
+            primaryText: "Restore",
+            secondaryText: "Cancel",
+            warningGeneral: true,
+          }}
+          onClose={() => setRestoreSha(null)}
+          onConfirm={doRestore}
         />
         <ResetDialog
           key={resetting ?? ""}
@@ -2345,14 +2482,22 @@ const RepoGraph = ({ project, config }: Props) => {
   );
 };
 
-const CONFIG = "*config";
+export const CONFIG_REPO = "*config";
 
-// The Graph tab: the gateway repository or any versioned project, picked at the top.
-const GraphView = ({ initialRepo }: { initialRepo?: string }) => {
+// Changes and History: the gateway repository or any versioned project, picked at the top. Changes
+// shows what is uncommitted (or in conflict) and the remote's buttons; History the graph.
+const GraphView = ({
+  repo,
+  onRepo,
+  mode,
+}: {
+  repo: string;
+  onRepo: (repo: string) => void;
+  mode: Mode;
+}) => {
   const { data: projects } = useGetProjectsQuery();
-  const [repo, setRepo] = React.useState(initialRepo || CONFIG);
   const versioned = (projects?.projects ?? []).filter((p) => p.versioned);
-  const project = repo === CONFIG ? undefined : repo;
+  const project = repo === CONFIG_REPO ? undefined : repo;
   return (
     <section className="gitcfg-graph-tab">
       <div className="gitcfg-graph-picker">
@@ -2360,13 +2505,13 @@ const GraphView = ({ initialRepo }: { initialRepo?: string }) => {
           label="Repository"
           value={repo}
           values={[
-            { label: "Gateway configuration", value: CONFIG },
+            { label: "Gateway repository", value: CONFIG_REPO },
             ...versioned.map((p) => ({ label: p.name, value: p.name })),
           ]}
-          onChange={(e: unknown) => setRepo(selectValue(e) || CONFIG)}
+          onChange={(e: unknown) => onRepo(selectValue(e) || CONFIG_REPO)}
         />
       </div>
-      <RepoGraph key={repo} project={project} config={!project} />
+      <RepoGraph key={repo} project={project} config={!project} mode={mode} />
     </section>
   );
 };

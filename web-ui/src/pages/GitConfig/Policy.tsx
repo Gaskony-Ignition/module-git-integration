@@ -2,6 +2,7 @@ import React from "react";
 import { Card, Checkbox, FormControlInput, TextInput, yup } from "../../webui";
 import { HelpButton } from "./fields";
 import AuditSetting from "./AuditSetting";
+import PruneSetting from "./PruneSetting";
 import {
   FormContent,
   RESOURCE,
@@ -33,9 +34,9 @@ const HELP: Record<string, string> = {
   forcePushAllowed:
     "When a remote rejects a Designer's push because it has commits this gateway lacks, offers to overwrite the remote branch. Off: pull first. Overwriting removes those newer commits from the remote.",
   designerCommit:
-    "Committing, amending, reverting, cherry-picking and completing a merge, from a Designer or this page's Graph tab. Off: changes and history can still be seen. The gateway's own config commits are not affected.",
+    "Committing, amending, reverting, cherry-picking and completing a merge, from a Designer or this page's Changes and History tabs. Off: changes and history can still be seen. The gateway's own config commits are not affected.",
   resetUndo:
-    "On the Graph tab: resetting a branch to an earlier commit, discarding uncommitted changes, and Undo of the last action there, and Match remote. A reset never drops commits already on the remote, and anything thrown away is kept in a backup for 7 days. Off: none of these.",
+    "On the Changes and History tabs: resetting a branch to an earlier commit, discarding uncommitted changes, and Undo of the last action there, and Match remote. A reset never drops commits already on the remote, and anything thrown away is kept in a backup for 7 days. Off: none of these.",
   branchSwitch:
     "Creating, checking out and deleting branches, and checking out an older commit, from a Designer or this page. Off: each repository stays on its current branch.",
   layoutSwitch:
@@ -55,7 +56,7 @@ const HELP: Record<string, string> = {
 HELP.pullFastForwardOnly =
   "Pull on any branch never makes a merge commit. It fast-forwards, or says why it cannot and offers Match remote. A branch the host protects always works this way.";
 HELP.commitQuietSeconds =
-  "How long the gateway's config must stay unchanged before it is committed, 1 to 600 seconds. Changes in a burst, such as a tag provider and the groups it generates, land in one commit. Remote sync commits pending changes first whatever this is.";
+  "How long the gateway's config must stay unchanged before it is committed, 1 to 600 seconds. Changes in a burst, such as a tag provider and the groups it generates, land in one commit. Push commits pending changes first whatever this is.";
 
 const DELIVERIES: [DeliveryKind, string][] = [
   ["pull", "Sync — pull"],
@@ -199,6 +200,11 @@ const PolicyForm = () => {
               "On",
             )}
             {text("commitQuietSeconds", "Auto-commit after (seconds)", "2")}
+            <table className="gitcfg-table">
+              <tbody>
+                <PruneSetting />
+              </tbody>
+            </table>
           </Card>
         </section>
         <section id="git-policy-deliveries">

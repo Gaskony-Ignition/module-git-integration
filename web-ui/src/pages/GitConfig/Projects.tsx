@@ -435,8 +435,8 @@ const Projects = () => {
                 {combined ? (
                   <p className="gitcfg-hint">
                     Versioned in the gateway repository. Its remote and
-                    credential are the gateway&apos;s, set in Configure
-                    versioning.
+                    credential are the gateway&apos;s, set under Settings ›
+                    Remote.
                   </p>
                 ) : null}
                 {!target.versioned && !combined ? (
@@ -454,8 +454,8 @@ const Projects = () => {
                     <TextInput
                       label={
                         target.versioned
-                          ? "Remote URL"
-                          : "Remote URL — empty for a local-only repository"
+                          ? "Repository URL"
+                          : "Repository URL — empty for a local-only repository"
                       }
                       placeholder="https://github.com/org/repo.git"
                       value={url}

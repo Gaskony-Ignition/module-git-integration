@@ -14,6 +14,7 @@ import { HelpTip, SelectInput, TextInput as LabelledTextInput } from "./fields";
 import { selectValue } from "./selectValue";
 import { errorToast } from "./errors";
 import { useOpenTab } from "./tabs";
+import FirstRun from "./FirstRun";
 import {
   useGetRemoteQuery,
   useDeinitMutation,
@@ -118,6 +119,8 @@ const ConfigDrawer = ({
 
   const drawerBody = (
     <div className="gitcfg gitcfg-form">
+      {/* Configure versioning starts with what is left to set up, in order. */}
+      <FirstRun onGo={onClose} />
       <div className="gitcfg-tabs" role="tablist">
         {(
           [
@@ -145,7 +148,7 @@ const ConfigDrawer = ({
             {configured
               ? `Remote: ${remote?.uri} (${remote?.branch || DEFAULT_BRANCH}),`
               : "No remote yet. It is"}{" "}
-            set with its credential on the Remote tab.
+            set with its credential under Settings › Remote.
           </p>
           <div className="gitcfg-actions">
             <Button
@@ -155,7 +158,7 @@ const ConfigDrawer = ({
                 openTab("remote");
               }}
             >
-              Open the Remote tab
+              Open Settings › Remote
             </Button>
           </div>
           {configured ? (

@@ -529,7 +529,7 @@ const ExcludedFiles = () => {
           {/* A div, not a <p>: the help popover contains paragraphs and a list, and a browser
               hoists those out of a <p>, which tears the layout apart. */}
           <div className="gitcfg-page-desc">
-            Ticking a path versions it in the config repository; unticking it
+            Ticking a path versions it in the gateway repository; unticking it
             adds a line to <code>.gitignore</code>.
             <Help combined={status?.layout === "combined"} />
           </div>

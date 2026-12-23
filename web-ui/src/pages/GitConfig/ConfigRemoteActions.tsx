@@ -21,7 +21,7 @@ import {
   pushCmd,
 } from "./commands";
 
-// Fetch, Pull (or Join remote history), Match remote and Remote sync for the gateway repository,
+// Fetch, Pull (or Join remote history), Match remote and Push for the gateway repository,
 // with their refusals and confirm dialogs. The page header and the Graph tab's toolbar both place
 // these, so each is one implementation; `modals` must be rendered wherever the buttons are.
 // onPullConflict: a pull refused because its merge conflicts, with the files; the Graph tab offers
@@ -119,7 +119,7 @@ export const useConfigRemoteActions = (
       disabled={pulling || !!pullRefused}
       title={
         pullRefused ||
-        `Merges the remote copy of the checked-out branch (${remote?.pushTo ?? "its upstream"}) into this gateway. To bring in a different branch, use Merge this branch in on the Graph tab.`
+        `Merges the remote copy of the branch you are on (${remote?.pushTo ?? "its upstream"}) into this gateway. To bring in a different branch, use Merge this branch in on the History tab.`
       }
       onClick={() =>
         pull()
@@ -173,10 +173,10 @@ export const useConfigRemoteActions = (
       onClick={() => setConfirmPush(true)}
     >
       {pushing
-        ? "Syncing…"
+        ? "Pushing…"
         : remote?.pushFrom && remote.pushTo
-          ? `Remote sync (${remote.pushFrom} → ${remote.pushTo})`
-          : "Remote sync"}
+          ? `Push (${remote.pushFrom} → ${remote.pushTo})`
+          : "Push"}
     </Button>
   );
 
@@ -185,7 +185,7 @@ export const useConfigRemoteActions = (
       <Modal
         open={confirmPush}
         type="confirm"
-        title="Remote sync"
+        title="Push"
         modalConfig={{
           confirmationText: (
             <>
@@ -217,7 +217,7 @@ export const useConfigRemoteActions = (
                 `Pushed ${r.from} to ${r.to}${r.tags?.length ? ` with tags ${r.tags.join(", ")}` : ""}`,
               );
             })
-            .catch(errorToast(toasts, "Remote sync failed"));
+            .catch(errorToast(toasts, "Push failed"));
         }}
       />
       <Modal

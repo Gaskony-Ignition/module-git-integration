@@ -156,11 +156,11 @@ const RemoteForm = () => {
             <FormControlInput
               name={n + "uri"}
               id="cfg-uri"
-              label="Repository URI"
+              label="Repository URL"
               description={
                 combined
                   ? "SSH or HTTPS URL of the gateway repository's remote: config and every project."
-                  : "SSH or HTTPS URL of the config repository's remote."
+                  : "SSH or HTTPS URL of the gateway repository's remote."
               }
               input={
                 <TextInput placeholder="ssh://git@host/org/gateway-config.git" />
@@ -190,8 +190,8 @@ const RemoteForm = () => {
                   name="cfg-mode"
                   value={mode}
                   radios={[
-                    { label: "Embedded", value: "inline" },
-                    { label: "Referenced", value: "reference" },
+                    { label: "Type the secret", value: "inline" },
+                    { label: "Use a stored secret", value: "reference" },
                   ]}
                   // FormControlInput calls this with the event only, never the value.
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>

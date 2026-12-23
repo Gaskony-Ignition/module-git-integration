@@ -92,7 +92,7 @@ const Logs = () => {
                     </td>
                     <td>
                       {e.scope === "config"
-                        ? "gateway config"
+                        ? "gateway repository"
                         : `${e.project}${e.branch ? ` · ${e.branch}` : ""}`}
                     </td>
                     <td className="gitcfg-meta gitcfg-proj-remote">

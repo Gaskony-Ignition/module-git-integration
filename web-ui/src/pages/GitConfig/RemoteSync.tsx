@@ -3,20 +3,17 @@ import { SettingsGw } from "@inductiveautomation/ignition-icons";
 import { Button, Modal, PageHeader, useToastNotifications } from "../../webui";
 import {
   useAbortMergeMutation,
-  useSetBranchPruneMutation,
   useGetRemoteQuery,
   useGetStatusQuery,
   useRenameMasterMutation,
 } from "./GitConfig.service";
 import { errorToast } from "./errors";
-import { useConfigRemoteActions } from "./ConfigRemoteActions";
 import ConfigDrawer from "./ConfigDrawer";
 
-// The Versioning page header. A primary "Configure versioning" button (trailing cog) opens the
-// lateral configuration drawer; "Remote sync" pushes to the remote, with bold text showing how
-// many local commits are not yet on the remote. The Sync button is primary only when diverged,
-// secondary when up to date. Syncing is strictly manual. The remote query polls so the unsynced
-// count stays current as config auto-commits happen.
+// The Versioning page header: where the gateway repository stands against its remote (↑ ahead,
+// ↓ behind, pending changes), an open merge to abort, and "Configure versioning", which opens the
+// set-up drawer. Fetch, Pull and Push are on the Changes tab's toolbar, not repeated here (4.12.0).
+// The remote query polls so the counts stay current as config auto-commits happen.
 const RemoteSync = ({ initialized }: { initialized: boolean }) => {
   const [fastPoll, setFastPoll] = useState(false);
   const { data: remote } = useGetRemoteQuery(undefined, {
@@ -34,10 +31,8 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
   const [rename, { isLoading: renaming }] = useRenameMasterMutation();
   const switchRefused = status?.policy?.refused?.BRANCH_SWITCH;
   const toasts = useToastNotifications();
-  const [setPrune] = useSetBranchPruneMutation();
   const [abortMerge, { isLoading: aborting }] = useAbortMergeMutation();
   const [confirmAbort, setConfirmAbort] = useState(false);
-  const actions = useConfigRemoteActions();
 
   const configured = !!(remote && remote.configured);
   const ahead = remote?.ahead ?? 0;
@@ -69,7 +64,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
           {unsynced || behind > 0 || pending > 0 ? (
             <span
               className="gitcfg-sync-status gitcfg-sync-off"
-              title={`↑ commits on this gateway's ${remote?.pushFrom ?? "branch"} that are not on ${remote?.pushTo ? `origin/${remote.pushTo}` : "the remote"}. ↓ commits on the remote this gateway does not have. Pending: changes the gateway has made that are not committed yet.${remote?.autoCommitHeld ? " The host protects this branch, so they stay pending until you switch to another branch." : ` They are committed ${remote?.quietSeconds ?? 2} s after the last change (Policy), and Remote sync commits them first.`}`}
+              title={`↑ commits on this gateway's ${remote?.pushFrom ?? "branch"} that are not on ${remote?.pushTo ? `origin/${remote.pushTo}` : "the remote"}. ↓ commits on the remote this gateway does not have. Pending: changes the gateway has made that are not committed yet.${remote?.autoCommitHeld ? " The host protects this branch, so they stay pending until you switch to another branch." : ` They are committed ${remote?.quietSeconds ?? 2} s after the last change (Policy), and Push commits them first.`}`}
             >
               ↑{ahead} ↓{behind}
               {pending > 0
@@ -113,25 +108,6 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
               {`Rename local master to ${remote.renameMaster}`}
             </Button>
           ) : null}
-          {actions.fetchButton}
-          <label
-            className="gitcfg-check"
-            title="After Fetch, deletes a local branch that is merged into the remote's default branch and no longer exists on the remote. A branch with unmerged commits is never deleted."
-          >
-            <input
-              type="checkbox"
-              checked={remote?.pruneMergedOnFetch !== false}
-              onChange={(e) =>
-                setPrune({ on: e.target.checked })
-                  .unwrap()
-                  .catch(errorToast(toasts, "Could not save"))
-              }
-            />
-            Delete merged branches
-          </label>
-          {actions.pullButton}
-          {actions.matchButton}
-          {actions.pushButton}
         </>
       ) : null}
       <Button
@@ -150,14 +126,13 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
       {initialized ? (
         <ConfigDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
       ) : null}
-      {initialized ? actions.modals : null}
       <Modal
         open={confirmAbort}
         type="confirm"
         title="Abort merge"
         modalConfig={{
           confirmationText:
-            "A pull stopped on conflicts and its merge is still open in the gateway repository, so config is not being committed. Aborting puts back the files the merge changed, as they were before it, and drops any conflict resolutions made so far. Other uncommitted work is kept. To finish the merge instead, open the project in the Designer and pull again.",
+            "A pull stopped on conflicts and its merge is still open in the gateway repository, so config is not being committed. Aborting puts back the files the merge changed, as they were before it, and drops any conflict resolutions made so far. Other uncommitted work is kept. To finish the merge instead, use Changes: resolve each conflict, then Finish merge.",
           primaryText: "Abort merge",
           secondaryText: "Cancel",
           warningGeneral: true,

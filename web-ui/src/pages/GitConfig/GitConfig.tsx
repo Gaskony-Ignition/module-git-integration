@@ -14,50 +14,59 @@ import {
 import { errorToast } from "./errors";
 import RemoteSync from "./RemoteSync";
 import IgnoredChangesNotice from "./IgnoredChangesNotice";
-import HistoryList from "./HistoryList";
 import Projects from "./Projects";
 import Credentials from "./Credentials";
 import Logs from "./Logs";
 import ExcludedFiles from "./ExcludedFiles";
-import GraphView from "./GraphView";
+import GraphView, { CONFIG_REPO } from "./GraphView";
 import Policy from "./Policy";
 import Remote from "./Remote";
 import Runner from "./Runner";
-import Practice from "./practice";
+import Help from "./Help";
+import FirstRun from "./FirstRun";
 import { OpenTabContext } from "./tabs";
 import "./_styles.scss";
 
-type Tab =
-  | "history"
-  | "graph"
-  | "practice"
-  | "excluded"
-  | "projects"
-  | "credentials"
-  | "remote"
-  | "runner"
-  | "policy"
-  | "logs";
+type Tab = "changes" | "history" | "projects" | "settings" | "logs" | "help";
+type SettingsTab = "remote" | "credentials" | "policy" | "runner" | "excluded";
 
-// Credentials sit on the far right because they are set up once; Projects answers the question
-// people arrive with, which is whether a given project is in git at all.
+// Five tabs for the five things people come for: what changed, what was recorded, which projects
+// are versioned, how it is set up, and what happened. Help is apart, at the end.
 const TABS: [Tab, string][] = [
-  ["history", "Gateway history"],
-  ["graph", "Graph"],
-  ["practice", "Practice"],
-  ["excluded", "Git ignore"],
+  ["changes", "Changes"],
+  ["history", "History"],
   ["projects", "Projects"],
-  ["credentials", "Credentials"],
-  ["remote", "Remote"],
-  ["runner", "Runner"],
-  ["policy", "Policy"],
+  ["settings", "Settings"],
   ["logs", "Logs"],
 ];
+// Set up once, then rarely opened: one tab, in the order setup needs them.
+const SETTINGS: [SettingsTab, string][] = [
+  ["remote", "Remote"],
+  ["credentials", "Credentials"],
+  ["policy", "Policy"],
+  ["runner", "Runner"],
+  ["excluded", "Git ignore"],
+];
+const isSettings = (t: string): t is SettingsTab =>
+  SETTINGS.some(([k]) => k === t);
 
 const GitConfig = () => {
-  const [tab, setTab] = React.useState<Tab>("history");
-  // The Graph tab's repository when another tab opened it on one (the practice project).
-  const [graphRepo, setGraphRepo] = React.useState<string | undefined>();
+  const [tab, setTab] = React.useState<Tab>("changes");
+  const [settingsTab, setSettingsTab] = React.useState<SettingsTab>("remote");
+  // The repository Changes and History show (CONFIG_REPO for the gateway's), kept across both.
+  const [repo, setRepo] = React.useState<string>(CONFIG_REPO);
+  // Opens a tab by name; the five settings by their own name too (a drawer sends people there).
+  const openTab = (t: string, r?: string) => {
+    if (r) setRepo(r);
+    if (isSettings(t)) {
+      setSettingsTab(t);
+      setTab("settings");
+    } else if (t === "graph") {
+      setTab("history");
+    } else {
+      setTab(t as Tab);
+    }
+  };
   const { data, isLoading } = useGetStatusQuery();
   const [init, { isLoading: initing }] = useInitMutation();
   const { data: remote } = useGetRemoteQuery();
@@ -78,11 +87,10 @@ const GitConfig = () => {
     // Only the two config-repo tabs depend on the data-dir repository existing. Projects and
     // Credentials do not, and gating them on it put the credentials someone needs BEFORE setting
     // anything up behind the setup they cannot do without them.
-    // A project's own repository needs none: the Graph tab opened on one shows it either way.
+    // A project's own repository needs none: Changes and History opened on one show it either way.
     const needsRepo =
-      tab === "history" ||
-      (tab === "graph" && !graphRepo) ||
-      tab === "excluded";
+      ((tab === "history" || tab === "changes") && repo === CONFIG_REPO) ||
+      (tab === "settings" && settingsTab === "excluded");
 
     const notInitialised = () => {
       return (
@@ -141,8 +149,6 @@ const GitConfig = () => {
       );
     };
 
-    // Four views: what HAS been recorded, what is allowed to be, which projects are versioned at
-    // all, and the credentials any of it authenticates with.
     return (
       <>
         {/* Which build this gateway runs — the first thing any bug report needs. */}
@@ -160,49 +166,71 @@ const GitConfig = () => {
               role="tab"
               aria-selected={tab === key}
               className={tab === key ? "is-active" : ""}
-              onClick={() => {
-                setGraphRepo(undefined);
-                setTab(key);
-              }}
+              onClick={() => setTab(key)}
             >
               {label}
             </button>
           ))}
+          <button
+            role="tab"
+            aria-selected={tab === "help"}
+            className={`gitcfg-tab-help${tab === "help" ? " is-active" : ""}`}
+            onClick={() => setTab("help")}
+          >
+            Help
+          </button>
         </div>
+        {tab === "settings" ? (
+          <div
+            className="gitcfg-tabs gitcfg-subtabs"
+            role="tablist"
+            aria-label="Settings"
+          >
+            {SETTINGS.map(([key, label]) => (
+              <button
+                key={key}
+                role="tab"
+                aria-selected={settingsTab === key}
+                className={settingsTab === key ? "is-active" : ""}
+                onClick={() => setSettingsTab(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {tab === "changes" ? <FirstRun /> : null}
         {needsRepo && !initialized ? (
           notInitialised()
-        ) : tab === "history" ? (
-          <HistoryList />
-        ) : tab === "graph" ? (
-          <GraphView key={graphRepo ?? ""} initialRepo={graphRepo} />
-        ) : tab === "practice" ? (
-          <Practice />
-        ) : tab === "excluded" ? (
-          <ExcludedFiles />
+        ) : tab === "changes" || tab === "history" ? (
+          <GraphView
+            repo={repo}
+            onRepo={setRepo}
+            mode={tab === "changes" ? "changes" : "history"}
+          />
+        ) : tab === "help" ? (
+          <Help />
         ) : tab === "projects" ? (
           <Projects />
-        ) : tab === "credentials" ? (
+        ) : tab === "logs" ? (
+          <Logs />
+        ) : settingsTab === "credentials" ? (
           <Credentials />
-        ) : tab === "remote" ? (
+        ) : settingsTab === "remote" ? (
           <Remote />
-        ) : tab === "runner" ? (
+        ) : settingsTab === "runner" ? (
           <Runner />
-        ) : tab === "policy" ? (
+        ) : settingsTab === "policy" ? (
           <Policy />
         ) : (
-          <Logs />
+          <ExcludedFiles />
         )}
       </>
     );
   };
 
   return (
-    <OpenTabContext.Provider
-      value={(t, repo) => {
-        setGraphRepo(repo);
-        setTab(t as Tab);
-      }}
-    >
+    <OpenTabContext.Provider value={openTab}>
       <div className="gitcfg">
         <RemoteSync initialized={initialized} />
         <div className="gitcfg-content">{renderBody()}</div>

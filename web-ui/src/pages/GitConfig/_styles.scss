@@ -1829,11 +1829,116 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
   padding: 0;
   list-style: none;
 
-  li .gitcfg-check {
+  li {
     display: flex;
     align-items: baseline;
     gap: var(--gitcfg-space-2);
   }
+
+  li .gitcfg-check {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: baseline;
+    gap: var(--gitcfg-space-2);
+  }
+}
+
+.gitcfg-graph-cols.is-changes .gitcfg-detail-wrap {
+  flex: 1 1 0;
+}
+
+.gitcfg-nothing {
+  padding: var(--gitcfg-space-3);
+}
+
+.gitcfg-conflicts-state {
+  @include gitcfg-surface;
+  margin: var(--gitcfg-space-2) 0;
+  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+  border-left: 4px solid var(--warning);
+
+  h4 {
+    margin: 0 0 var(--gitcfg-space-1);
+    color: var(--warning-dark);
+  }
+
+  ul {
+    margin: var(--gitcfg-space-1) 0;
+  }
+}
+
+.gitcfg-firstrun {
+  @include gitcfg-surface;
+  margin: var(--gitcfg-space-2) 0;
+  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+
+  h4 {
+    margin: 0 0 var(--gitcfg-space-1);
+  }
+
+  ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    display: flex;
+    gap: var(--gitcfg-space-2);
+    align-items: baseline;
+    padding: var(--gitcfg-space-1) 0;
+  }
+
+  li.is-done {
+    color: var(--neutral-60);
+  }
+
+  li.is-next strong {
+    color: var(--primary);
+  }
+}
+
+.gitcfg-firstrun-mark {
+  flex: 0 0 1.5rem;
+  text-align: center;
+  font-weight: var(--font-weight-bold);
+}
+
+.gitcfg-help {
+  h3 {
+    margin: var(--gitcfg-space-3) 0 var(--gitcfg-space-1);
+  }
+}
+
+.gitcfg-help-jobs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    gap: var(--gitcfg-space-2);
+    align-items: baseline;
+    padding: var(--gitcfg-space-1) 0;
+  }
+
+  .gitcfg-linkbtn {
+    flex: 0 0 11rem;
+    text-align: left;
+  }
+}
+
+.gitcfg-subtabs {
+  margin-top: 0;
+}
+
+.gitcfg-tab-help {
+  margin-left: auto;
+}
+
+.gitcfg-commit-diff {
+  margin: var(--gitcfg-space-2) 0;
 }
 
 .gitcfg-commit-path {

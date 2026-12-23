@@ -7,7 +7,9 @@ import {
   useCommitHoldMutation,
   useDiscardMutation,
   useGetStatusQuery,
+  useLazyGetFileDiffQuery,
 } from "./GitConfig.service";
+import DiffViewer from "./DiffViewer";
 import { TextArea } from "./fields";
 import { errorMessage } from "./errors";
 import { GitCommand, useRecordCommand } from "./gitCommand";
@@ -65,6 +67,23 @@ const CommitPanel = ({
   const [amend, setAmend] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const record = useRecordCommand();
+  // The change to one resource, uncommitted against the last commit: the no-hash file diff.
+  const [showDiff, { data: diff, isFetching: diffLoading, error: diffError }] =
+    useLazyGetFileDiffQuery();
+  const [diffOf, setDiffOf] = React.useState<string | null>(null);
+  const openDiff = (c: UncommittedResp["changes"][number]) => {
+    if (diffOf === c.path) {
+      setDiffOf(null);
+      return;
+    }
+    // A resource's data file, not its resource.json, as a commit's diff shows it.
+    const file =
+      c.files.find(
+        (f) => !/\/(resource|unary-resource)\.json$|\/thumbnail\.png$/.test(f),
+      ) ?? c.files[0];
+    setDiffOf(c.path);
+    showDiff({ path: file, project: repo.project });
+  };
   const paths = data.changes.map((c) => c.path);
   // A resource that is no longer changed drops out of the ticks.
   const chosen = paths.filter((p) => ticked.has(p));
@@ -148,9 +167,37 @@ const CommitPanel = ({
                 {c.kind}
               </span>
             </label>
+            <button
+              type="button"
+              className="gitcfg-linkbtn"
+              aria-expanded={diffOf === c.path}
+              aria-label={`What changed in ${c.path}`}
+              onClick={() => openDiff(c)}
+            >
+              {diffOf === c.path ? "Hide" : "What changed"}
+            </button>
           </li>
         ))}
       </ul>
+      {diffOf ? (
+        <div className="gitcfg-commit-diff" aria-label={`Change to ${diffOf}`}>
+          {diffLoading ? (
+            <p className="gitcfg-hint">Reading the change…</p>
+          ) : diffError ? (
+            <p className="gitcfg-dialog-error" role="alert">
+              {errorMessage(diffError)}
+            </p>
+          ) : diff ? (
+            <DiffViewer
+              path={diffOf}
+              oldText={diff.old}
+              newText={diff.new}
+              components={diff.components}
+              fixedMode="inline"
+            />
+          ) : null}
+        </div>
+      ) : null}
       <TextArea
         label="Commit message"
         rows={3}

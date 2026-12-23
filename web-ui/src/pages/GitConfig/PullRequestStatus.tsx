@@ -82,7 +82,7 @@ const PullRequestStatus = () => {
       </div>
       <p className="gitcfg-hint">
         Shows each branch&apos;s pull request (open, merged or closed) on the
-        Graph tab. Fetch, Pull and Push never use it. Over SSH, add an HTTPS
+        History tab. Fetch, Pull and Push never use it. Over SSH, add an HTTPS
         credential here for this (host github.com, or your server), then pick it
         as the token. Least privilege: a fine-grained token limited to the one
         repository, read-only for Pull requests and for Commit statuses and

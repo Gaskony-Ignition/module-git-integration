@@ -9,7 +9,7 @@ import { errorToast } from "./errors";
 import { useOpenTab } from "./tabs";
 
 // The practice project: create it, have Grace push, start over, and the coach's steps, each read
-// off the repository so it ticks itself off as the learner works on the Graph tab.
+// off the repository so it ticks itself off as the learner works on the Changes and History tabs.
 const Practice = () => {
   const { data, isLoading } = useGetPracticeQuery(undefined, {
     pollingInterval: 10000,
@@ -39,7 +39,7 @@ const Practice = () => {
         {data.project} is a small Perspective project with a made-up history:
         commits by Ada and Grace, a v1.0 tag, and Grace&apos;s blue-header
         branch. Its origin is a folder on this gateway, so Push and Pull need no
-        credential. Change it in the Designer, then do each step on the Graph
+        credential. Change it in the Designer, then do each step on the Changes
         tab; a step ticks itself off when git shows it done.
       </p>
       {!data.exists ? (
@@ -62,9 +62,9 @@ const Practice = () => {
           <div className="gitcfg-actions" role="toolbar" aria-label="Practice">
             <Button
               colorClass="primary"
-              onClick={() => openTab("graph", data.project)}
+              onClick={() => openTab("changes", data.project)}
             >
-              Open in Graph
+              Open in Changes
             </Button>
             <Button
               colorClass="secondary"
