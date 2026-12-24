@@ -22,7 +22,7 @@ import java.util.Locale;
 import java.util.function.Predicate;
 
 /**
- * The Graph tab's search: the commits reachable from any branch, tag or HEAD that match, newest
+ * History's search: the commits reachable from any branch, tag or HEAD that match, newest
  * first. A plain case-insensitive substring everywhere: JGit's own message and author filters
  * read a query with a dot or bracket in it as a regular expression. No gateway context, so it is
  * unit tested.

@@ -1618,7 +1618,7 @@ public class DataDirGitManager {
         return pullConfig(false);
     }
 
-    /** {@code keepConflicts}: a merge that conflicts is left open for the Graph tab's conflict view. */
+    /** {@code keepConflicts}: a merge that conflicts is left open for Changes' conflict view. */
     public static PullResult pullConfig(boolean keepConflicts) {
         GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
         if (remote == null) {

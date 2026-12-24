@@ -805,7 +805,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    /** The Graph tab's Fetch on a project's own repository, as the project's credential. */
+    /** Changes' Fetch on a project's own repository, as the project's credential. */
     private Object handleProjectFetch(RequestContext req, HttpServletResponse resp) {
         try {
             JsonObject body = new Gson().fromJson(req.readBody(), JsonObject.class);
@@ -821,7 +821,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    /** The Graph tab's Pull on a project's own repository; an audit row only when commits came in. */
+    /** Changes' Pull on a project's own repository; an audit row only when commits came in. */
     private Object handleProjectPull(RequestContext req, HttpServletResponse resp) {
         String who = webUser(req).orElse(req.getActor());
         String project = null;
@@ -860,7 +860,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    /** The Graph tab's Push on a project's own repository: the branch and its new tags, never forced. */
+    /** Changes' Push on a project's own repository: the branch and its new tags, never forced. */
     private Object handleProjectPush(RequestContext req, HttpServletResponse resp) {
         String who = webUser(req).orElse(req.getActor());
         String project = null;
@@ -1007,7 +1007,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    /** What a ref write from the Graph tab acts on: the request's {@code project} or {@code repo: "config"}. */
+    /** What a ref write from History acts on: the request's {@code project} or {@code repo: "config"}. */
     private record RefTarget(Path root, Object lock, String project, RepoLocator.Repo repo) {
     }
 
@@ -1027,7 +1027,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         return new RefTarget(repo.root(), lock, config ? null : project.trim(), repo);
     }
 
-    /** A local branch at a commit picked on the Graph tab. Checking it out is /branch-checkout's. */
+    /** A local branch at a commit picked on History. Checking it out is /branch-checkout's. */
     private Object handleCreateBranchAt(RequestContext req, HttpServletResponse resp) {
         String who = webUser(req).orElse("Versioning page");
         try {
@@ -1053,7 +1053,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    /** A tag at a commit picked on the Graph tab: annotated when the request carries a message. */
+    /** A tag at a commit picked on History: annotated when the request carries a message. */
     private Object handleCreateTagAt(RequestContext req, HttpServletResponse resp) {
         String who = webUser(req).orElse("Versioning page");
         try {
@@ -1106,7 +1106,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    /** The Graph tab's commit panel: what is uncommitted in the picked repository, and HEAD for an amend. */
+    /** The commit panel on Changes: what is uncommitted in the picked repository, and HEAD for an amend. */
     private Object handleUncommitted(RequestContext req, HttpServletResponse resp) {
         try {
             RepoLocator.Repo repo = readRepo(req);
@@ -1143,7 +1143,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     }
 
     /**
-     * The Graph tab's File flow: for each resource that differs anywhere, which version is
+     * History's File flow: for each resource that differs anywhere, which version is
      * uncommitted, which is in HEAD and which is on the remote copy a push goes to.
      */
     private Object handleFileFlow(RequestContext req, HttpServletResponse resp) {
@@ -1257,7 +1257,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    /** Commits the resources ticked in the Graph tab's commit panel, as the signed-in user. */
+    /** Commits the resources ticked in the commit panel on Changes, as the signed-in user. */
     private Object handleCommitChanges(RequestContext req, HttpServletResponse resp) {
         String who = webUser(req).orElse(req.getActor());
         RefTarget t = null;
@@ -1300,7 +1300,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     }
 
     /**
-     * Holds the config auto-commit while someone composes a commit in the Graph tab's commit panel,
+     * Holds the config auto-commit while someone composes a commit in the commit panel on Changes,
      * or its sweep commits everything dirty under them, the ticked file and the rest alike. The
      * panel renews it every 20 s while a file is ticked or a message typed; 45 s outlasts one missed
      * renewal, and once the panel stops the auto-commit resumes within a minute. Config only: in
@@ -2343,11 +2343,11 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    // The Graph tab's commit activity chart: twelve weeks, a count a day.
+    // History's commit activity chart: twelve weeks, a count a day.
     private static final int ACTIVITY_DAYS = 84;
 
     /**
-     * The repository a Graph tab read names: {@code ?project=} through {@code repoFor} (the name
+     * The repository a History tab read names: {@code ?project=} through {@code repoFor} (the name
      * checked by SafePaths; in Combined a prefix of the gateway repository), else the gateway
      * repository whole, as {@code /branch-graph?repo=config} draws it.
      */
@@ -2755,7 +2755,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
             JsonObject o = new JsonObject();
             o.add("files", arr);
-            // The Graph tab's commit detail: the whole message, not just the graph's subject line.
+            // History's commit detail: the whole message, not just the graph's subject line.
             java.nio.file.Path root = forProject ? repo.root() : GitManager.getDataFolderPath();
             try (org.eclipse.jgit.api.Git git = GitManager.getGit(root);
                  org.eclipse.jgit.revwalk.RevWalk walk = new org.eclipse.jgit.revwalk.RevWalk(git.getRepository())) {
@@ -4109,7 +4109,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 }
                 if (!GitManager.combinedFor(p.name()) && p.versioned() && p.remoteUrl() != null
                         && !p.remoteUrl().isBlank()) {
-                    // Whose credential the Graph tab's Fetch, Pull and Push use, or why there is none.
+                    // Whose credential Changes' Fetch, Pull and Push use, or why there is none.
                     try {
                         o.addProperty("remoteUser", ProjectRemote.credentialUser(p.name(),
                                 p.remoteName() == null ? "origin" : p.remoteName()));

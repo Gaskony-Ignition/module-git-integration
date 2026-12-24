@@ -72,7 +72,7 @@ public final class TagPush {
         boolean one = conflicts.size() == 1;
         return "Push rejected: " + (one ? "tag " : "tags ") + String.join(", ", conflicts) + (one ? " is" : " are")
                 + " already on " + remote + " at another commit, and a tag there is never overwritten. Nothing was"
-                + " pushed. Delete or rename " + (one ? "it" : "them") + " here (Graph › Tags), then push again.";
+                + " pushed. Delete or rename " + (one ? "it" : "them") + " here (History › Tags), then push again.";
     }
 
     public static List<RefSpec> specs(List<String> tags) {

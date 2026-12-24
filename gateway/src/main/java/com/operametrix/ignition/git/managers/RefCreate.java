@@ -12,7 +12,7 @@ import org.eclipse.jgit.revwalk.RevWalk;
 import java.io.IOException;
 
 /**
- * Branches and tags made at a commit the Graph tab picked, and a tag deleted from its sidebar,
+ * Branches and tags made at a commit History picked, and a tag deleted from its sidebar,
  * kept free of any gateway context. Every refusal is an {@link IllegalArgumentException}, which
  * the routes answer 400 with the message as it stands.
  */

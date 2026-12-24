@@ -82,12 +82,15 @@ public class PullPopup extends JDialog {
         pullBtn.setBackground(new Color(71, 137, 199));
         pullBtn.setForeground(Color.WHITE);
         pullBtn.addActionListener(e -> {
+            // Read, then close, then pull: the pull blocks on its progress dialog until it is done,
+            // and its outcome is a dialog titled Pull as well, so this one must be gone first.
             String selectedRemote = (String) remoteCombo.getSelectedItem();
-            onPullAction(selectedRemote != null ? selectedRemote : "origin",
-                    tagsCheckBox.isSelected(),
-                    themesCheckBox.isSelected(),
-                    imagesCheckBox.isSelected());
+            String remote = selectedRemote != null ? selectedRemote : "origin";
+            boolean tags = tagsCheckBox.isSelected();
+            boolean themes = themesCheckBox.isSelected();
+            boolean images = imagesCheckBox.isSelected();
             dispose();
+            onPullAction(remote, tags, themes, images);
         });
 
         buttonPanel.add(cancelBtn);

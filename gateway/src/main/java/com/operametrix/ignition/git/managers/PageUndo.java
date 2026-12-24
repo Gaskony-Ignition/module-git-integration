@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * One level of Undo for the Graph tab: the last page action on a repository (commit, amend, revert,
+ * One level of Undo for the Versioning page: the last page action on a repository (commit, amend, revert,
  * cherry-pick, reset, discard, branch or tag created, stash, pop or apply of a stash), kept in {@code .git/gitcfg-last-action.json}
  * with HEAD before and after it and its backup ref. It can be undone only while the repository is
  * still as the action left it: HEAD and its branch unchanged and, for a new commit, not on a remote.

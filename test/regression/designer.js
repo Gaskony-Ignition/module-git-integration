@@ -688,7 +688,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
 
     // The discard backups on the gateway, refs/gitcfg/backup/<time>-discard.
     const discardBackups = () => gq(PL, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((x) => /-discard(-\d+)?$/.test(x));
-    await dz('Commit panel › Discard Changes (row menu) puts the file back, keeping a backup ref', async () => {
+    await dz('Commit panel › Discard Changes (row menu) puts the file back, keeping a backup ref, and offers Undo', async () => {
       const t = changesTable();
       const r = changeRow(/util/);
       const before = discardBackups().length;
@@ -697,13 +697,13 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       // Only the discarded resource: Ignition rewrites other resources' JSON on its own (CLAUDE.md).
       const clean = await until(async () => (gq(PL, 'status --porcelain -- ignition/script-python/util') === '' ? true : null), 20000, 1000);
       // The outcome, in the gateway's words, with Undo beside OK; OK keeps the discard.
-      await waitFor(() => find(exact('Discard Changes'), 'AbstractButton', '^Undo$').some((c) => c.showing), 15000, 'Undo offered').catch(() => {});
+      const undo = await waitFor(() => find(exact('Discard Changes'), 'AbstractButton', '^Undo$').some((c) => c.showing), 15000, 'Undo offered').then(() => true, () => false);
       const said = hasWin('^Discard Changes$') ? texts('^Discard Changes$').join(' ') : '';
       await answer('Discard Changes', 'OK');
       const gone = await waitFor(() => !changeRow(/util/), 20000, 'row gone').catch(() => false);
-      return pass(clean && !fileOf(PL, CODE).includes('dz-a') && gone && discardBackups().length === before + 1
+      return pass(clean && !fileOf(PL, CODE).includes('dz-a') && gone && undo && discardBackups().length === before + 1
         && /Discarded 1 resource\(s\); Undo puts them back/.test(said),
-        `status=${gq(PL, 'status --porcelain')} gone=${gone} backups ${before}→${discardBackups().length} said=${said}`);
+        `status=${gq(PL, 'status --porcelain')} gone=${gone} Undo offered=${undo} backups ${before}→${discardBackups().length} said=${said}`);
     });
 
     await dz('Commit panel › Undo after Discard Changes puts the change back from the backup, with no commit', async () => {
@@ -730,25 +730,39 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(passed, detail);
     });
 
-    await dz('Commit panel › Discard Changes is refused with Reset and undo off in the Git policy, and changes nothing', async () => {
+    await dz('Commit panel › Discard Changes is off with Reset and undo off in the Git policy, saying why, and changes nothing', async () => {
       writeFile(PL, CODE, fileOf(PL, CODE) + '\n# dz-policy\n');
-      await dockTab('Commit');
-      await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
-      const r = await waitFor(() => changeRow(/util/), 20000, 'util listed');
       const pol = await api('POST', '/policy', { resetUndo: false });
-      let said = '', shown = [];
+      let item = null, label = '';
       try {
-        await rowMenu(mainTitle, colX(changesTable(), 'Resource'), r.y, 'Discard Changes');
-        if (await waitWin('^Discard Changes$', 5000).catch(() => null)) await answer('Discard Changes', 'Yes');
-        said = await waitFor(() => { const x = texts('').join(' '); return /Reset, discard and undo are off/.test(x) && x; }, 30000, 'the refusal').catch(() => '');
-        shown = windows().filter((w) => /error/i.test(w.title)).map((w) => texts(exact(w.title)).join(' '));
-        windows().filter((w) => /error/i.test(w.title)).forEach((w) => closeWin(w.title));
+        // Refresh reads the policy again (PolicyRefusals.refresh), so the row menu is built from the
+        // policy as it is now, not whenever the 15 s poll last ran.
+        await dockTab('Commit');
+        await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
+        const r = await waitFor(() => changeRow(/util/), 20000, 'util listed');
+        item = await waitFor(async () => {
+          activate(mainTitle);
+          rclick(colX(changesTable(), 'Resource'), r.y);
+          const m = await waitFor(() => find('', 'JMenuItem', '^Discard Changes').find((c) => c.showing && c.cls !== 'JMenu'), 5000, 'the Discard Changes item').catch(() => null);
+          if (m && !m.enabled) return m;
+          key('Escape');
+          await sleep(1000);
+          await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
+          await sleep(2000);
+          return null;
+        }, 40000, 'Discard Changes disabled').catch(() => null);
+        label = item ? item.text : '';
+        key('Escape');
+        await sleep(500);
       } finally {
         await api('POST', '/policy', {});
       }
       const still = fileOf(PL, CODE).includes('dz-policy');
+      const asked = hasWin('^Discard Changes$');
+      if (asked) await answer('Discard Changes', 'No');
       g(PL, `checkout -- ${CODE}`);
-      return pass(ok(pol) && !!said && still, `policy ${pol.status} said=${!!said} still edited=${still} error windows=${JSON.stringify(shown).slice(0, 400)}`);
+      return pass(ok(pol) && !!item && !item.enabled && /Reset, discard and undo are off/.test(label) && still && !asked,
+        `policy ${pol.status} item ${JSON.stringify(item && { text: item.text, enabled: item.enabled })} still edited=${still} confirm shown=${!!asked}`);
     });
 
     await dz('Commit panel › Themes snapshots the project\'s theme into the project', async () => {
@@ -1026,18 +1040,31 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(done && headOf(PL) === head && !exists(PL, 'dz-fetched.txt'), `origin/main=${gq(PL, 'rev-parse refs/remotes/origin/main').slice(0, 7)} remote=${(fetched || '').slice(0, 7)}`);
     });
 
+    // The Pull popup (4.12.0: titled Pull, as the pull's outcome is) is told apart from the outcome
+    // by its Images, Themes and Tags boxes. Its Pull closes it before the pull starts (PullPopup).
     const PS = '^Pull$';
+    const pullPopupOpen = () => { try { return find(PS, 'JCheckBox', '^Images$').some((c) => c.showing); } catch (e) { return false; } };
+    const pullOutcome = () => (!pullPopupOpen() && hasWin(PS)) || null;
     const openPull = async () => {
       await dockTab('Commit');
       await press(MAIN(), 'Pull', { cls: '^JButton ' });
       await waitWin(PS);
+      await waitFor(() => pullPopupOpen(), 10000, 'the Pull popup\'s Images, Themes and Tags');
     };
-    await dz('Pull popup › Cancel pulls nothing', async () => {
+    const pullFromPopup = async () => {
+      await press(PS, 'Pull');
+      await waitFor(() => !pullPopupOpen(), 15000, 'the Pull popup to close');
+    };
+    await dz('Pull popup › titled Pull, with the remote and Images, Themes and Tags; Cancel pulls nothing', async () => {
       const head = headOf(PL);
       await openPull();
+      const boxes = ['Images', 'Themes', 'Tags'].filter((b) => find(PS, 'JCheckBox', exact(b)).some((c) => c.showing));
+      const remotes = combos(PS).length;
       await press(PS, 'Cancel');
+      const closed = await waitGone(PS, 10000).then(() => true, () => false);
       await sleep(3000);
-      return pass(headOf(PL) === head && !exists(PL, 'dz-fetched.txt'), 'head moved');
+      return pass(boxes.length === 3 && remotes >= 1 && closed && headOf(PL) === head && !exists(PL, 'dz-fetched.txt'),
+        `boxes ${boxes} remote combos ${remotes} closed=${closed} head moved=${headOf(PL) !== head}`);
     });
 
     await dz('Pull popup › Pull merges the remote branch and imports the ticked tags, theme and images', async () => {
@@ -1060,7 +1087,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         const c = find(PS, 'JCheckBox', exact(b))[0];
         if (!c.selected) await press(PS, b, { cls: 'JCheckBox' });
       }
-      await press(PS, 'Pull');
+      await pullFromPopup();
       const merged = await until(async () => (gq(PL, `merge-base --is-ancestor ${remoteHead} HEAD && echo y`) === 'y' ? true : null), 60000, 1000);
       // The imports land after the merge: wait for all four, not a fixed time.
       let tagged = '', themed = '', imaged = '', intoExisting = '';
@@ -1092,7 +1119,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     async function pullIntoConflict() {
       await openPull();
       await choose(PS, 0, '^origin$');
-      await press(PS, 'Pull');
+      await pullFromPopup();
       await waitWin(MC, 60000);
       return waitFor(() => { const t = conflictRows(); return t && t.rows.length === 2 && t; }, 10000, 'conflict rows');
     }
@@ -1516,9 +1543,8 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await gatewayWrite(true);
       const before = cgit('.', 'rev-parse HEAD');
       await dockTab('Commit');
-      await press(MAIN(), 'Pull', { cls: '^JButton ' });
-      await waitWin('^Pull$', 20000);
-      await press('^Pull$', 'Pull');
+      await openPull();
+      await pullFromPopup();
       const said = await waitFor(() => /config write permission/.test(saidWrite()) && saidWrite(), 30000, 'the refusal').catch(() => '');
       await closeErrors();
       const pulled = cgit('.', `merge-base --is-ancestor ${incoming} HEAD && echo y || echo n`) === 'y';
@@ -1537,9 +1563,9 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       cgit('.', `add ${CF1} ${CF2}`);
       cgit('.', `commit -q -m "dz cfl ours" -- ${CF1} ${CF2}`);
       await openPull();
-      await press(PS, 'Pull');
+      await pullFromPopup();
       // The conflict popup, or the Pull message saying why there is none.
-      const w = await waitFor(() => hasWin(MC) || hasWin('^Pull$'), 60000, 'the Merge Conflicts popup');
+      const w = await waitFor(() => hasWin(MC) || pullOutcome(), 60000, 'the Merge Conflicts popup');
       if (!new RegExp(MC).test(w.title)) {
         const said = texts('^Pull$').join(' ').slice(0, 600);
         closeWin('Pull');
@@ -1615,10 +1641,10 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const incoming = remoteCommit('dev', 'gateway', `echo dz > config/dz-after.txt && git add -A && git commit -qm "dz after"`).split('\n').pop();
       const isIn = () => cgit('.', `merge-base --is-ancestor ${incoming} HEAD && echo y || echo n`) === 'y';
       await openPull();
-      await press(PS, 'Pull');
+      await pullFromPopup();
       // The remote still holds the conflict checks' commit, so the pull stops in the popup again:
       // with the permission, take theirs and complete it there.
-      const w = await waitFor(() => hasWin(MC) || hasWin('^(Pull|Error)$') || (isIn() && { title: '' }), 60000, 'the pull').catch(() => null);
+      const w = await waitFor(() => hasWin(MC) || pullOutcome() || hasWin('^Error$') || (isIn() && { title: '' }), 60000, 'the pull').catch(() => null);
       let said = '';
       if (w && new RegExp(MC).test(w.title)) {
         await selectConflict(`/${CF1}`);

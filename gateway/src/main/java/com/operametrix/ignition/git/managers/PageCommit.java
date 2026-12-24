@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * The Graph tab's commit panel and its Revert and Cherry-pick, on one repository: the gateway
+ * The commit panel on Changes and its Revert and Cherry-pick, on one repository: the gateway
  * repository, a project's own (Separate), or a project's folder of the gateway's (Combined, where
  * every path stays inside the project). Paths in and out are project-relative. A refusal the person
  * can act on is a {@link Refusal} (409); a bad request an {@link IllegalArgumentException} (400).

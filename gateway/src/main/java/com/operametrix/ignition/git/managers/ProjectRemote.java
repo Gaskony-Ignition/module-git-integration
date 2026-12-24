@@ -30,7 +30,7 @@ import java.util.TreeSet;
 
 /**
  * Fetch, Pull and Push of a project's own repository (Separate layout) from the Versioning page's
- * Graph tab. They authenticate with the project's credential, the one its delivery uses: the sync
+ * History tab. They authenticate with the project's credential, the one its delivery uses: the sync
  * record's user's, else the only one attached to the project's remote; never the signed-in user's
  * own. In Combined a project is in the gateway repository, whose remote actions are the config ones.
  */
@@ -154,7 +154,7 @@ public final class ProjectRemote {
      * Merges the remote copy of the checked-out branch: a fast-forward only when the Git policy says
      * so. Refused while anything is uncommitted; a conflict is undone and its files named, unless
      * {@code keepConflicts} (the person chose "Pull and resolve conflicts"), which leaves the merge
-     * open for the Graph tab's conflict view.
+     * open for Changes' conflict view.
      */
     public static Pulled pull(String project, boolean keepConflicts) throws Exception {
         PolicyGate.checkDelivery("pull");

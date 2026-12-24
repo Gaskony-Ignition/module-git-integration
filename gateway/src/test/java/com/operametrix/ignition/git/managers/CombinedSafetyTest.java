@@ -81,7 +81,7 @@ class CombinedSafetyTest {
         write(config, "{\"c\":9}");
         write(view, "{\"v\":9}");
 
-        assertThatThrownBy(() -> GitManager.checkoutCommit(repo, "feature"))
+        assertThatThrownBy(() -> GitManager.checkoutBranch(repo, "feature"))
                 .hasMessageContaining(config)
                 .hasMessageContaining("views/V/view.json");
 

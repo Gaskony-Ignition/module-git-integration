@@ -37,7 +37,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * The Graph tab's Reset and Discard on one repository (the gateway repository, a project's own, or
+ * History's Reset and Changes' Discard on one repository (the gateway repository, a project's own, or
  * a project's folder of the gateway's in Combined, where a reset still moves the whole repository).
  * Before anything is thrown away it is kept in a backup commit under {@link #BACKUP_PREFIX}: the old
  * HEAD with the uncommitted files laid over it, so Undo can put them back. Backups older than seven

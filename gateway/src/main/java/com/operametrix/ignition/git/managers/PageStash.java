@@ -35,7 +35,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * The Graph tab's Stash, Apply, Pop and Drop on one repository. JGit's stash command cannot be
+ * Changes' Stash, Apply, Pop and Drop on one repository. JGit's stash command cannot be
  * limited to paths, and in Combined the gateway repository and its one {@code refs/stash} are shared
  * by every project and the config, so a stash is written here, in git's own format (a commit on HEAD
  * with the index commit as second parent and the untracked files' commit as third, logged on

@@ -70,7 +70,7 @@ public record GitPolicy(Boolean pushAllowed, Boolean designerCommit, Boolean bra
         return designerCommit == null || designerCommit;
     }
 
-    /** Reset, Discard and Undo on the Graph tab. On unless set. */
+    /** Reset, Discard and Undo on the Versioning page. On unless set. */
     public boolean resetAndUndo() {
         return resetUndo == null || resetUndo;
     }

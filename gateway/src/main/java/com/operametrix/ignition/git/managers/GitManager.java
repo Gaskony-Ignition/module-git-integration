@@ -731,15 +731,6 @@ public class GitManager {
         return checkoutBranch(repo.root(), branchName, false);
     }
 
-    public static boolean checkoutCommit(RepoLocator.Repo repo, String commitHash) throws Exception {
-        if (repo.scoped()) {
-            try (Git git = getGit(repo.root())) {
-                refuseUncommittedGatewayWide(git, repo);
-            }
-        }
-        return checkoutCommit(repo.root(), commitHash);
-    }
-
     /**
      * In Combined a checkout moves config and every project, and JGit's stash cannot be limited to
      * one project's paths: stashing would put other projects' and config's uncommitted work aside
@@ -836,22 +827,6 @@ public class GitManager {
             }
         }
         return false;
-    }
-
-    public static boolean checkoutCommit(Path projectFolderPath, String commitHash) throws Exception {
-        try (Git git = getGit(projectFolderPath)) {
-            String currentRef = git.getRepository().getFullBranch();
-
-            // Only stash if currently on a branch (not already detached)
-            if (currentRef != null && currentRef.startsWith("refs/heads/")) {
-                String currentBranch = Repository.shortenRefName(currentRef);
-                stashChanges(git, currentBranch);
-            }
-
-            git.checkout().setName(commitHash).call();
-            // No applyStash — detached HEAD has no branch-scoped stash
-            return true;
-        }
     }
 
     private static void stashChanges(Git git, String branchName) throws Exception {
@@ -1328,7 +1303,7 @@ public class GitManager {
      * WITHOUT moving the current branch ref (HEAD stays on the branch). This is the primitive
      * behind "restore config to version X": after this call the index is staged so the caller
      * commits a forward "Restore to …" commit, keeping history linear and the repo on a branch
-     * (unlike {@link #checkoutCommit} which detaches HEAD).
+     * (unlike a commit checkout, which would detach HEAD).
      *
      * Robust to a dirty working tree: tracked files are overwritten to the target content,
      * tracked files that exist at HEAD but not in the target are removed, and untracked

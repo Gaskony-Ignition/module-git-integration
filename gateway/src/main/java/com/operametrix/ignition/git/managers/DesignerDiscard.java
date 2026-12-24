@@ -76,8 +76,9 @@ public final class DesignerDiscard {
         }
         PageUndo.Action last = PageUndo.read(git.getRepository());
         if (last == null || !id.equals(last.id()) || !"discard".equals(last.kind())) {
+            // Two lines: the Designer shows it in a JOptionPane, which does not wrap.
             throw new Refusal("The discard can no longer be undone: something else was done in this repository"
-                    + " since. Its backup is still kept for 7 days.");
+                    + " since.\nIts backup is still kept for 7 days.");
         }
         return PageUndo.undo(git, repo, project, id);
     }

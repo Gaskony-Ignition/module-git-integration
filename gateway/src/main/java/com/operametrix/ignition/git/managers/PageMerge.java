@@ -24,7 +24,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * The Graph tab's conflict view, on one repository: a merge a pull left open (the page's "Pull and
+ * Changes' conflict view, on one repository: a merge a pull left open (the page's "Pull and
  * resolve conflicts…", or a Designer's pull). Lists the conflicting files by resource, reads each
  * one's base, ours and theirs from the index's stages, resolves a file to one side or to text the
  * person wrote, and finishes (the merge commit) or aborts the merge. In Combined every conflict in
