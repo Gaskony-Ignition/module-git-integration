@@ -28,8 +28,29 @@ public final class DesignerDiscard {
      * resource, one inside a folder it names, or one holding a file it names.
      */
     static List<String> items(Git git, RepoLocator.Repo repo, List<String> designerPaths) throws Exception {
+        return pick(git, repo, designerPaths).items();
+    }
+
+    /**
+     * The page's resources, plus the repo-relative files Ignition only rewrote that a path names
+     * ({@code "parent": ""} in {@code project.json}): {@link PageCommit#changes} counts through
+     * {@link IgnitionReformat} and leaves them out, while the Commit panel lists through
+     * {@link GitManager#filterJsonOrderingChanges} and shows them. They are checked out as 4.11's
+     * Discard did, rather than refused while the panel keeps listing them.
+     */
+    private record Picked(List<String> items, List<String> reformatted) {
+    }
+
+    private static Picked pick(Git git, RepoLocator.Repo repo, List<String> designerPaths) throws Exception {
         List<PageCommit.Change> changes = PageCommit.changes(git, repo);
+        List<String> reformatted = new ArrayList<>();
+        for (String f : IgnitionReformat.reformatted(git.getRepository(), ProjectScope.status(git, repo))) {
+            if (repo.contains(f)) {
+                reformatted.add(f);
+            }
+        }
         Set<String> out = new LinkedHashSet<>();
+        Set<String> extra = new LinkedHashSet<>();
         for (String raw : designerPaths == null ? List.<String>of() : designerPaths) {
             String d = SafePaths.repoPath(raw);
             boolean found = false;
@@ -39,11 +60,17 @@ public final class DesignerDiscard {
                     found = true;
                 }
             }
+            for (String f : reformatted) {
+                if (names(d, repo.toProjectPath(f))) {
+                    extra.add(f);
+                    found = true;
+                }
+            }
             if (!found) {
                 throw new IllegalArgumentException("'" + d + "' has no uncommitted change to discard.");
             }
         }
-        return new ArrayList<>(out);
+        return new Picked(new ArrayList<>(out), new ArrayList<>(extra));
     }
 
     private static boolean names(String designerPath, String path) {
@@ -53,7 +80,8 @@ public final class DesignerDiscard {
     /** Discards the Designer's paths after backing them up, and records it for Undo. */
     public static Done discard(Git git, RepoLocator.Repo repo, String project, List<String> designerPaths,
                                String who) throws Exception {
-        PageReset.Result res = PageReset.discard(git, repo, items(git, repo, designerPaths), who);
+        Picked p = pick(git, repo, designerPaths);
+        PageReset.Result res = PageReset.discard(git, repo, p.items(), p.reformatted(), who);
         String id = null;
         try {
             PageUndo.record(git.getRepository(), "discard", project, who, res.before(), res.after(), res.backup(),

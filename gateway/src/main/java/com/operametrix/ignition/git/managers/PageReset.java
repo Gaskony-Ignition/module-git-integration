@@ -177,6 +177,16 @@ public final class PageReset {
      * after saving them to a backup. Answers the repo-relative files put back.
      */
     public static Result discard(Git git, RepoLocator.Repo repo, List<String> items, String who) throws Exception {
+        return discard(git, repo, items, List.of(), who);
+    }
+
+    /**
+     * As {@link #discard(Git, RepoLocator.Repo, List, String)}, also putting back {@code reformatted}:
+     * repo-relative files Ignition only rewrote ({@link IgnitionReformat#reformatted}), which
+     * {@link PageCommit#changes} does not list but the Designer's Commit panel does.
+     */
+    public static Result discard(Git git, RepoLocator.Repo repo, List<String> items, List<String> reformatted,
+                                 String who) throws Exception {
         Repository r = git.getRepository();
         ObjectId head = r.resolve(Constants.HEAD);
         if (head == null) {
@@ -197,6 +207,7 @@ public final class PageReset {
                 files.add(repo.toRepoPath(x));
             }
         }
+        files.addAll(reformatted);
         if (files.isEmpty()) {
             throw new IllegalArgumentException("Tick at least one resource to discard.");
         }

@@ -86,6 +86,29 @@ class DesignerDiscardTest {
     }
 
     @Test
+    void aProjectJsonIgnitionOnlyRewroteIsCheckedOutAsThePanelListsIt() throws Exception {
+        write("projects/A/project.json", "{\"title\":\"A\",\"enabled\":true}");
+        git.add().addFilepattern(".").call();
+        git.commit().setMessage("project.json").setAuthor("t", "t@example.com")
+                .setCommitter("t", "t@example.com").call();
+        // What Ignition writes back on import: the same project, with "parent": "".
+        write("projects/A/project.json", "{\"title\":\"A\",\"enabled\":true,\"parent\":\"\"}");
+        write("projects/A/views/V2/view.json", "{\"w\":9}");
+        // The Commit panel lists it (a plain JSON comparison) though the page counts it as no change.
+        assertThat(a.inProject(GitManager.filterJsonOrderingChanges(git.getRepository(), tmp,
+                git.status().call().getModified()))).contains("project.json");
+
+        DesignerDiscard.Done done = DesignerDiscard.discard(git, a, "A", List.of("project.json"), "alice");
+
+        assertThat(read("projects/A/project.json")).isEqualTo("{\"title\":\"A\",\"enabled\":true}");
+        assertThat(read("projects/A/views/V2/view.json")).as("not named").isEqualTo("{\"w\":9}");
+        assertThat(done.result().changed()).containsExactly("projects/A/project.json");
+        assertThat(git.getRepository().exactRef(done.result().backup())).isNotNull();
+        assertThat(git.status().call().getModified()).doesNotContain("projects/A/project.json");
+        assertThat(done.undoId()).isEqualTo(PageUndo.read(git.getRepository()).id());
+    }
+
+    @Test
     void aPathWithNoChangeIsRefusedAndNothingIsDiscarded() throws Exception {
         write("projects/A/views/V1/view.json", "{\"w\":833}");
 
