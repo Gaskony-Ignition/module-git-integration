@@ -3,7 +3,7 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
-## [4.12.0] - 2026-12-23
+## [4.12.0] - 2026-12-24
 
 ### Changed
 - Merged with 4.11.1: its fixes (the Designer shows the gateway's reason for a refusal, a loose file
@@ -29,8 +29,9 @@ upstream's; everything below is this fork.
   `discardChanges` RPC changed, so a 4.12 Designer needs a 4.12 gateway and the reverse.
 
 ### Added
-- Configure versioning and the Changes tab start with a Set up versioning checklist: initialise,
-  remote, credential, first push, each ticked off as it is done.
+- Configure versioning and the Changes tab start with a Set up versioning checklist: initialize,
+  remote, credential, first push, each ticked off as it is done. On Changes it is one line, the next
+  step and its link; All four steps opens the four over the page.
 - What changed: the diff of an uncommitted resource, in the commit panel.
 - A Pull refused on conflicts shows a Conflicts state with the resources and Resolve conflicts…,
   not only a line in a refusal.
@@ -38,12 +39,30 @@ upstream's; everything below is this fork.
 - docs/GETTING-STARTED.md and docs/EVERYDAY.md, for people new to git.
 - History's Show older commits draws 200 more, up to 500 (Load older commits, from the Gateway
   history tab).
-- SECURITY.md: how to report a security problem.
+- SECURITY.md: report a vulnerability privately through the repository's Security tab (Report a
+  vulnerability); the Issues tab is for reports that are not sensitive.
 - `test/regression/shots.sh` retakes the Versioning page's pictures in docs/images, each inside the
   web check that sets its state up; `test/inventory-check.py` fails when a test the Action inventory
   names is not in the file it names.
 
 ### Fixed
+- At 1366×640 no tab or sub-tab scrolls the page, initialised or not, with the set-up checklist or
+  without it (the review measured Changes at 773 px of 608, Remote, Policy and Runner at 742 and Git
+  ignore at 658). On Changes the checklist is one line; the repository picker shares the Actions,
+  Undo and Stash row; the branch shares the no-remote notice's row; the commit panel's list (and a
+  change's diff) scrolls inside the panel, with the message, Amend, Commit and Discard always at its
+  foot. On History the picker shares the branch line's row. Settings' Remote, Policy and Runner forms
+  and the Git ignore tree are sized to the room under Settings' own tab row, the not-initialised card
+  to the room under the tabs, and the ignored-changes notice and the Conflicts state's detail open
+  over the page. The Conflicts state is one line; its resources scroll in a box of their own.
+- Settings › Git ignore's "?" opens its explanation beside it again, not over the page's title and
+  tabs.
+- A commit picked on History no longer leaves "N uncommitted — Commit…" on Changes, nor History's
+  search its match count. The checklist's Changes › Push link opens the gateway repository.
+- Designer: the Pull popup closes before the pull starts, so it is never open beside the pull's
+  outcome, also titled Pull. Undo's refusal ("can no longer be undone") is on two lines. A tag push
+  refused for an existing tag points at History › Tags (it said Graph › Tags).
+- The checklist's first step reads Initialize versioning, as its button does.
 - The ignored-changes notice ("resources changed by users are ignored by Git ignore") shows on
   Changes and Settings › Git ignore only. Above every tab it pushed Help › Practice past 1366×640.
 - Match remote's dialog said "1 uncommitted change are discarded"; one commit or one change now
@@ -54,7 +73,7 @@ upstream's; everything below is this fork.
 ### Removed
 - The Gateway history tab's grid search: History's search covers it.
 - The Designer's Checkout Commit (History row menu, Commit Detail) and its detached-HEAD result, with
-  the `checkoutCommit` RPC.
+  the `checkoutCommit` RPC, and the gateway's `GitManager.checkoutCommit` it called.
 
 ### Tests
 - The web phase follows the new tabs (1366×640 throughout) and checks what is new: the Set up
@@ -65,22 +84,42 @@ upstream's; everything below is this fork.
   Push rather than Remote sync) and has a row, with a check, for the checklist's Settings › Remote
   link on Changes, Configure versioning's Changes › Push link, What changed's Hide, the notice's tabs
   and Match remote's singular. Every test it names exists (`test/inventory-check.py`).
-- Run on 24/12/2026 in a sandbox, `run.sh --local` with an unsigned build of the final code and the
-  suite's gateway and git-server images built locally. Unit tests twice: 275 gateway and 103
-  Designer, all passed each time. Gateway phases: 194 of 194 twice on the build before the two page
-  fixes (the gateway code is the same) and 194 of 194 twice on the final build. Web phase on the
-  final build: 243 of 243 twice, and 243 of 243 in the shots.sh run that took the pictures. Before
-  the notice fix both web runs failed the Practice fit check (242 of 243). Not run: the Designer
-  phase (no Designer in the sandbox), so the 4.11.1 Designer checks in 4.12's words, Discard's
-  Undo and the labelled Commit-tab buttons await a run on a real Designer; and the scheduled phase.
-  The two Designer pictures (project-browser-badges.png, designer-branch-cleanup.png) were not
-  retaken.
-- Break-checks for the new checks, each seen failing, then restored: the credential step's link
+- After the review (GAS-487): a 1366×640 sweep of every tab and Settings' and Help's own tabs in
+  the web phase, run three times (not initialised; initialised with the set-up line, 12 uncommitted
+  files, Commit on screen, All four steps open; set up, no set-up line). The Conflicts state is
+  measured while it shows, its list in a box of its own. Git ignore's "?" pop-up must open beside
+  its button. Stronger checks: Help's five jobs each clicked; Restore must make a new commit; the
+  checklist's credential tick seen before the first push; `test/inventory-check.py` counts only
+  check names. designer.js follows the 4.12 Designer (the Pull popup told apart from the pull's
+  outcome, Undo required after Discard, Discard with Reset and undo off asserted disabled) and was
+  not run: there is no Designer here.
+- Release run of the commit released, 24/12/2026, in a sandbox: `run.sh --local` on
+  `inductiveautomation/ignition:8.3.10` (the suite's gateway image built from it with git, and its
+  git-server image, built locally), each run on a fresh gateway, with an unsigned build of the final
+  code. Unit tests twice: 275 gateway and 103 Designer, all passed each time. Gateway phases (sep1 …
+  sync): 194 of 194 twice. Web phase: 247 of 247 twice, one of them the shots.sh run that took the
+  pictures. Not run: the Designer phase (no Designer in the sandbox; the lead runs it, `run.sh
+  <name> --rig oci --only designer`) and the scheduled phase. Every Versioning page picture in
+  README.md and docs/ was retaken by that shots.sh run; the two Designer pictures
+  (project-browser-badges.png, designer-branch-cleanup.png) need a real Designer and were not.
+- Break-checks after the review, each seen failing, then restored: the 4.12.0 page as reviewed
+  (0e7d9db's bundle, `WEB_BUNDLE`): the not-initialised sweep failed (six tabs scrolled,
+  Initialize versioning at y=720–760) and the set-up sweep failed (Remote, Policy, Runner and Git
+  ignore scrolled, Commit at y=800–832); the Conflicts state scrolled History on the build before its
+  one-line form; one bundle with four breaks (no `span.gitcfg-help` rule, Help's Undo job opening
+  History, the Conflicts list unbounded, the credential never ticked) failed the "?" check, the
+  five-jobs check, the Conflicts check and the checklist check (5 failed: the set-up sweep too, the
+  checklist never going); a test named only in a comment
+  (`test/inventory-check.py` failed); the Combined refusal taken out of checkoutBranch
+  (CombinedSafetyTest failed 2 of 5).
+- Break-checks before the review, for the checks then new, each seen failing, then restored: the credential step's link
   sent to Logs; Configure versioning's Changes › Push link leaving the drawer open; What changed
   without Hide (one broken bundle, `WEB_BUNDLE`, 3 checks failed); the notice back on every tab
   (its check and the Practice fit check failed); "are" for one change (its check failed); a renamed
   web check and a missing test file (`test/inventory-check.py` failed); RpcReasons not unwrapping
   (RpcReasonsTest failed).
+- An earlier run on 24/12/2026 of 0e7d9db (before the review): gateway phases 194 of 194 twice, web
+  phase 243 of 243 twice.
 - Earlier run, docker.sh on 23/12/2026 before the merge with 4.11.1: gateway phases 194 of 194, web
   phase 241 of 241.
 - Break-checks, all built into one module and run together, each seen failing (41 checks failed),

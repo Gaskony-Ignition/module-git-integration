@@ -22,13 +22,14 @@ Everything on the gateway side is on **Platform → System → Versioning**.
 
 ## Set up versioning: the checklist
 
-Once versioning is initialised, the **Changes** tab and the **Configure versioning** drawer (top
-right of the page) start with a **Set up versioning** card of four steps. Each step ticks itself
-off when the gateway reports it done, and the card goes away when all four are done. Before
-initialising, the card shows on Changes above the **Initialize versioning** button. Do the steps
-in order.
+The **Changes** tab starts with a one-line **Set up versioning** checklist: how many of its four
+steps are done, the next step and a link to where it is done. **All four steps** opens the whole
+list over the page. The **Configure versioning** drawer (top right of the page) shows the four
+steps in full. Each step ticks itself off when the gateway reports it done, and the checklist goes
+away when all four are done. Before initialising, it shows on Changes above the **Initialize
+versioning** button. Do the steps in order.
 
-### 1. Initialise versioning
+### 1. Initialize versioning
 
 Open **Versioning**. The page says *Config versioning is not initialized*. Press **Initialize
 versioning**. The gateway creates the gateway repository in its data directory and commits its
@@ -49,7 +50,7 @@ The remote is where the gateway's commits go to be shared and kept safe.
 
 1. Create an empty repository on your git host (GitHub, GitLab or your own server). Copy its
    address: an `https://…` or an SSH (`ssh://…` or `git@…`) address.
-2. Open **Settings › Remote** (the card's **Settings › Remote** link goes there).
+2. Open **Settings › Remote** (the checklist's **Settings › Remote** link goes there).
 3. Paste the address into **Repository URL**.
 4. In **Branch**, type the branch to push to. Left blank, it is `main`.
 
@@ -86,7 +87,7 @@ Open **Changes**. Its toolbar has **Fetch**, **Pull**, **Match remote…** and *
 the git command that does the same. Confirm with **Push**.
 
 The step ticks off when the last push worked, or when the remote already has every commit the
-gateway has. The card then goes away.
+gateway has. The checklist then goes away.
 
 From now on the gateway commits its own configuration by itself, a few seconds after each change
 (**Settings › Policy**, *Auto-commit after*). The page header shows how far it is from the remote:

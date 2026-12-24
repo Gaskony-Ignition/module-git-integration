@@ -94,7 +94,7 @@ leave `projects/` alone. A runner release and a deleted project are each
 committed for that project's folder only. An open Designer follows a layout or
 branch switch within ten seconds, without reopening.
 
-![Configure versioning: delivery, then the layout switch](images/versioning-layout.png)
+![Configure versioning, Layout tab: Separate, with Switch to Combined…](images/versioning-layout.png)
 
 To switch: **Versioning → Configure versioning → Layout**. It is
 refused, with nothing changed, while any project has uncommitted work.

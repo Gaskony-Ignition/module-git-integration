@@ -34,17 +34,20 @@ carries the state of what is inside it.
 The gateway's **Platform → System → Versioning** page has five tabs: **Changes**, **History**,
 **Projects**, **Settings** (Remote, Credentials, Policy, Runner, Git ignore) and **Logs**, with
 **Help** at the end. The header shows how the gateway repository stands against its remote and
-holds **Configure versioning**, which starts with a **Set up versioning** checklist (initialise,
-remote, credential, first push) until all four are done.
+holds **Configure versioning**, which starts with a **Set up versioning** checklist (initialize,
+remote, credential, first push) until all four are done. Changes shows the checklist as one line:
+how many steps are done, the next one and its link, with **All four steps** for the rest.
 
 ![The header and the Changes toolbar: Fetch, Pull, Match remote… and Push](docs/images/versioning-sync.png)
 
-**Changes** lists the uncommitted resources of the repository picked at the top (the gateway
+**Changes** lists the uncommitted resources of the repository picked at its top (the gateway
 repository or a versioned project). **What changed** shows a resource's change line by line; tick
 resources, write a message and **Commit**, amend the last commit, or **Discard** (kept in a backup
-for 7 days; **Undo** puts it back). Fetch, Pull, Match remote… and Push are on its toolbar.
+for 7 days; **Undo** puts it back). The list scrolls inside the commit panel, so the message and
+Commit stay on screen however many resources changed. Fetch, Pull, Match remote… and Push are on
+its toolbar.
 
-![Changes: an uncommitted resource's change, line by line, above the commit panel](docs/images/versioning-changes.png)
+![Changes: an uncommitted resource's change, line by line, in the commit panel above the message and Commit](docs/images/versioning-changes.png)
 
 **History** draws the same repository's commits, with branches, tags and stashes in a sidebar;
 each branch has a **Switch** button. Click a commit for its resources and diffs; right-click it to
