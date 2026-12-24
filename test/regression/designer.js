@@ -13,8 +13,7 @@
 // gateway. DESIGNER_DRIVE=<skill tool dir> picks the login.sh to use.
 // The container on another Docker engine (this machine too loaded for the UI's timings):
 // DESIGNER_DOCKER_HOST=ssh://win-host sends every container command there, and
-// DESIGNER_FORWARD_ADDR=<this machine's address as that host sees it> is where an oci rig's
-// gateway is forwarded for it.
+// DESIGNER_FORWARD_SSH=win-host forwards an oci rig's gateway onto that host for it.
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -203,13 +202,19 @@ module.exports = (h) => {
   function designerUrl() {
     // A win rig slot is on SERVER-PC's own address, which the Designer container reaches as this machine does.
     if (!/^(127\.|localhost)/.test(new URL(GW).hostname) && reachable(GW)) return GW;
-    const host = E.DESIGNER_FORWARD_ADDR || containerGateway();
+    const host = E.DESIGNER_FORWARD_SSH ? 'host.docker.internal' : containerGateway();
     const url = `http://${host}:${gwPort}`;
     if (!E.LOCAL && !reachable(url)) {
       // A rig slot is forwarded to this machine's loopback only; add a forward on the container's
-      // bridge through the same ssh master `rig up` opened.
-      spawnSync('ssh', ['-S', path.join(process.env.HOME, '.cache/rig', `${E.RIG_NAME}.sock`), '-O', 'forward',
-        '-L', `${host}:${gwPort}:127.0.0.1:${gwPort}`, 'rig'], { encoding: 'utf8' });
+      // bridge through the same ssh master `rig up` opened. A container on another engine cannot
+      // reach this machine (Docker Desktop's VM has no route to it), so the forward goes the other
+      // way, onto that host's loopback, which its containers reach as host.docker.internal; it
+      // rides the ssh master DESIGNER_DOCKER_HOST's commands already opened.
+      const fwd = E.DESIGNER_FORWARD_SSH
+        ? ['-O', 'forward', '-R', `${gwPort}:127.0.0.1:${gwPort}`, E.DESIGNER_FORWARD_SSH]
+        : ['-S', path.join(process.env.HOME, '.cache/rig', `${E.RIG_NAME}.sock`), '-O', 'forward',
+          '-L', `${host}:${gwPort}:127.0.0.1:${gwPort}`, 'rig'];
+      spawnSync('ssh', fwd, { encoding: 'utf8' });
     }
     if (!reachable(url)) throw new Error(`the Designer container cannot reach ${url}`);
     return url;
