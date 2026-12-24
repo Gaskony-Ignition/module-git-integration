@@ -730,6 +730,36 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(passed, detail);
     });
 
+    // Review 4.12 r2 finding 1: the panel lists project.json after Ignition's "parent": "" rewrite
+    // (a plain JSON comparison), so its Discard Changes must check it out, not refuse it.
+    await dz('Commit panel › Discard Changes on a project.json Ignition only rewrote (parent added) checks it out', async () => {
+      const head = headOf(PL);
+      const committed = JSON.parse(gq(PL, 'show HEAD:project.json') || '{}');
+      delete committed.parent;
+      writeFile(PL, 'project.json', JSON.stringify(committed, null, 2) + '\n');
+      gq(PL, 'add project.json');
+      gq(PL, 'commit -qm "dz project.json without parent" -- project.json');
+      writeFile(PL, 'project.json', JSON.stringify({ ...committed, parent: '' }, null, 2));
+      await dockTab('Commit');
+      await press(MAIN(), '', { cls: '^JButton ', tip: '^Refresh$' });
+      const r = await waitFor(() => changeRow(/project\.json/), 20000, 'project.json row').catch(() => null);
+      let said = '';
+      if (r) {
+        await rowMenu(mainTitle, colX(changesTable(), 'Resource'), r.y, 'Discard Changes');
+        await answer('Discard Changes', 'Yes');
+        await waitWin('^Discard Changes$', 15000).catch(() => null);
+        said = hasWin('^Discard Changes$') ? texts('^Discard Changes$').join(' ') : '';
+        await answer('Discard Changes', 'OK');
+      }
+      // Ignition may write "parent" back on the import that follows; the discard itself must succeed.
+      const passed = !!r && /Discarded 1 resource\(s\)/.test(said) && !/Failed to discard/.test(said);
+      const detail = `listed=${!!r} said=${said} status=${gq(PL, 'status --porcelain -- project.json')}`;
+      // Put back as the checks after this expect it: HEAD as it was, project.json as committed there.
+      g(PL, `reset -q ${head}`);
+      g(PL, 'checkout -q -- project.json');
+      return pass(passed, detail);
+    });
+
     await dz('Commit panel › Discard Changes is off with Reset and undo off in the Git policy, saying why, and changes nothing', async () => {
       writeFile(PL, CODE, fileOf(PL, CODE) + '\n# dz-policy\n');
       const pol = await api('POST', '/policy', { resetUndo: false });
