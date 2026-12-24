@@ -20,8 +20,9 @@ upstream's; everything below is this fork.
   gateway still has the pre-8.3 internal database store, which 2027 does not (it failed the module's
   start-up there).
 - On Ignition 2027, audit rows are written, credentials and records saved from the Versioning page are
-  found again under their owner, a replace reads the project properties' identity provider, and the tag
-  snapshot reads the tag configuration. Each used an 8.3 API that 2027 removed or renamed; 8.3 is unchanged.
+  found again under their owner, and a replace reads the project properties' identity provider. Each used
+  an 8.3 API that 2027 removed or changed; 8.3 is unchanged. The Designer's tag snapshot calls 2027's form
+  of the tag configuration read as well, but has not been run on 2027.
 
 ## [4.11.1] - 2026-12-23
 
