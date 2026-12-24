@@ -11,6 +11,10 @@
 // Run alone on a fresh gateway: run.sh <rig-name> --only designer (any rig; --local only when every rig is full). Needs the designer-drive
 // container (ignition-designer-web) up, with a Designer runtime already cached from any 8.3.10
 // gateway. DESIGNER_DRIVE=<skill tool dir> picks the login.sh to use.
+// The container on another Docker engine (this machine too loaded for the UI's timings):
+// DESIGNER_DOCKER_HOST=ssh://win-host sends every container command there, and
+// DESIGNER_FORWARD_ADDR=<this machine's address as that host sees it> is where an oci rig's
+// gateway is forwarded for it.
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -23,10 +27,11 @@ module.exports = (h) => {
   const PROBE_PORT = 47999;
   const RUN = E.DZ_RUN || Date.now().toString(36).slice(-5);
   const P = (base) => `Dz${base}_${RUN}`;
+  const DENV = E.DESIGNER_DOCKER_HOST ? { ...process.env, DOCKER_HOST: E.DESIGNER_DOCKER_HOST } : process.env;
 
   // ── the container and X ────────────────────────────────────────────────────────────────────
   function dk(args, input) {
-    const r = spawnSync('docker', args, { input, encoding: 'utf8', maxBuffer: 64 << 20 });
+    const r = spawnSync('docker', args, { input, encoding: 'utf8', maxBuffer: 64 << 20, env: DENV });
     if (r.status !== 0) throw new Error(`docker ${args.slice(0, 4).join(' ')}: ${(r.stderr || r.stdout || '').slice(0, 300)}`);
     return (r.stdout || '').trim();
   }
@@ -70,7 +75,7 @@ module.exports = (h) => {
   const type = (text) => xdo('type', '--delay', '30', '--', text);
   // A password or key reaches xdotool on stdin, never in argv (a key's newlines type as Return).
   const typeSecret = (text) => dk(['exec', '-i', ...xenv(), C, 'xdotool', 'type', '--delay', '20', '--file', '-'], text);
-  const wm = (...args) => spawnSync('docker', ['exec', ...xenv(), C, 'wmctrl', ...args], { encoding: 'utf8' });
+  const wm = (...args) => spawnSync('docker', ['exec', ...xenv(), C, 'wmctrl', ...args], { encoding: 'utf8', env: DENV });
   // Raise a window by its exact title before clicking in it, so a click never lands on another.
   const activate = (title) => { if (title) wm('-F', '-a', title); };
   const closeWin = (title) => wm('-F', '-c', title);
@@ -193,12 +198,12 @@ module.exports = (h) => {
     return Object.values(j)[0].Gateway;
   }
   function reachable(url) {
-    return spawnSync('docker', ['exec', C, 'curl', '-s', '-m6', url + '/StatusPing'], { encoding: 'utf8' }).stdout.includes('RUNNING');
+    return spawnSync('docker', ['exec', C, 'curl', '-s', '-m6', url + '/StatusPing'], { encoding: 'utf8', env: DENV }).stdout.includes('RUNNING');
   }
   function designerUrl() {
     // A win rig slot is on SERVER-PC's own address, which the Designer container reaches as this machine does.
     if (!/^(127\.|localhost)/.test(new URL(GW).hostname) && reachable(GW)) return GW;
-    const host = containerGateway();
+    const host = E.DESIGNER_FORWARD_ADDR || containerGateway();
     const url = `http://${host}:${gwPort}`;
     if (!E.LOCAL && !reachable(url)) {
       // A rig slot is forwarded to this machine's loopback only; add a forward on the container's
@@ -277,7 +282,7 @@ module.exports = (h) => {
     gwForDesigner = gwForDesigner || designerUrl();
     await launch();
     const r = spawnSync('bash', [path.join(TOOL, 'login.sh'), 'gateway-under-test'],
-      { env: { ...process.env, DESIGNER_CONFIG: loginFiles(), DESIGNER_CONTAINER: C }, encoding: 'utf8', timeout: 300000 });
+      { env: { ...DENV, DESIGNER_CONFIG: loginFiles(), DESIGNER_CONTAINER: C }, encoding: 'utf8', timeout: 300000 });
     if (r.status !== 0) throw new Error('login.sh: ' + (r.stderr || r.stdout).slice(0, 300));
     await waitWin('Open/Create Project', 60000);
     await pickProject(name);

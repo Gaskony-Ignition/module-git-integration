@@ -104,7 +104,12 @@ Three phases run only with `--only`:
 - `designer` logs the real Designer (the `ignition:designer-drive` container) into the gateway
   and drives every popup and panel, reading the outcome on the gateway. A Java probe
   (`designer-probe/Probe.java`) reads the Swing tree. `DESIGNER_DRIVE` points at another
-  designer-drive tool folder.
+  designer-drive tool folder. The release run keeps the container on SERVER-PC's Docker
+  (`DESIGNER_DOCKER_HOST=ssh://win-host`, `DESIGNER_FORWARD_ADDR=192.168.153.128`, this VM's address
+  there, where the oci rig's gateway is forwarded for it): on this VM other sessions' load timed out
+  UI checks. The container (`ignition-designer-web:8.3.6`, volume `ign-designer-home` holding a
+  cached 8.3.10 Designer runtime) is started there before the run and removed after. Without the two
+  variables it is the local container.
 
 ## Action inventory
 
@@ -671,7 +676,7 @@ Three phases run only with `--only`:
 | regression | `test/regression/run.sh gitreg --rig oci` |
 | web | `test/regression/run.sh gitweb --rig oci --only web` |
 | scheduled | `test/regression/run.sh gitsched --rig oci --only scheduled` |
-| designer | `test/regression/run.sh gitdes --rig oci --only designer` |
+| designer | `DESIGNER_DOCKER_HOST=ssh://win-host DESIGNER_FORWARD_ADDR=192.168.153.128 test/regression/run.sh gitdes --rig oci --only designer` |
 
 These are the release run: from the repository root, on a clean tree, with the signed
 `build/GitIntegration-<version>.modl` that the release builds. On a rig `run.sh` installs only a signed
