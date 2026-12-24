@@ -41,9 +41,10 @@ module.exports = (h) => {
   const xdo = (...args) => dk(['exec', ...xenv(), C, 'xdotool', ...args.map(String)]);
   const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   // Before every mouse press: nothing in front of the point that would take it instead. A click
-  // sent while a progress dialog is up, while a modal it does not land in is showing, or into a
-  // window that does not have the focus yet (a dialog just closed) is swallowed or hits the wrong
-  // thing. Waits on what the probe reports; throws, naming what was in the way, if it never clears.
+  // sent while a progress dialog is up, or while a modal it does not land in is showing, is
+  // swallowed or hits the wrong thing. Waits on what the probe reports; throws, naming what was in
+  // the way, if it never clears. (Focus is left to the callers' activate: raising the window
+  // under the point from here put the main frame over a non-modal dialog being clicked.)
   function clickReady(x, y) {
     const end = Date.now() + 30000;
     let why = '';
@@ -54,13 +55,8 @@ module.exports = (h) => {
         const inside = (w) => x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h;
         const busy = ws.find((w) => /InitProgressDialog/.test(w.cls));
         const modals = ws.filter((w) => w.modal);
-        // The smallest window under the point is the one drawn on top of it.
-        const under = ws.filter(inside).sort((a, b) => a.w * a.h - b.w * b.h)[0];
-        const popup = under && !under.title && !/FloatingContainer/.test(under.cls);
         if (busy) why = `progress dialog ${busy.cls}`;
         else if (modals.length && !modals.some(inside)) why = `modal ${modals.map((w) => w.title).join(',')} in front`;
-        else if (!under) why = 'no window under the point';
-        else if (!popup && !under.focused) { why = `${under.title} not focused`; activate(under.title); }
         else return;
       }
       nap(200);
