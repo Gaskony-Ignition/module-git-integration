@@ -370,6 +370,23 @@ module.exports = (h) => {
   const historyTable = () => tableWith(MAIN(), 'Message|Author|Refs');
   const changeRow = (re) => { const t = changesTable(); return t && t.rows.find((r) => re.test(cell(t, r, 'Resource'))); };
   const historyRow = (re) => { const t = historyTable(); return t && t.rows.find((r) => re.test(cell(t, r, 'Message'))); };
+  // The probe lists every row, scrolled out of sight or not. A click at the y of a row below the
+  // viewport lands on what is drawn there, the dock's tab strip, where a double-click floats the
+  // Project Browser and History is no longer shown. The table is wheeled until the row is in view.
+  async function historyRowInView(re) {
+    await waitFor(() => historyRow(re), 10000, `history row ${re}`);
+    for (let i = 0; i < 60; i++) {
+      const t = historyTable();
+      const r = t && t.rows.find((x) => re.test(cell(t, x, 'Message')));
+      if (!r) throw new Error(`history row ${re} gone`);
+      const top = t.visY + 8, bottom = t.visY + t.visH - 8;
+      if (r.y >= top && r.y <= bottom) return { t, r };
+      activate(mainTitle);
+      xdo('mousemove', t.visX + Math.round(t.visW / 2), t.visY + Math.round(t.visH / 2), 'click', r.y > bottom ? '5' : '4');
+      await sleep(200);
+    }
+    throw new Error(`history row ${re} never scrolled into view`);
+  }
   async function messageArea() {
     const amend = await comp(MAIN(), 'JCheckBox', '^Amend last commit$');
     const areas = find(MAIN(), '^JTextArea ').filter((a) => a.showing && a.y < amend.y && a.x <= amend.x + 20 && a.x + a.w >= amend.x);
@@ -770,8 +787,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
 
     const openDetail = async (re) => {
       await dockTab('History');
-      const t = historyTable();
-      const r = await waitFor(() => historyRow(re), 10000, `history row ${re}`);
+      const { t, r } = await historyRowInView(re);
       activate(mainTitle);
       dblclick(colX(t, 'Message'), r.y);
       return waitWin('^Commit: ');
@@ -836,9 +852,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       gq(PL, 'add dz-x.txt');
       gq(PL, 'commit -qm "dz add x"');
       await historyRefresh();
-      const r = await waitFor(() => historyRow(/^dz add x/), 10000, 'row');
+      const { t, r } = await historyRowInView(/^dz add x/);
       const before = headOf(PL);
-      await rowMenu(mainTitle, colX(historyTable(), 'Message'), r.y, 'Revert Commit');
+      await rowMenu(mainTitle, colX(t, 'Message'), r.y, 'Revert Commit');
       await answer('Revert Commit', 'Yes');
       const after = await until(async () => (headOf(PL) !== before ? headOf(PL) : null), 30000, 1000);
       const shown = await revertShown();
@@ -848,8 +864,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     await dz('History row menu › Checkout Commit detaches the repository at that commit', async () => {
       await historyRefresh();
       const initial = gq(PL, 'rev-list --max-parents=0 HEAD');
-      const r = await waitFor(() => historyRow(/^Initial commit/), 10000, 'row');
-      await rowMenu(mainTitle, colX(historyTable(), 'Message'), r.y, 'Checkout Commit');
+      const { t, r } = await historyRowInView(/^Initial commit/);
+      await rowMenu(mainTitle, colX(t, 'Message'), r.y, 'Checkout Commit');
       await answer('Checkout Commit', 'Yes');
       const done = await until(async () => (headOf(PL) === initial ? true : null), 30000, 1000);
       const detached = branchOf(PL) === 'HEAD';
