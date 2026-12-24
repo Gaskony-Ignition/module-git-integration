@@ -34,3 +34,11 @@ the same one.
    "alice")` throws "has no uncommitted change to discard". Passed (both assertions held) on 3dde7b2.
    Fix by listing through the same `IgnitionReformat` filter, or by skipping (not refusing) a path
    that is only reformatted; add the case to `DesignerDiscardTest` and the designer phase.
+
+## Runs (draft)
+
+- `./gradlew build test -Punsigned` (JDK 17, Maven Central mirror via an uncommitted
+  `~/.gradle/init.d` script): BUILD SUCCESSFUL, 378 tests, 0 failures (gateway and headless Designer
+  units).
+- `test/regression/docker.sh --only web --modl <that build>` on a throwaway
+  `inductiveautomation/ignition:8.3.10` gateway: **248 passed, 0 failed**.
