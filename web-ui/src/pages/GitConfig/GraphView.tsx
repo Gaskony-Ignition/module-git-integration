@@ -1047,12 +1047,24 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
   const [view, setView] = React.useState<"graph" | "flow">("graph");
   usePaletteKey(openPalette);
 
-  if (isFetching && !g) return <Loading isLoading={true} />;
+  // The picker stays while a graph loads or after one fails, so another repository can be picked.
+  if (isFetching && !g) {
+    return (
+      <>
+        {picker}
+        <Loading isLoading={true} />
+      </>
+    );
+  }
   if (!g) {
     return (
-      <p className="gitcfg-empty">
-        {(error as any)?.data?.error || "No branch graph for this repository."}
-      </p>
+      <>
+        {picker}
+        <p className="gitcfg-empty">
+          {(error as any)?.data?.error ||
+            "No branch graph for this repository."}
+        </p>
+      </>
     );
   }
 
