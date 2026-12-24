@@ -18,48 +18,74 @@ const IgnoredChangesNotice = () => {
   const [ack, { isLoading }] = useAckIgnoredChangesMutation();
   const toasts = useToastNotifications();
   const openTab = useOpenTab();
+  // The list opens over the page (the tabs under it included), so it closes on its link, on a
+  // click anywhere else and on Escape: left open across a tab switch it covered the tabs.
+  const ref = React.useRef<HTMLDetailsElement>(null);
+  const close = () => {
+    if (ref.current) ref.current.open = false;
+  };
+  React.useEffect(() => {
+    const away = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) close();
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, []);
   if (!data || data.count === 0) {
     return null;
   }
   return (
-    <details className="gitcfg-ignored-notice">
+    <details className="gitcfg-ignored-notice" ref={ref}>
       <summary>
         {data.count} resource{data.count === 1 ? "" : "s"} changed by users{" "}
         {data.count === 1 ? "is" : "are"} ignored by Git ignore and will not
         reach the remote
       </summary>
-      <ul>
-        {data.items.map((i) => (
-          <li key={i.resource}>
-            <span className="gitcfg-mono">{i.resource}</span> · {i.actor} ·{" "}
-            {i.time}
-          </li>
-        ))}
-        {data.count > data.items.length ? (
-          <li>… and {data.count - data.items.length} more</li>
-        ) : null}
-      </ul>
-      <p className="gitcfg-hint">
-        Tick them on under{" "}
-        <button
-          type="button"
-          className="gitcfg-linkbtn"
-          onClick={() => openTab("excluded")}
+      {/* Opens over the page, not in it, so the tab under it keeps its room at 1366x640. */}
+      <div className="gitcfg-ignored-pop">
+        <ul>
+          {data.items.map((i) => (
+            <li key={i.resource}>
+              <span className="gitcfg-mono">{i.resource}</span> · {i.actor} ·{" "}
+              {i.time}
+            </li>
+          ))}
+          {data.count > data.items.length ? (
+            <li>… and {data.count - data.items.length} more</li>
+          ) : null}
+        </ul>
+        <p className="gitcfg-hint">
+          Tick them on under{" "}
+          <button
+            type="button"
+            className="gitcfg-linkbtn"
+            onClick={() => {
+              close();
+              openTab("excluded");
+            }}
+          >
+            Git ignore
+          </button>{" "}
+          to version them, or dismiss this if they are meant to stay on this
+          gateway. It comes back when one of them is changed again.
+        </p>
+        <Button
+          colorClass="secondary"
+          disabled={isLoading}
+          onClick={() =>
+            ack().unwrap().catch(errorToast(toasts, "Could not dismiss"))
+          }
         >
-          Git ignore
-        </button>{" "}
-        to version them, or dismiss this if they are meant to stay on this
-        gateway. It comes back when one of them is changed again.
-      </p>
-      <Button
-        colorClass="secondary"
-        disabled={isLoading}
-        onClick={() =>
-          ack().unwrap().catch(errorToast(toasts, "Could not dismiss"))
-        }
-      >
-        Dismiss
-      </Button>
+          Dismiss
+        </Button>
+      </div>
     </details>
   );
 };

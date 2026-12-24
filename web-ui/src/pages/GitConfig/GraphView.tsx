@@ -47,11 +47,13 @@ import {
   usePullConfigMutation,
 } from "./GitConfig.service";
 import CommitPanel, { ShortList } from "./CommitPanel";
+import { useFillHeight } from "./fillHeight";
+import { useDismiss } from "./dismiss";
 import { ConflictsPanel, ConflictView } from "./ConflictPanel";
 import { useConfigRemoteActions } from "./ConfigRemoteActions";
 import { HelpButton, SelectInput, TextInput } from "./fields";
 import CommitResources from "./CommitResources";
-import { useOpenTab } from "./tabs";
+import { CONFIG_REPO, useOpenTab } from "./tabs";
 import { selectValue } from "./selectValue";
 import { errorMessage, errorToast } from "./errors";
 import ConfigDrawer from "./ConfigDrawer";
@@ -158,6 +160,8 @@ interface Props {
   project?: string;
   config?: boolean;
   mode?: Mode;
+  // The repository picker, which Changes puts in its tools row.
+  picker?: React.ReactNode;
 }
 
 // Says so when the checked-out branch is one the host protects: nothing to set, the gateway asks.
@@ -175,76 +179,6 @@ const ProtectedBranches = () => {
       until you switch to another branch.
     </span>
   );
-};
-
-// The height left in the page's scrolling area (the gateway shell's main section) once everything
-// above this element (the tools row, a refusal) and below it (the page's padding) is laid out, so
-// that area never scrolls; the panes scroll inside.
-const useFillHeight = (ref: React.RefObject<HTMLElement>) => {
-  const [h, setH] = React.useState<number>(0);
-  React.useLayoutEffect(() => {
-    const measure = () => {
-      const el = ref.current;
-      if (!el) return;
-      let box: HTMLElement | null = el.parentElement;
-      while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) {
-        box = box.parentElement;
-      }
-      const r = el.getBoundingClientRect();
-      if (!box) {
-        setH(Math.max(160, Math.floor(window.innerHeight - r.top - 24)));
-        return;
-      }
-      const b = box.getBoundingClientRect();
-      const top = r.top - b.top + box.scrollTop;
-      // The gateway's shell stretches its outlet to the main section's height, so the box's
-      // scrollHeight counts empty space as if it were below this element, and the first height
-      // measured would stay. Below is what the page lays out under it, the padding round it down
-      // to the box, and what the shell puts after it in a column (the trial banner).
-      let page: HTMLElement | null = null;
-      for (
-        let e: HTMLElement | null = el;
-        e && e !== box;
-        e = e.parentElement
-      ) {
-        if (e.classList.contains("gitcfg")) page = e;
-      }
-      let below = box.scrollHeight - (top + r.height);
-      if (page) {
-        below =
-          page.getBoundingClientRect().bottom -
-          r.bottom +
-          parseFloat(getComputedStyle(page).marginBottom);
-        for (
-          let e: HTMLElement | null = page;
-          e && e !== box;
-          e = e.parentElement
-        ) {
-          const parent = e.parentElement;
-          if (!parent) break;
-          const pcs = getComputedStyle(parent);
-          below +=
-            parseFloat(pcs.paddingBottom) + parseFloat(pcs.borderBottomWidth);
-          if (/flex/.test(pcs.display) && pcs.flexDirection.startsWith("row")) {
-            continue;
-          }
-          for (let s = e.nextElementSibling; s; s = s.nextElementSibling) {
-            const cs = getComputedStyle(s);
-            if (cs.position === "absolute" || cs.position === "fixed") continue;
-            below +=
-              s.getBoundingClientRect().height +
-              parseFloat(cs.marginTop) +
-              parseFloat(cs.marginBottom);
-          }
-        }
-      }
-      setH(Math.max(160, Math.floor(box.clientHeight - top - below)));
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  });
-  return h;
 };
 
 const SEARCH_FIELDS: { label: string; value: SearchField }[] = [
@@ -976,7 +910,7 @@ const StashButtons = ({
 
 // One repository's commit graph with search, its branches, tags and stashes beside it, and the
 // commit picked. The lanes come from the gateway, so this only draws.
-const RepoGraph = ({ project, config, mode = "history" }: Props) => {
+const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
   // History draws the latest 200 commits; Show older commits adds 200 at a time, up to the
   // gateway's 500 (the Gateway history tab's Load older commits, folded in here in 4.12.0).
   const [limit, setLimit] = React.useState(200);
@@ -1026,6 +960,11 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
     files: string[];
     resolve?: boolean;
   } | null>(null);
+  // The Conflicts state's detail (which resources, what to do), opened over the page.
+  const [conflictsOpen, setConflictsOpen] = React.useState(false);
+  const conflictsRef = React.useRef<HTMLElement>(null);
+  const shutConflicts = React.useCallback(() => setConflictsOpen(false), []);
+  useDismiss(conflictsRef, conflictsOpen, shutConflicts);
   const onPullConflict = (message: string, files: string[]) =>
     setRefusal({ message, files, resolve: true });
   const [confirmResolve, setConfirmResolve] = React.useState(false);
@@ -1594,12 +1533,104 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
       run: () => setTarget(r.name),
     })),
   ];
+  // The branch line: on Changes under the tools row, on History beside the repository picker.
+  const headP =
+    hasRemote || g.filtered ? (
+      <p className="gitcfg-branches-head">
+        {hasRemote ? headline(g, project) : null}
+        {g.filtered ? (
+          <span className="gitcfg-hint">
+            {" "}
+            Commits that leave {project} alone are dimmed; they are the
+            gateway&apos;s history.
+          </span>
+        ) : null}
+      </p>
+    ) : null;
+  // Actions, Undo, Stash and Pop. On Changes the repository picker leads it, at the top: one row
+  // for what the two took apart, so the commit panel keeps the room at 1366x640.
+  const toolsRow = (
+    <div className="gitcfg-graph-search">
+      {mode === "changes" ? picker : null}
+      {mode === "history" ? (
+        <>
+          <TextInput
+            label="Search commits"
+            placeholder="Text to find"
+            value={typed}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+              setTyped(e.target.value)
+            }
+          />
+          <SelectInput
+            label="Search in"
+            value={field}
+            values={SEARCH_FIELDS}
+            onChange={(e: unknown) =>
+              setField((selectValue(e) as SearchField) || "message")
+            }
+          />
+        </>
+      ) : null}
+      <span className="gitcfg-palette-open">
+        <button
+          type="button"
+          className="gitcfg-linkbtn"
+          title="Every action on this tab, found by typing. Ctrl K opens it too."
+          onClick={openPalette}
+        >
+          Actions (Ctrl K)
+        </button>
+      </span>
+      <UndoButton
+        repo={{ project, config }}
+        onRefused={(message) => setRefusal({ message, files: [] })}
+      />
+      <StashButtons
+        repo={{ project, config }}
+        stashes={stashes}
+        changeCount={changeCount}
+        files={(uncommitted?.changes ?? []).reduce<string[]>(
+          (all, c) => all.concat(c.files),
+          [],
+        )}
+        onRefused={(message) =>
+          setRefusal(message ? { message, files: [] } : null)
+        }
+      />
+      {mode === "history" && changeCount > 0 && selected ? (
+        <Button colorClass="secondary" onClick={() => setSelected(null)}>
+          {`${changeCount} uncommitted — Commit…`}
+        </Button>
+      ) : null}
+      {mode === "history" && query ? (
+        <span className="gitcfg-hint" role="status">
+          {searching
+            ? "Searching…"
+            : `${shown} of ${g.commits.length} shown commits match`}
+        </span>
+      ) : null}
+    </div>
+  );
   return (
     <GitCommandLog.Provider value={setLast}>
       <div className="gitcfg-branches" ref={rootRef}>
+        {mode === "changes" ? (
+          toolsRow
+        ) : (
+          <div className="gitcfg-graph-headrow">
+            {picker}
+            {headP}
+          </div>
+        )}
+        {/* With no remote, the branch and the notice share one row: at 1366x640 the two rows they
+            took pushed the commit panel below the fold. */}
         {!hasRemote ? (
           <div className="gitcfg-no-remote">
             <p>
+              <span className="gitcfg-branches-head">
+                {headline(g, project)}
+              </span>{" "}
               No remote is set, so there are no remote branches here, and
               nothing to pull or push.
             </p>
@@ -1616,16 +1647,7 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
             onClose={() => setConfigOpen(false)}
           />
         ) : null}
-        <p className="gitcfg-branches-head">
-          {headline(g, project)}
-          {g.filtered ? (
-            <span className="gitcfg-hint">
-              {" "}
-              Commits that leave {project} alone are dimmed; they are the
-              gateway&apos;s history.
-            </span>
-          ) : null}
-        </p>
+        {mode === "changes" ? headP : null}
         {switchRefused ? <p className="gitcfg-hint">{switchRefused}</p> : null}
         {gatewayRepo ? (
           hasRemote ? (
@@ -1739,43 +1761,65 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
 
         {refusal?.resolve ? (
           // A pull refused on conflicts is a state to act on, not a passing error: it says what
-          // collides and offers the way through.
+          // collides and offers the way through. One line, so the graph and the panel keep their
+          // room at 1366x640; which resources, and the gateway's words, open over the page.
           <section
+            ref={conflictsRef}
             className="gitcfg-conflicts-state"
             role="alert"
             aria-label="Pull stopped on conflicts"
           >
-            <h4>Conflicts: Pull stopped</h4>
-            <p>
-              {refusal.files.length === 1
-                ? "This resource was"
-                : `These ${refusal.files.length} resources were`}{" "}
-              changed both here and on the remote, so nothing was pulled and
-              nothing changed. Resolve conflicts pulls again and leaves the
-              merge open: for each one, Take ours, Take theirs or edit it, then
-              Finish merge. Abort merge puts everything back.
-            </p>
-            <ul>
-              {refusal.files.map((f) => (
-                <li key={f}>
-                  <code>{f}</code>
-                </li>
-              ))}
-            </ul>
-            <p className="gitcfg-hint">{refusal.message}</p>
-            <div className="gitcfg-actions">
-              <Button
-                colorClass="primary"
-                disabled={!!commitRefused}
-                title={commitRefused || undefined}
-                onClick={() => setConfirmResolve(true)}
+            <div className="gitcfg-conflicts-line">
+              <h4>Conflicts: Pull stopped</h4>
+              <span>
+                {refusal.files.length === 1
+                  ? "1 resource was"
+                  : `${refusal.files.length} resources were`}{" "}
+                changed both here and on the remote; nothing was pulled.
+              </span>
+              <button
+                type="button"
+                className="gitcfg-linkbtn"
+                aria-expanded={conflictsOpen}
+                onClick={() => setConflictsOpen(!conflictsOpen)}
               >
-                Resolve conflicts…
-              </Button>
-              <Button colorClass="secondary" onClick={() => setRefusal(null)}>
-                Not now
-              </Button>
+                {conflictsOpen ? "Hide" : "Which, and what to do"}
+              </button>
+              <span className="gitcfg-actions">
+                <Button
+                  colorClass="primary"
+                  disabled={!!commitRefused}
+                  title={commitRefused || undefined}
+                  onClick={() => setConfirmResolve(true)}
+                >
+                  Resolve conflicts…
+                </Button>
+                <Button colorClass="secondary" onClick={() => setRefusal(null)}>
+                  Not now
+                </Button>
+              </span>
             </div>
+            {conflictsOpen ? (
+              <div className="gitcfg-conflicts-pop">
+                <p>
+                  {refusal.files.length === 1
+                    ? "This resource was"
+                    : `These ${refusal.files.length} resources were`}{" "}
+                  changed both here and on the remote, so nothing was pulled and
+                  nothing changed. Resolve conflicts pulls again and leaves the
+                  merge open: for each one, Take ours, Take theirs or edit it,
+                  then Finish merge. Abort merge puts everything back.
+                </p>
+                <ul className="gitcfg-conflicts-files">
+                  {refusal.files.map((f) => (
+                    <li key={f}>
+                      <code>{f}</code>
+                    </li>
+                  ))}
+                </ul>
+                <p className="gitcfg-hint">{refusal.message}</p>
+              </div>
+            ) : null}
           </section>
         ) : refusal ? (
           <div className="gitcfg-refusal" role="alert">
@@ -1792,66 +1836,7 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
           </div>
         ) : null}
 
-        <div className="gitcfg-graph-search">
-          {mode === "history" ? (
-            <>
-              <TextInput
-                label="Search commits"
-                placeholder="Text to find"
-                value={typed}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setTyped(e.target.value)
-                }
-              />
-              <SelectInput
-                label="Search in"
-                value={field}
-                values={SEARCH_FIELDS}
-                onChange={(e: unknown) =>
-                  setField((selectValue(e) as SearchField) || "message")
-                }
-              />
-            </>
-          ) : null}
-          <span className="gitcfg-palette-open">
-            <button
-              type="button"
-              className="gitcfg-linkbtn"
-              title="Every action on this tab, found by typing. Ctrl K opens it too."
-              onClick={openPalette}
-            >
-              Actions (Ctrl K)
-            </button>
-          </span>
-          <UndoButton
-            repo={{ project, config }}
-            onRefused={(message) => setRefusal({ message, files: [] })}
-          />
-          <StashButtons
-            repo={{ project, config }}
-            stashes={stashes}
-            changeCount={changeCount}
-            files={(uncommitted?.changes ?? []).reduce<string[]>(
-              (all, c) => all.concat(c.files),
-              [],
-            )}
-            onRefused={(message) =>
-              setRefusal(message ? { message, files: [] } : null)
-            }
-          />
-          {changeCount > 0 && selected ? (
-            <Button colorClass="secondary" onClick={() => setSelected(null)}>
-              {`${changeCount} uncommitted — Commit…`}
-            </Button>
-          ) : null}
-          {query ? (
-            <span className="gitcfg-hint" role="status">
-              {searching
-                ? "Searching…"
-                : `${shown} of ${g.commits.length} shown commits match`}
-            </span>
-          ) : null}
-        </div>
+        {mode === "history" ? toolsRow : null}
 
         <div
           ref={bodyRef}
@@ -2498,7 +2483,7 @@ const RepoGraph = ({ project, config, mode = "history" }: Props) => {
   );
 };
 
-export const CONFIG_REPO = "*config";
+export { CONFIG_REPO };
 
 // Changes and History: the gateway repository or any versioned project, picked at the top. Changes
 // shows what is uncommitted (or in conflict) and the remote's buttons; History the graph.
@@ -2514,20 +2499,28 @@ const GraphView = ({
   const { data: projects } = useGetProjectsQuery();
   const versioned = (projects?.projects ?? []).filter((p) => p.versioned);
   const project = repo === CONFIG_REPO ? undefined : repo;
+  const picker = (
+    <div className="gitcfg-graph-picker">
+      <SelectInput
+        label="Repository"
+        value={repo}
+        values={[
+          { label: "Gateway repository", value: CONFIG_REPO },
+          ...versioned.map((p) => ({ label: p.name, value: p.name })),
+        ]}
+        onChange={(e: unknown) => onRepo(selectValue(e) || CONFIG_REPO)}
+      />
+    </div>
+  );
   return (
     <section className="gitcfg-graph-tab">
-      <div className="gitcfg-graph-picker">
-        <SelectInput
-          label="Repository"
-          value={repo}
-          values={[
-            { label: "Gateway repository", value: CONFIG_REPO },
-            ...versioned.map((p) => ({ label: p.name, value: p.name })),
-          ]}
-          onChange={(e: unknown) => onRepo(selectValue(e) || CONFIG_REPO)}
-        />
-      </div>
-      <RepoGraph key={repo} project={project} config={!project} mode={mode} />
+      <RepoGraph
+        key={repo}
+        project={project}
+        config={!project}
+        mode={mode}
+        picker={picker}
+      />
     </section>
   );
 };

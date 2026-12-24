@@ -36,6 +36,10 @@
   --gitcfg-space-5: 1.5rem;
   --gitcfg-radius: 4px;
   --gitcfg-border: 1px solid var(--neutral-20);
+  // What a tab puts above its panel beyond the one tab row the heights below were measured with:
+  // Settings' own tab row, the set-up line on Changes. Every height sized against the window takes
+  // it off, so no tab scrolls the gateway's content pane at 1366x640.
+  --gitcfg-above: 0px;
 
   font-size: var(--gitcfg-text-md);
 
@@ -60,6 +64,14 @@
 
 .gitcfg-content {
   padding: var(--gitcfg-space-4) 1.25rem;
+}
+
+.gitcfg:has(> .gitcfg-content > .gitcfg-subtabs) {
+  --gitcfg-above: 3.25rem;
+}
+
+.gitcfg:has(> .gitcfg-content > .gitcfg-setup-line) {
+  --gitcfg-above: 2.75rem;
 }
 
 // --- Page header: every tab opens with this --------------------------------------------
@@ -91,7 +103,7 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  min-height: calc(100vh - 220px);
+  min-height: 0;
 }
 
 // BlankState's icon container is a fixed 140×140 box (built for an <img> that fills it); collapse it
@@ -101,6 +113,13 @@
   height: auto;
   width: auto;
   margin-bottom: var(--gitcfg-space-3);
+}
+
+// The card's own padding, trimmed so the card and its button fit under Changes' set-up line at
+// 1366x640.
+.gitcfg-blank-wrap > .gitcfg-blank {
+  padding: var(--gitcfg-space-5);
+  gap: var(--gitcfg-space-4);
 }
 
 // The ahead/behind status text in the header — bold, slightly larger, no chip background.
@@ -310,7 +329,14 @@ ul.gitcfg-hint {
   }
 }
 
-// A question mark beside the page's one-line description; the detail lives in its popover.
+// A question mark beside the page's one-line description; the detail lives in its popover, which is
+// placed against this span (without it, against the page's top-left corner). Only the span: a
+// `button.gitcfg-help` is a setting's "?" and has its own rule above.
+span.gitcfg-help {
+  position: relative;
+  display: inline-block;
+  margin-left: var(--gitcfg-space-2);
+}
 
 .gitcfg-help-btn {
   width: 1.15rem;
@@ -661,8 +687,9 @@ ul.gitcfg-hint {
   // Sized against the window, but the window is not what the tree sits in: the platform's shell,
   // this page's header, the toolbar and the legend all take their cut first. Measured on the
   // 1366x640 laptop case — anything less than this scrolls the gateway's own content pane.
-  max-height: calc(100vh - 26rem);
-  min-height: 12rem;
+  max-height: calc(100vh - 26rem - var(--gitcfg-above));
+  // Never more than the room it has: under Settings' tab row a 12rem floor scrolled the page.
+  min-height: min(12rem, calc(100vh - 26rem - var(--gitcfg-above)));
   overflow: auto;
   padding: var(--gitcfg-space-1) 0;
 }
@@ -871,8 +898,9 @@ ul.gitcfg-hint {
 // header, the tabs and the Save button stay put. Sized against the window rather than fixed, so a
 // bigger screen shows more rows instead of more empty space.
 @mixin gitcfg-scroll-pane {
-  max-height: calc(100vh - 20rem);
-  min-height: 12rem;
+  max-height: calc(100vh - 20rem - var(--gitcfg-above));
+  // The floor is no taller than the shortest box below (Credentials') has room for.
+  min-height: min(12rem, calc(100vh - 27rem - var(--gitcfg-above)));
   overflow-y: auto;
 }
 
@@ -893,17 +921,17 @@ ul.gitcfg-hint {
 // than a plain table: its search bar and row controls are drawn inside this box.
 .gitcfg-grid-scroll {
   @include gitcfg-scroll-pane;
-  max-height: calc(100vh - 22rem);
+  max-height: calc(100vh - 22rem - var(--gitcfg-above));
 }
 
 // The Policy tab has nothing under its table, so the table takes the room down to the fold.
 .gitcfg-policy-scroll {
-  max-height: calc(100vh - 19rem);
+  max-height: calc(100vh - 19rem - var(--gitcfg-above));
 }
 
 // Runner access sits under the credentials table, so the table leaves room for it.
 .gitcfg-cred-scroll {
-  max-height: calc(100vh - 27rem);
+  max-height: calc(100vh - 27rem - var(--gitcfg-above));
 }
 
 .gitcfg-proj-name {
@@ -1081,12 +1109,25 @@ ul.gitcfg-hint {
 
 // Search, then the sidebar, the graph and the commit picked side by side. The body is sized to
 // the rest of the window (GraphView), and each pane scrolls inside it, so the page never does.
+// The label beside the picker, not above it: one row, so Changes keeps the room for its panel.
 .gitcfg-graph-picker {
-  max-width: 22rem;
+  max-width: 28rem;
   margin-bottom: var(--gitcfg-space-2);
 
   > .gitcfg-field {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--gitcfg-space-3);
     margin-bottom: 0;
+
+    > .gitcfg-field-label {
+      flex: none;
+      margin: 0;
+    }
+
+    > :last-child {
+      flex: 1 1 auto;
+    }
   }
 }
 
@@ -1255,6 +1296,12 @@ ul.gitcfg-hint {
   flex-wrap: wrap;
   gap: var(--gitcfg-space-3);
   margin-bottom: var(--gitcfg-space-2);
+
+  // On Changes the repository picker leads the row.
+  > .gitcfg-graph-picker {
+    flex: 0 1 24rem;
+    margin-bottom: 0;
+  }
 
   > .gitcfg-field {
     margin-bottom: 0;
@@ -1604,7 +1651,7 @@ button.gitcfg-ref {
 // the tab, as the other tabs' tables do, so the page title and tabs stay put; the platform's
 // sticky header and category list stick to this box.
 .gitcfg-singleton {
-  height: calc(100vh - 11rem);
+  height: calc(100vh - 16rem); // until it is measured (SingletonTab)
   overflow-y: auto;
 }
 
@@ -1657,6 +1704,7 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
 }
 
 .gitcfg .gitcfg-ignored-notice {
+  position: relative;
   margin: var(--gitcfg-space-2) 0;
   padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
   border: 1px solid var(--warning-dark);
@@ -1668,10 +1716,22 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
   }
 
   ul {
-    margin: var(--gitcfg-space-2) 0;
+    margin: 0 0 var(--gitcfg-space-2);
     max-height: 9em;
     overflow: auto;
   }
+}
+
+.gitcfg-ignored-pop {
+  position: absolute;
+  top: calc(100% + var(--gitcfg-space-1));
+  left: 0;
+  right: 0;
+  z-index: 5;
+  @include gitcfg-surface;
+  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+  background: var(--neutral-10);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
 }
 
 .gitcfg-modal-text {
@@ -1682,7 +1742,7 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
   }
 }
 
-// The Graph tab's commit menu; on the page's body, above the panes and any drawer.
+// History's commit menu; on the page's body, above the panes and any drawer.
 .gitcfg-ctxmenu {
   @include gitcfg-surface;
   position: fixed;
@@ -1790,7 +1850,7 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
   background: var(--error-10);
 }
 
-// Fetch, Pull and Push on the Graph tab, for the repository the picker shows.
+// Fetch, Pull and Push on History, for the repository the picker shows.
 .gitcfg-graph-toolbar {
   display: flex;
   align-items: center;
@@ -1848,18 +1908,71 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
 }
 
 .gitcfg-conflicts-state {
+  position: relative;
   @include gitcfg-surface;
   margin: var(--gitcfg-space-2) 0;
-  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+  padding: var(--gitcfg-space-1) var(--gitcfg-space-3);
   border-left: 4px solid var(--warning);
 
   h4 {
-    margin: 0 0 var(--gitcfg-space-1);
+    margin: 0;
     color: var(--warning-dark);
+    white-space: nowrap;
+  }
+}
+
+// The state's one line: its heading, how many collide, the detail's toggle and the two actions.
+.gitcfg-conflicts-line {
+  display: flex;
+  align-items: center;
+  gap: var(--gitcfg-space-3);
+
+  > .gitcfg-actions {
+    margin-left: auto;
+    flex: none;
+  }
+}
+
+// Which resources collide, what to do and the gateway's words: over the page, under the line.
+.gitcfg-conflicts-pop {
+  position: absolute;
+  top: calc(100% + var(--gitcfg-space-1));
+  left: 0;
+  right: 0;
+  z-index: 5;
+  @include gitcfg-surface;
+  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+  background: var(--neutral-10);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
+
+  p {
+    margin: 0 0 var(--gitcfg-space-1);
   }
 
+  // A pull can conflict on many resources: the list scrolls in its own box (as Match remote's
+  // does), so the pop-up stays on screen at 1366x640.
   ul {
     margin: var(--gitcfg-space-1) 0;
+    max-height: 5rem;
+    overflow-y: auto;
+  }
+}
+
+// History's first row: the repository picker and the branch line beside it.
+.gitcfg-graph-headrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gitcfg-space-4);
+  margin-bottom: var(--gitcfg-space-2);
+
+  > .gitcfg-graph-picker {
+    flex: 0 1 24rem;
+    margin-bottom: 0;
+  }
+
+  > .gitcfg-branches-head {
+    margin: 0;
   }
 }
 
@@ -1898,6 +2011,39 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
   flex: 0 0 1.5rem;
   text-align: center;
   font-weight: var(--font-weight-bold);
+}
+
+// On Changes the checklist is one line: the next step and its link. The four steps open over the
+// page (a pop-up), not in it, so opening them never moves the commit panel off a laptop screen.
+.gitcfg-setup-line {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  gap: var(--gitcfg-space-2);
+  white-space: nowrap;
+
+  .gitcfg-setup-next {
+    color: var(--primary);
+    font-weight: var(--font-weight-bold);
+  }
+
+  .gitcfg-setup-all {
+    margin-left: auto;
+  }
+}
+
+.gitcfg-setup-pop {
+  position: absolute;
+  top: calc(100% + var(--gitcfg-space-1));
+  right: 0;
+  left: 0;
+  z-index: 5;
+  @include gitcfg-surface;
+  padding: var(--gitcfg-space-2) var(--gitcfg-space-3);
+  background: var(--neutral-10);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
+  white-space: normal;
 }
 
 
@@ -1984,6 +2130,49 @@ body.gitcfg-no-backup [data-label="Add Backup Version"] + hr {
 
 .gitcfg-commit-actions {
   display: flex;
+  align-items: center;
+  gap: var(--gitcfg-space-2);
+
+  > .gitcfg-check {
+    margin-right: auto;
+  }
+}
+
+// The commit panel fills its box: the head and the foot (message, Amend, Commit) keep their height
+// and the changes between them scroll, so the box itself never needs to.
+.gitcfg-commit-detail:has(> .gitcfg-commit-panel) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+
+.gitcfg-commit-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+
+  > .gitcfg-commit-detail-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: var(--gitcfg-space-4);
+    flex: none;
+
+    h4 {
+      margin-top: var(--gitcfg-space-2);
+    }
+  }
+}
+
+.gitcfg-commit-scroll {
+  flex: 1 1 auto;
+  min-height: 1.75rem;
+  overflow-y: auto;
+}
+
+.gitcfg-commit-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
   gap: var(--gitcfg-space-2);
 }
 

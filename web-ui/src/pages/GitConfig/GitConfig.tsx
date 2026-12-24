@@ -25,6 +25,7 @@ import Runner from "./Runner";
 import Help from "./Help";
 import FirstRun from "./FirstRun";
 import { OpenTabContext } from "./tabs";
+import { useFillHeight } from "./fillHeight";
 import "./_styles.scss";
 
 type Tab = "changes" | "history" | "projects" | "settings" | "logs" | "help";
@@ -49,6 +50,22 @@ const SETTINGS: [SettingsTab, string][] = [
 ];
 const isSettings = (t: string): t is SettingsTab =>
   SETTINGS.some(([k]) => k === t);
+
+// The not-initialised card, centred in the room left under the tabs (and the set-up line), which is
+// measured: a height from the window alone left out the trial banner and scrolled the page.
+const BlankWrap = ({ children }: { children: React.ReactNode }) => {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const height = useFillHeight(ref);
+  return (
+    <div
+      ref={ref}
+      className="gitcfg-blank-wrap"
+      style={height ? { height } : undefined}
+    >
+      {children}
+    </div>
+  );
+};
 
 const GitConfig = () => {
   const [tab, setTab] = React.useState<Tab>("changes");
@@ -94,15 +111,15 @@ const GitConfig = () => {
 
     const notInitialised = () => {
       return (
-        <div className="gitcfg-blank-wrap">
+        <BlankWrap>
           <BlankState
             className="gitcfg-blank"
             icon={
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 -960 960 960"
-                width="120"
-                height="120"
+                width="64"
+                height="64"
                 style={{ display: "block", fill: "var(--neutral-50)" }}
               >
                 <path d="M480-120q-138 0-240.5-91.5T122-440h82q14 104 92.5 172T480-200q117 0 198.5-81.5T760-480q0-117-81.5-198.5T480-760q-69 0-129 32t-101 88h110v80H120v-240h80v94q51-64 124.5-99T480-840q75 0 140.5 28.5t114 77q48.5 48.5 77 114T840-480q0 75-28.5 140.5t-77 114q-48.5 48.5-114 77T480-120Zm112-192L440-464v-216h80v184l128 128-56 56Z" />
@@ -145,7 +162,7 @@ const GitConfig = () => {
               </div>
             }
           />
-        </div>
+        </BlankWrap>
       );
     };
 
@@ -204,7 +221,7 @@ const GitConfig = () => {
             ))}
           </div>
         ) : null}
-        {tab === "changes" ? <FirstRun /> : null}
+        {tab === "changes" ? <FirstRun line /> : null}
         {needsRepo && !initialized ? (
           notInitialised()
         ) : tab === "changes" || tab === "history" ? (

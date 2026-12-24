@@ -23,9 +23,9 @@ import {
 import { ShortList } from "./CommitPanel";
 
 // Fetch, Pull (or Join remote history), Match remote and Push for the gateway repository,
-// with their refusals and confirm dialogs. The page header and the Graph tab's toolbar both place
+// with their refusals and confirm dialogs. The page header and History's toolbar both place
 // these, so each is one implementation; `modals` must be rendered wherever the buttons are.
-// onPullConflict: a pull refused because its merge conflicts, with the files; the Graph tab offers
+// onPullConflict: a pull refused because its merge conflicts, with the files; History offers
 // to pull again leaving the merge open to resolve there. Without it the refusal is a toast.
 export const useConfigRemoteActions = (
   onPullConflict?: (message: string, files: string[]) => void,

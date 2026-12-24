@@ -9,10 +9,10 @@ import {
 import { errorToast } from "./errors";
 import { selectValue } from "./selectValue";
 
-// Where the Graph tab reads pull request state from. A connection setting like the rest of this
+// Where History reads pull request state from. A connection setting like the rest of this
 // tab, so it sits with the credentials: the API address, and the token that may read pull requests
 // (the remote's own HTTPS credential when it has one, else a separate one). Optional: with nothing
-// set the Graph tab simply shows no pull request state, and Fetch, Pull and Push never use it.
+// set History simply shows no pull request state, and Fetch, Pull and Push never use it.
 const PullRequestStatus = () => {
   const { data: prs } = useGetBranchPrsQuery();
   const { data: creds } = useGetCredentialsQuery();

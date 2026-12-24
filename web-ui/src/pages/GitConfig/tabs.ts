@@ -9,3 +9,6 @@ export const OpenTabContext = React.createContext<
 >(() => undefined);
 
 export const useOpenTab = () => React.useContext(OpenTabContext);
+
+// The gateway's own repository, as Changes and History name it (a project's is its name).
+export const CONFIG_REPO = "*config";

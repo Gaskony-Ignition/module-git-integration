@@ -141,138 +141,148 @@ const CommitPanel = ({
   };
   return (
     <div className="gitcfg-commit-panel" aria-label="Commit changes">
+      {/* The changes (and a change's diff) scroll in their own area; the message, Amend, Commit
+          and Discard stay at the panel's foot, so Commit is on screen at 1366x640 however many
+          resources changed. */}
       <div className="gitcfg-commit-detail-head">
         <h4>Uncommitted changes ({data.changes.length})</h4>
+        <label className="gitcfg-check">
+          <input
+            type="checkbox"
+            aria-label="Tick all"
+            checked={chosen.length === paths.length && paths.length > 0}
+            onChange={(e) => setTicked(new Set(e.target.checked ? paths : []))}
+          />
+          <span>All</span>
+        </label>
       </div>
-      <label className="gitcfg-check">
-        <input
-          type="checkbox"
-          aria-label="Tick all"
-          checked={chosen.length === paths.length && paths.length > 0}
-          onChange={(e) => setTicked(new Set(e.target.checked ? paths : []))}
-        />
-        <span>All</span>
-      </label>
-      <ul className="gitcfg-commit-list" aria-label="Uncommitted changes">
-        {data.changes.map((c) => (
-          <li key={c.path} data-path={c.path} title={c.files.join("\n")}>
-            <label className="gitcfg-check">
-              <input
-                type="checkbox"
-                checked={ticked.has(c.path)}
-                onChange={(e) => toggle(c.path, e.target.checked)}
+      <div className="gitcfg-commit-scroll">
+        <ul className="gitcfg-commit-list" aria-label="Uncommitted changes">
+          {data.changes.map((c) => (
+            <li key={c.path} data-path={c.path} title={c.files.join("\n")}>
+              <label className="gitcfg-check">
+                <input
+                  type="checkbox"
+                  checked={ticked.has(c.path)}
+                  onChange={(e) => toggle(c.path, e.target.checked)}
+                />
+                <span className="gitcfg-commit-path">{c.path}</span>
+                <span className={`gitcfg-commit-kind is-${c.kind}`}>
+                  {c.kind}
+                </span>
+              </label>
+              <button
+                type="button"
+                className="gitcfg-linkbtn"
+                aria-expanded={diffOf === c.path}
+                aria-label={`What changed in ${c.path}`}
+                onClick={() => openDiff(c)}
+              >
+                {diffOf === c.path ? "Hide" : "What changed"}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {diffOf ? (
+          <div
+            className="gitcfg-commit-diff"
+            aria-label={`Change to ${diffOf}`}
+          >
+            {diffLoading ? (
+              <p className="gitcfg-hint">Reading the change…</p>
+            ) : diffError ? (
+              <p className="gitcfg-dialog-error" role="alert">
+                {errorMessage(diffError)}
+              </p>
+            ) : diff ? (
+              <DiffViewer
+                path={diffOf}
+                oldText={diff.old}
+                newText={diff.new}
+                components={diff.components}
+                fixedMode="inline"
               />
-              <span className="gitcfg-commit-path">{c.path}</span>
-              <span className={`gitcfg-commit-kind is-${c.kind}`}>
-                {c.kind}
-              </span>
-            </label>
-            <button
-              type="button"
-              className="gitcfg-linkbtn"
-              aria-expanded={diffOf === c.path}
-              aria-label={`What changed in ${c.path}`}
-              onClick={() => openDiff(c)}
-            >
-              {diffOf === c.path ? "Hide" : "What changed"}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {diffOf ? (
-        <div className="gitcfg-commit-diff" aria-label={`Change to ${diffOf}`}>
-          {diffLoading ? (
-            <p className="gitcfg-hint">Reading the change…</p>
-          ) : diffError ? (
-            <p className="gitcfg-dialog-error" role="alert">
-              {errorMessage(diffError)}
-            </p>
-          ) : diff ? (
-            <DiffViewer
-              path={diffOf}
-              oldText={diff.old}
-              newText={diff.new}
-              components={diff.components}
-              fixedMode="inline"
-            />
-          ) : null}
-        </div>
-      ) : null}
-      <TextArea
-        label="Commit message"
-        rows={3}
-        value={message}
-        onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-          setMessage(e.target.value)
-        }
-      />
-      <label
-        className="gitcfg-check"
-        title={
-          noHead
-            ? "There is no commit to amend yet."
-            : pushed
-              ? `The last commit is already on ${pushed}; amending it would rewrite history others may have.`
-              : "Rewrites the last commit with this message and the ticked resources added to it."
-        }
-      >
-        <input
-          type="checkbox"
-          aria-label="Amend the last commit"
-          checked={amend}
-          disabled={noHead || !!pushed}
-          onChange={(e) => {
-            setAmend(e.target.checked);
-            if (e.target.checked && !message.trim() && data.head)
-              setMessage(withoutTrailer(data.head.message));
-          }}
-        />
-        <span>Amend the last commit</span>
-      </label>
-      {pushed ? (
-        <p className="gitcfg-hint">
-          Amend is off: the last commit is already on {pushed}.
-        </p>
-      ) : null}
-      {refused ? <p className="gitcfg-hint">{refused}</p> : null}
-      {error ? (
-        <p className="gitcfg-dialog-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      <div className="gitcfg-commit-actions">
-        <Button
-          colorClass="primary"
-          disabled={
-            !!refused ||
-            committing ||
-            !message.trim() ||
-            (!amend && chosen.length === 0)
-          }
-          title={refused || undefined}
-          onClick={doCommit}
-        >
-          {committing
-            ? "Committing…"
-            : amend
-              ? "Amend"
-              : `Commit ${chosen.length || ""}`.trim()}
-        </Button>
-        <Button
-          colorClass="secondary"
-          disabled={!!discardRefused || discarding || chosen.length === 0}
-          title={
-            discardRefused ||
-            "Throws away the uncommitted changes to the ticked resources. They are kept in a backup, so Undo can put them back."
-          }
-          onClick={() => setConfirmDiscard(true)}
-        >
-          {discarding ? "Discarding…" : "Discard…"}
-        </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      {chosen.length || amend ? (
-        <GitCommand cmd={commitCmd(prefix, chosenChanges, message, amend)} />
-      ) : null}
+      <div className="gitcfg-commit-foot">
+        <TextArea
+          label="Commit message"
+          rows={2}
+          value={message}
+          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+            setMessage(e.target.value)
+          }
+        />
+        {pushed ? (
+          <p className="gitcfg-hint">
+            Amend is off: the last commit is already on {pushed}.
+          </p>
+        ) : null}
+        {refused ? <p className="gitcfg-hint">{refused}</p> : null}
+        {error ? (
+          <p className="gitcfg-dialog-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <div className="gitcfg-commit-actions">
+          <label
+            className="gitcfg-check"
+            title={
+              noHead
+                ? "There is no commit to amend yet."
+                : pushed
+                  ? `The last commit is already on ${pushed}; amending it would rewrite history others may have.`
+                  : "Rewrites the last commit with this message and the ticked resources added to it."
+            }
+          >
+            <input
+              type="checkbox"
+              aria-label="Amend the last commit"
+              checked={amend}
+              disabled={noHead || !!pushed}
+              onChange={(e) => {
+                setAmend(e.target.checked);
+                if (e.target.checked && !message.trim() && data.head)
+                  setMessage(withoutTrailer(data.head.message));
+              }}
+            />
+            <span>Amend the last commit</span>
+          </label>
+          <Button
+            colorClass="primary"
+            disabled={
+              !!refused ||
+              committing ||
+              !message.trim() ||
+              (!amend && chosen.length === 0)
+            }
+            title={refused || undefined}
+            onClick={doCommit}
+          >
+            {committing
+              ? "Committing…"
+              : amend
+                ? "Amend"
+                : `Commit ${chosen.length || ""}`.trim()}
+          </Button>
+          <Button
+            colorClass="secondary"
+            disabled={!!discardRefused || discarding || chosen.length === 0}
+            title={
+              discardRefused ||
+              "Throws away the uncommitted changes to the ticked resources. They are kept in a backup, so Undo can put them back."
+            }
+            onClick={() => setConfirmDiscard(true)}
+          >
+            {discarding ? "Discarding…" : "Discard…"}
+          </Button>
+        </div>
+        {chosen.length || amend ? (
+          <GitCommand cmd={commitCmd(prefix, chosenChanges, message, amend)} />
+        ) : null}
+      </div>
       <Modal
         open={confirmDiscard}
         type="confirm"

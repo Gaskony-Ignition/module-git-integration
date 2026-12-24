@@ -2,6 +2,7 @@ import React from "react";
 import { ResourceModeSingletonPage } from "../../gatewayLib";
 import { OnGatewayStore, OnOwnStore } from "../../store/bridge";
 import { useNoBackupMenu, useSingletonSave } from "./singleton";
+import { useFillHeight } from "./fillHeight";
 
 /**
  * One of this module's singleton records on the platform's settings page: its header with Save
@@ -29,8 +30,15 @@ const SingletonTab = ({
 }) => {
   useNoBackupMenu();
   const save = useSingletonSave(type, send);
+  // The room left under Settings' two tab rows, measured: the form scrolls inside it, never the page.
+  const ref = React.useRef<HTMLDivElement>(null);
+  const height = useFillHeight(ref);
   return (
-    <div className="gitcfg-singleton">
+    <div
+      ref={ref}
+      className="gitcfg-singleton"
+      style={height ? { height } : undefined}
+    >
       <OnGatewayStore>
         <ResourceModeSingletonPage
           resourceType={resourceType}

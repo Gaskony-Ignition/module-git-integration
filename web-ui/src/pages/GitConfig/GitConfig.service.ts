@@ -47,7 +47,7 @@ export interface PolicyFields {
   pullFastForwardOnly: boolean;
   // Seconds config stays unchanged before it is auto-committed.
   commitQuietSeconds: number;
-  // Reset, Discard and Undo on the Graph tab (4.10.0, on by default).
+  // Reset, Discard and Undo on the Versioning page (4.10.0, on by default).
   resetUndo: boolean;
 }
 export interface Policy extends PolicyFields {
@@ -121,7 +121,7 @@ export interface CommitFilesResp {
     message: string;
   };
 }
-// The Graph tab's repository: the gateway's (config) or one project's.
+// History's repository: the gateway's (config) or one project's.
 export interface RepoArg {
   project?: string;
   config?: boolean;
@@ -129,7 +129,7 @@ export interface RepoArg {
 const repoQuery = ({ project, config }: RepoArg) =>
   config || !project ? "repo=config" : `project=${encodeURIComponent(project)}`;
 export type SearchField = "message" | "author" | "sha" | "resource";
-// The Graph tab's commit panel: uncommitted resources (a folder with a resource.json) or files.
+// The commit panel on Changes: uncommitted resources (a folder with a resource.json) or files.
 export interface UncommittedChange {
   path: string;
   kind: "added" | "deleted" | "modified";
@@ -381,7 +381,7 @@ export interface ProjectStatus {
   credentialId?: number;
   // Which id sequence credentialId belongs to; the two are separate.
   credentialType?: "https" | "ssh";
-  // Whose stored credential the Graph tab's Fetch, Pull and Push use (Separate, with a remote),
+  // Whose stored credential Changes' Fetch, Pull and Push use (Separate, with a remote),
   // or why there is none.
   remoteUser?: string;
   remoteUserIssue?: string;
@@ -728,7 +728,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ["branches", "remote", "events"],
     }),
-    // A branch or tag at a commit the Graph tab picked; a refusal answers 400 with the reason.
+    // A branch or tag at a commit History picked; a refusal answers 400 with the reason.
     createBranchAt: builder.mutation<
       { ok: boolean; message: string },
       RepoArg & { sha: string; name: string }
@@ -1084,7 +1084,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
         "projects",
       ],
     }),
-    // The Graph tab's toolbar on a project's own repository (Separate), as the project's credential.
+    // History's toolbar on a project's own repository (Separate), as the project's credential.
     projectFetch: builder.mutation<
       { branch: string; ahead: number; behind: number },
       { project: string }

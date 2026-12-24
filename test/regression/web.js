@@ -289,7 +289,7 @@ g update-ref refs/heads/${branch} "$p"`);
       for (let el = root && root.parentElement; el && el !== document.documentElement; el = el.parentElement) {
         if (el !== document.body && scrolling(el)) page.push(el.tagName + '.' + el.className);
       }
-      const panes = ['gitcfg-side', 'gitcfg-graph-pane', 'gitcfg-commit-detail', 'gitcfg-conflict-pane', 'gitcfg-conflict-text'];
+      const panes = ['gitcfg-side', 'gitcfg-graph-pane', 'gitcfg-commit-detail', 'gitcfg-commit-scroll', 'gitcfg-conflicts-files', 'gitcfg-conflict-pane', 'gitcfg-conflict-text'];
       const stray = [...root.querySelectorAll('*')].filter((el) => scrolling(el)
         && !panes.some((c) => el.classList.contains(c))).map((el) => el.tagName + '.' + el.className);
       return { page, stray };
@@ -343,15 +343,26 @@ g update-ref refs/heads/${branch} "$p"`);
     await pullButton.click();
     // A Conflicts state (4.12.0), not a passing refusal: its heading, the resources and the gateway's words.
     const state = pg.getByRole('alert', { name: 'Pull stopped on conflicts' });
+    // One line (4.12.0); which resources and the gateway's words open under it, over the page.
+    const which = state.getByRole('button', { name: 'Which, and what to do', exact: true });
+    await which.waitFor({ timeout: 30000 }).then(() => which.click(), () => {});
     const said = await until(async () => {
       const t = await state.innerText().catch(() => '');
       return /^Conflicts: Pull stopped/.test(t) && /Not pulled: the merge conflicts/.test(t) ? t : null;
     }, 30000, 500);
     if (!said) return { said: null, listed: false };
+    // While the state shows: no page scroll at 1366x640, and its file list in a box of its own that
+    // scrolls, so a pull conflicting on many resources does not push the page down.
+    const stateFit = await scrolls(1366, 640);
+    const box = await state.locator('ul.gitcfg-conflicts-files').evaluate((e) => {
+      const cs = getComputedStyle(e);
+      return { max: parseFloat(cs.maxHeight) || null, overflow: cs.overflowY };
+    }).catch((e) => ({ error: e.message.split('\n')[0] }));
+    const stateOk = !stateFit.page.length && !stateFit.stray.length && box.max !== null && box.max <= 96 && /auto|scroll/.test(box.overflow || '');
     await button('Resolve conflicts…', state).click();
     await confirm('Resolve conflicts');
     const listed = await conflicts().waitFor({ timeout: 30000 }).then(() => true, () => false);
-    return { said, listed };
+    return { said, listed, stateOk, stateFit: { ...stateFit, box } };
   }
   async function openConflict(path) {
     await conflictRow(path).getByRole('button').click();
@@ -381,8 +392,65 @@ g update-ref refs/heads/${branch} "$p"`);
   const branchOf = (rel = '.') => cgit(rel, 'rev-parse --abbrev-ref HEAD');
   // The Reset dialog for a commit of the repository at rel, at a mode, once its preview for that mode is drawn.
   const advancedReset = () => button('Advanced: keep the changes (Soft, Mixed)', modal()).click();
+  // Every tab and Settings' and Help's own tabs at 1366×640, each opened by its tab: those whose
+  // content pane (the gateway's main section) scrolls, with what scrolls. Run in each state a new
+  // user meets (not initialised, initialised with the set-up line, set up). A click scrolls its
+  // target into view, so the checks that click Commit or Initialize pass on a page that scrolls;
+  // only this measures it (4.12.0 review, GAS-487).
+  const SWEEP = ['Changes', 'History', 'Projects', 'Settings › Remote', 'Settings › Credentials', 'Settings › Policy',
+    'Settings › Runner', 'Settings › Git ignore', 'Logs', 'Help › Practice', 'Help › Five everyday jobs'];
+  async function sweep() {
+    const scrolled = {};
+    await open();
+    for (const t of SWEEP) {
+      const [top, sub] = t.split(' › ');
+      await pg.getByRole('tab', { name: top, exact: true }).first().click();
+      if (sub) await pg.getByRole('tab', { name: sub, exact: true }).first().click();
+      await sleep(1500);
+      const r = await scrolls(1366, 640);
+      if (r.page.length) scrolled[t] = r.page.join(' ');
+    }
+    return scrolled;
+  }
+  // A control on screen at 1366×640 and not under anything: inside the window and inside every box
+  // that clips it (a scrolling pane), and the point at its middle is the control or, for a disabled
+  // one (which takes no pointer events), a box holding it, never something laid over it (the trial
+  // banner, a pop-up).
+  const onScreen = (loc) => loc.first().evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    let clipped = '';
+    for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (/(auto|scroll|hidden|clip)/.test(cs.overflowY + cs.overflowX)) {
+        const b = a.getBoundingClientRect();
+        if (r.top < b.top - 1 || r.bottom > b.bottom + 1) { clipped = a.tagName + '.' + a.className; break; }
+      }
+    }
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const mine = !!hit && (hit === el || el.contains(hit) || hit.contains(el));
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), clipped, over: mine || !hit ? '' : hit.tagName + '.' + hit.className,
+      shown: r.top >= 0 && r.bottom <= innerHeight && !clipped && mine };
+  }).catch((e) => ({ shown: false, error: e.message.split('\n')[0] }));
+  // Uncommitted files in the gateway repository, kept from the auto-commit by its hold; gone again with clear().
+  async function uncommittedFiles(n) {
+    await api('POST', '/commit-hold', { repo: 'config' });
+    const files = Array.from({ length: n }, (_, i) => `config/zz-web-fit-${RUN}-${i + 1}.txt`);
+    const abs = files.map((f) => `${DATA}/${f}`);
+    dexec(`${abs.map((f) => `echo fit > ${f}`).join(' && ')} && chown 2003:2003 ${abs.join(' ')}`);
+    return { files, clear: () => dexec(`rm -f ${abs.join(' ')}`) };
+  }
+  // On Changes at 1366×640, with those files listed: the commit panel's Commit on screen, and the page not scrolling.
+  async function commitFits(files) {
+    await open('Changes');
+    await panel().locator(`li[data-path="${files[0]}"]`).waitFor({ timeout: 30000 }).catch(() => {});
+    const listed = await panel().locator('li[data-path]').count();
+    const commit = await onScreen(panel().getByRole('button', { name: /^Commit/ }));
+    const page = (await scrolls(1366, 640)).page;
+    return { listed, commit, page };
+  }
   // The Set up versioning card: its steps by title, which are ticked and which is next.
   const setupCard = () => pg.getByRole('region', { name: 'Set up versioning' });
+  let stepsBeforePush = null;
   const setupSteps = async (scope = pg) => scope.getByRole('region', { name: 'Set up versioning' }).locator('li')
     .evaluateAll((els) => els.map((e) => `${e.querySelector('strong').textContent}:${e.classList.contains('is-done') ? 'done' : e.getAttribute('aria-current') === 'step' ? 'next' : 'todo'}`).join(', '));
   async function resetDialogIn(rel, sha, mode, wait = /commit\(s\) leave/) {
@@ -525,11 +593,20 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
     await plat('POST', '/scan/projects');
     if (!(await until(async () => (await project(PA)) && (await project(PB)), 60000, 2000))) throw new Error(`${PA}/${PB} not picked up`);
 
-    await check('Set up versioning › before anything, Changes shows the checklist with Initialise versioning next', async () => {
+    await check('Set up versioning › before anything, Changes shows the checklist with Initialize versioning next', async () => {
       await open('Changes');
       await setupCard().waitFor({ timeout: 15000 });
       const steps = await setupSteps();
-      return pass(!(await status()).initialized && steps === 'Initialise versioning:next, Set the remote:todo, Add its credential:todo, Push for the first time:todo', steps);
+      return pass(!(await status()).initialized && steps === 'Initialize versioning:next, Set the remote:todo, Add its credential:todo, Push for the first time:todo', steps);
+    });
+
+    await check('Layout › at 1366×640, not initialised: no tab or sub-tab scrolls the page (Changes with its set-up line), and Initialize versioning is on screen', async () => {
+      const scrolled = await sweep();
+      await open('Changes');
+      const init = await onScreen(button('Initialize versioning'));
+      const line = await setupCard().count();
+      return pass(!(await status()).initialized && !Object.keys(scrolled).length && init.shown && line === 1,
+        `scrolled ${JSON.stringify(scrolled)}; Initialize ${JSON.stringify(init)}; set-up line ${line}`);
     });
 
     await check('Initialize versioning (blank page)', async () => {
@@ -538,6 +615,23 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const s = await until(async () => { const j = await status(); return j.initialized ? j : null; }, 60000);
       const count = s ? +cgit('.', 'rev-list --count HEAD') : 0;
       return pass(s && count >= 1 && tracked('config/'), `initialized=${!!s} commits=${count} ${await toastText()}`);
+    });
+
+    await check('Layout › at 1366×640, initialised with the set-up line: no tab or sub-tab scrolls the page; on Changes, with 12 uncommitted files, Commit is on screen; All four steps opens over the page without a scroll', async () => {
+      const dirty = await uncommittedFiles(12);
+      try {
+        const scrolled = await sweep();
+        const fit = await commitFits(dirty.files);
+        await button('All four steps', setupCard()).click();
+        const steps = await setupCard().getByRole('group', { name: 'Steps' }).locator('li').count();
+        const open4 = (await scrolls(1366, 640)).page;
+        const stillCommit = await onScreen(panel().getByRole('button', { name: /^Commit/ }));
+        await button('Hide the steps', setupCard()).click();
+        return pass(!Object.keys(scrolled).length && fit.listed === 12 && fit.commit.shown && !fit.page.length && steps === 4 && !open4.length,
+          `scrolled ${JSON.stringify(scrolled)}; changes ${JSON.stringify(fit)}; steps ${steps} open ${JSON.stringify(open4)} commit under the steps ${JSON.stringify(stillCommit)}`);
+      } finally {
+        dirty.clear();
+      }
     });
 
     await check('History › Set the gateway remote opens Configure versioning', async () => {
@@ -555,7 +649,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const steps = await setupSteps(drawer());
       await drawer().getByRole('region', { name: 'Set up versioning' }).getByRole('button', { name: 'Settings › Remote' }).first().click();
       const opened = await pg.locator('#cfg-uri-input').waitFor({ timeout: 15000 }).then(() => true, () => false);
-      return pass(steps === 'Initialise versioning:done, Set the remote:next, Add its credential:todo, Push for the first time:todo'
+      return pass(steps === 'Initialize versioning:done, Set the remote:next, Add its credential:todo, Push for the first time:todo'
         && opened && await tabSelected('Settings') && await tabSelected('Remote'), `steps "${steps}" opened=${opened}`);
     });
 
@@ -563,10 +657,13 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await open('Changes');
       const card = setupCard().first();
       await card.waitFor({ timeout: 15000 });
+      // On Changes the checklist is one line; its four steps open in a pop-up (4.12.0).
+      await button('All four steps', card).click();
+      const steps = card.getByRole('group', { name: 'Steps' });
       // The second step's link (Set the remote) and the third's (Add its credential) read the same.
-      const links = card.getByRole('button', { name: 'Settings › Remote', exact: true });
+      const links = steps.getByRole('button', { name: 'Settings › Remote', exact: true });
       const count = await links.count();
-      await card.locator('li').filter({ hasText: 'Add its credential' }).getByRole('button', { name: 'Settings › Remote', exact: true }).click();
+      await steps.locator('li').filter({ hasText: 'Add its credential' }).getByRole('button', { name: 'Settings › Remote', exact: true }).click();
       const opened = await pg.locator('#cfg-uri-input').waitFor({ timeout: 15000 }).then(() => true, () => false);
       return pass(count === 2 && opened && await tabSelected('Settings') && await tabSelected('Remote'), `links=${count} opened=${opened}`);
     });
@@ -720,6 +817,14 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const n = logLines().length;
       await api('POST', '/config-fetch', {});
       const lines = newLog(n);
+      // The checklist now has the remote and its credential ticked, the first push next (read by
+      // the checklist check after the push).
+      await open('Changes');
+      await setupCard().first().waitFor({ timeout: 15000 }).catch(() => {});
+      stepsBeforePush = await until(async () => {
+        const t = await setupSteps().catch(() => '');
+        return /Add its credential:done/.test(t) ? t : null;
+      }, 20000, 1000) || await setupSteps().catch((e) => e.message);
       return pass(r && r.branch === 'main' && r.username === 'writer' && lines.some((l) => / writer .*upload-pack.* 200$/.test(l)),
         `remote=${JSON.stringify(r || {}).slice(0, 200)} log=${lines.join(' | ').slice(0, 200)} ${await toastText()}`);
     });
@@ -820,6 +925,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
 
     let fetched;
     await check('Set up versioning › the checklist ticks off initialise, remote, credential and first push, and goes once all four are done', async () => {
+      // Before the push (read when Remote › Save Changes stored the remote): three ticked, the push next.
+      const before = stepsBeforePush === 'Initialize versioning:done, Set the remote:done, Add its credential:done, Push for the first time:next';
       await inSync();
       await open('Changes');
       await toolbar().waitFor({ timeout: 15000 });
@@ -828,7 +935,20 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await drawer().getByRole('tab', { name: 'Delivery' }).waitFor({ timeout: 15000 });
       const inDrawer = await drawer().getByRole('region', { name: 'Set up versioning' }).count();
       const r = await remote();
-      return pass(onChanges === 0 && inDrawer === 0 && r.configured && r.ahead === 0, `card on Changes ${onChanges}, in the drawer ${inDrawer}; remote ${JSON.stringify({ c: r.configured, a: r.ahead })}`);
+      return pass(before && onChanges === 0 && inDrawer === 0 && r.configured && r.ahead === 0, `before the push "${stepsBeforePush}"; card on Changes ${onChanges}, in the drawer ${inDrawer}; remote ${JSON.stringify({ c: r.configured, a: r.ahead })}`);
+    });
+
+    await check('Layout › at 1366×640, set up (remote pushed, no set-up line): no tab or sub-tab scrolls the page; on Changes, with 12 uncommitted files, Commit is on screen', async () => {
+      const dirty = await uncommittedFiles(12);
+      try {
+        const scrolled = await sweep();
+        const fit = await commitFits(dirty.files);
+        const line = await setupCard().count();
+        return pass(line === 0 && !Object.keys(scrolled).length && fit.listed === 12 && fit.commit.shown && !fit.page.length,
+          `set-up line ${line}; scrolled ${JSON.stringify(scrolled)}; changes ${JSON.stringify(fit)}`);
+      } finally {
+        dirty.clear();
+      }
     });
 
     await check('Header › only the state, Abort merge and Configure versioning: no Fetch, Pull, Match remote or Push', async () => {
@@ -1212,9 +1332,10 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await rowMenu(commit.hash, 'Restore this version…');
       await confirm('Restore');
       const back = await until(async () => onDisk(HOL(name)), 30000);
-      // Nothing is rewritten: the old tip is still in the branch.
+      // A new commit: HEAD moves on from the old tip, which is still in the branch (nothing rewritten).
+      const moved = await until(async () => (head() !== before ? head() : null), 20000, 500);
       const kept = cgit('.', `merge-base --is-ancestor ${before} HEAD && echo y || echo n`) === 'y';
-      return pass(ok(del) && gone && back && kept && branchOf() === 'main', `delete ${del.status} gone=${gone} back=${back} kept=${kept} branch=${branchOf()} ${await toastText()}`);
+      return pass(ok(del) && gone && back && !!moved && kept && branchOf() === 'main', `delete ${del.status} gone=${gone} back=${back} new commit ${moved || 'none'} (was ${before}) kept=${kept} branch=${branchOf()} ${await toastText()}`);
     });
 
     await check('History › Show older commits draws the next 200 (the Gateway history tab\'s Load older commits)', async () => {
@@ -2351,7 +2472,7 @@ with zipfile.ZipFile(out, 'w') as z:
     // ── Conflicts on a project (Separate) ──
     const VG = 'com.inductiveautomation.perspective/views/Main';
     const UG = 'ignition/script-python/util';
-    await check('History › Conflicts (project) › toolbar Pull refused into the Conflicts state with the files; Resolve conflicts… lists them; a view opens with Base, Ours and Theirs and the page fits 1366×640; Take theirs, Take ours and Edit merged… resolve them; Finish merge commits as the signed-in user', async () => {
+    await check('History › Conflicts (project) › toolbar Pull refused into the Conflicts state with the files, which fits 1366×640 with its list in a box of its own; Resolve conflicts… lists them; a view opens with Base, Ours and Theirs and the page fits 1366×640; Take theirs, Take ours and Edit merged… resolve them; Finish merge commits as the signed-in user', async () => {
       const T = `${RUN}c`;
       const MF = `web-mf-${RUN}.txt`;
       const view0 = cgit(RA, `show HEAD:${VIEW}`);
@@ -2361,7 +2482,7 @@ with zipfile.ZipFile(out, 'w') as z:
       await api('POST', '/project-fetch', { project: PA });
       await graph(PA, ours);
       const wantPull = await pullText(RA);
-      const { said, listed } = await pullToResolve(button('Pull', toolbar()));
+      const { said, listed, stateOk, stateFit } = await pullToResolve(button('Pull', toolbar()));
       const open = refAt(RA, 'MERGE_HEAD') === tip;
       // Each take's command, from the files git has unmerged before any is resolved.
       const want = { pull: wantPull, theirs: takeText(unmergedIn(RA, VG), 'theirs'), ours: takeText(unmergedIn(RA, UG), 'ours'),
@@ -2398,13 +2519,13 @@ with zipfile.ZipFile(out, 'w') as z:
       const panelGone = !!(await until(async () => (await conflicts().count()) === 0, 30000, 500));
       // Back in step with the remote for the checks after these.
       await api('POST', '/project-push', { project: PA });
-      return pass(said && said.includes(CODE) && said.includes(VIEW) && said.includes(MF) && listed && open && rows === [MF, UG, VG].sort().join(',')
+      return pass(said && said.includes(CODE) && said.includes(VIEW) && said.includes(MF) && stateOk && listed && open && rows === [MF, UG, VG].sort().join(',')
         && once && sides.ours.includes(`ours ${T}`) && sides.theirs.includes(`theirs ${T}`) && !sides.base.includes(`ours ${T}`) && !sides.base.includes(`theirs ${T}`)
         && !fit.page.length && !fit.stray.length && markers && !editFit.page.length && !editFit.stray.length
         && viewTook && codeTook && mfTook && m && drawn && done.parents && done.meta === 'admin|Merge origin/main' && done.view === `theirs ${T}` && done.code
         && done.mf === `merged ${T}` && done.merge === '' && done.st === '' && panelGone
         && Object.keys(want).every((k) => cmds[k]),
-      `said "${(said || '').replace(/\n/g, ' ')}" listed=${listed} open=${open} rows ${rows}; once=${once} sides ${JSON.stringify(sides).slice(0, 300)}; fit ${JSON.stringify(fit)} edit ${JSON.stringify(editFit)} markers=${markers}; took ${viewTook} ${codeTook} ${mfTook}; merge ${m} ${JSON.stringify(done)} panel gone=${panelGone}; last action ${JSON.stringify(cmds)} want ${JSON.stringify(want)} ${await toastText()}`);
+      `said "${(said || '').replace(/\n/g, ' ')}" state ${JSON.stringify(stateFit)} listed=${listed} open=${open} rows ${rows}; once=${once} sides ${JSON.stringify(sides).slice(0, 300)}; fit ${JSON.stringify(fit)} edit ${JSON.stringify(editFit)} markers=${markers}; took ${viewTook} ${codeTook} ${mfTook}; merge ${m} ${JSON.stringify(done)} panel gone=${panelGone}; last action ${JSON.stringify(cmds)} want ${JSON.stringify(want)} ${await toastText()}`);
     });
 
     await check('History › Conflicts (project) › Finish merge is off with Commits off and Abort merge… with Reset and undo off, each saying why; Abort merge… › Cancel leaves it open; Abort merge puts HEAD and the files back and keeps the merge in a backup', async () => {
@@ -3646,6 +3767,22 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       await r.waitFor({ timeout: 15000 });
       return r;
     };
+    await check('Git ignore › the ? button beside the description opens its explanation beside it, not over the page\'s title and tabs', async () => {
+      await open('Settings › Git ignore');
+      const q = pg.getByRole('button', { name: 'What is not versioned by default', exact: true });
+      await q.click();
+      const popup = pg.locator('.gitcfg-help-pop').first();
+      await popup.waitFor({ timeout: 10000 });
+      const b = await q.boundingBox();
+      const p = await popup.boundingBox();
+      const tabs = await pg.locator('.gitcfg-tabs').first().boundingBox();
+      await q.click();
+      // Below the button, starting at its left edge (within a few pixels), and below the tab row.
+      const beside = !!(b && p && tabs) && p.y >= b.y + b.height - 2 && p.y <= b.y + b.height + 40
+        && Math.abs(p.x - b.x) <= 8 && p.y > tabs.y + tabs.height;
+      return pass(beside, `button ${JSON.stringify(b)} pop-up ${JSON.stringify(p)} tabs ${JSON.stringify(tabs)}`);
+    });
+
     await check('Git ignore › unticking a file and Save stops versioning it', async () => {
       await open('Settings › Git ignore');
       await (await searchRow('zz-web-fetch.txt')).locator('input[type=checkbox]').uncheck();
@@ -4231,9 +4368,16 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/${PR}`);
       await tab('Five everyday jobs');
       const jobs = pg.getByRole('list', { name: 'Five everyday jobs' });
       const names = await jobs.getByRole('button').allInnerTexts();
-      await button('Resolve a conflict', jobs).click();
-      const onChanges = await tabSelected('Changes');
-      return pass(names.join() === 'See what changed,Commit,Get others\' changes,Undo,Resolve a conflict' && onChanges, `jobs ${names}; Changes selected=${onChanges}`);
+      // Each of the five, from Help again each time: every one opens Changes, where its job is done.
+      const opened = {};
+      for (const job of names) {
+        await tab('Help');
+        await tab('Five everyday jobs');
+        await button(job, jobs).click();
+        opened[job] = await tabSelected('Changes') && !(await tabSelected('Help'));
+      }
+      return pass(names.join() === 'See what changed,Commit,Get others\' changes,Undo,Resolve a conflict' && names.every((j) => opened[j]),
+        `jobs ${names}; opened Changes ${JSON.stringify(opened)}`);
     });
 
     await check('Practice › at 1366×640 the tab shows every step with no page scroll', async () => {

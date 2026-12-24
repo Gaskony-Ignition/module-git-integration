@@ -22,7 +22,7 @@ export const shellWord = (s: string, win = windows()): string =>
 export const cliLine = (args: string[], win = windows()): string =>
   ["git", ...args].map((a) => shellWord(a, win)).join(" ");
 
-// Context for actions placed outside the Graph tab's own component (the remote toolbars) to report
+// Context for actions placed outside History's own component (the remote toolbars) to report
 // the command they ran. The default does nothing, so the page header's copies of them are unchanged.
 export const GitCommandLog = React.createContext<(cmd: GitCmd) => void>(
   () => undefined,
