@@ -332,11 +332,18 @@ module.exports = (h) => {
         throw e;
       } finally {
         // A check that failed half way leaves its dialogs open; the next one starts clean. Closing
-        // Merge Conflicts asks Abort Merge, whose modal prompt then takes every click.
+        // Merge Conflicts asks Abort Merge, whose modal prompt then takes every click: it opens
+        // after the close, so it is waited for and answered, ending the merge.
+        let closedMerge = false;
         for (const w of windows()) {
           if (!w.title || w.title === mainTitle || /Ignition Designer$/.test(w.title)) continue;
           if (passed && keep && keep.test(w.title)) continue;
+          if (w.title === 'Merge Conflicts') closedMerge = true;
           closeWin(w.title);
+        }
+        if (closedMerge && await waitWin('^Abort Merge$', 5000).catch(() => null)) {
+          await press('^Abort Merge$', 'Yes').catch(() => {});
+          await waitGone('^Merge Conflicts$', 30000).catch(() => {});
         }
       }
     });
@@ -788,14 +795,22 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(d.title.startsWith('Diff: ') && shown.includes('dz-b'), `title=${d.title}`);
     });
 
+    // HEAD moves while the Revert is still running in the Designer: the project reload
+    // (updateProject, on the EDT) and the History refresh come after. History lists the revert on
+    // top only once both are done; until then the next check's clicks and reads land mid-reload.
+    const revertShown = () => waitFor(() => {
+      const t = historyTable();
+      return t && t.rows.length && /^Revert/.test(cell(t, t.rows[0], 'Message'));
+    }, 60000, 'the revert at the top of History').catch(() => false);
     await dz('Commit Detail › Revert Commit makes a commit that undoes it', async () => {
       const w = hasWin('^Commit: ') || await openDetail(/^dz commit one, amended/);
       const before = headOf(PL);
       await press(exact(w.title), 'Revert Commit');
       await answer('Revert Commit', 'Yes');
       const after = await until(async () => (headOf(PL) !== before ? headOf(PL) : null), 30000, 1000);
-      return pass(after && gq(PL, 'rev-parse HEAD^') === before && /^Revert/.test(gq(PL, 'log -1 --format=%s'))
-        && !fileOf(PL, CSS).includes('dz-b'), `subject=${gq(PL, 'log -1 --format=%s')}`);
+      const shown = await revertShown();
+      return pass(after && shown && gq(PL, 'rev-parse HEAD^') === before && /^Revert/.test(gq(PL, 'log -1 --format=%s'))
+        && !fileOf(PL, CSS).includes('dz-b'), `shown=${shown} subject=${gq(PL, 'log -1 --format=%s')}`);
     });
 
     const backToMain = async () => {
@@ -826,7 +841,8 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       await rowMenu(mainTitle, colX(historyTable(), 'Message'), r.y, 'Revert Commit');
       await answer('Revert Commit', 'Yes');
       const after = await until(async () => (headOf(PL) !== before ? headOf(PL) : null), 30000, 1000);
-      return pass(after && !exists(PL, 'dz-x.txt') && /^Revert/.test(gq(PL, 'log -1 --format=%s')), `subject=${gq(PL, 'log -1 --format=%s')}`);
+      const shown = await revertShown();
+      return pass(after && shown && !exists(PL, 'dz-x.txt') && /^Revert/.test(gq(PL, 'log -1 --format=%s')), `shown=${shown} subject=${gq(PL, 'log -1 --format=%s')}`);
     });
 
     await dz('History row menu › Checkout Commit detaches the repository at that commit', async () => {
@@ -1339,14 +1355,17 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       writeFileAsRoot(SECP, JSON.stringify(j, null, 2) + '\n');
       const s = await writerPlat('POST', '/scan/config');
       if (!ok(s)) throw new Error(`config scan as ${GWW}: ${s.status}`);
-      // In force once the gateway's own record reads back as written.
+      // In force once the gateway's own record reads back as written. The scan route returns
+      // before the scan has applied, and a read while it applies can come back 200 with no
+      // config at all (the gateway logs NoSuchFileException on the outgoing version's
+      // .resources blob): that is not in force yet, so poll on.
       // Keys sorted: the file on disk and the API order them differently.
       const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
         ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
       const roles = (p) => JSON.stringify(sorted(p && p.securityLevels));
       const live = await until(async () => {
         const r = await writerPlat('GET', '/resources/singleton/ignition/security-properties');
-        return ok(r) && roles(r.json.config.writePermissions) === roles(want) ? true : null;
+        return ok(r) && r.json.config && roles(r.json.config.writePermissions) === roles(want) ? true : null;
       }, 30000, 1000);
       if (!live) throw new Error(`write permission not ${withheld ? 'withheld' : 'restored'} after the scan`);
       // The record change is config: let its auto-commit land before a check reads HEAD. Without
