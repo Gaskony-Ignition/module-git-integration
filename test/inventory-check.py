@@ -27,9 +27,10 @@ def js_unescape(s):
     return s.replace("\\'", "'").replace('\\"', '"').replace("\\\\", "\\")
 
 
-def found(q, names, body):
-    """A name, or one shortened with an ellipsis: its pieces in order inside one check's name."""
-    if q in names or q in body:
+def found(q, names):
+    """A name, or one shortened with an ellipsis: its pieces in order inside one check's name.
+    Only check names count: a name that survives only in a comment or a string is not a test."""
+    if q in names:
         return True
     parts = [x.strip() for x in q.split("…") if x.strip()]
     if not parts:
@@ -69,7 +70,7 @@ for row in rows:
                     for t in re.findall(r"(?:dz|dzk|check|step|test|it|t)\(\s*`([^`]*\$\{[^`]*)`", body)]
             for q in re.findall(r'"((?:[^"\\]|\\.)*)"', rest):
                 q = q.replace('\\"', '"')
-                if not found(q, names, body) and not any(
+                if not found(q, names) and not any(
                         pt.match(q) or all(x in pt.pattern.replace("\\", "") for x in q.split("…") if x.strip())
                         for pt in pats):
                     print(f"NO TEST {path} \"{q}\": {action}")
