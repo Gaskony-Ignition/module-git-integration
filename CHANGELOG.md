@@ -46,6 +46,9 @@ upstream's; everything below is this fork.
   names is not in the file it names.
 
 ### Fixed
+- Changes and History: the repository picker was missing while a graph loaded or after one failed,
+  so a repository whose graph was slow or failed left no way to pick another (GAS-487). It shows in
+  every state now.
 - At 1366×640 no tab or sub-tab scrolls the page, initialised or not, with the set-up checklist or
   without it (the review measured Changes at 773 px of 608, Remote, Policy and Runner at 742 and Git
   ignore at 658). On Changes the checklist is one line; the repository picker shares the Actions,

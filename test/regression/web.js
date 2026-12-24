@@ -1939,6 +1939,54 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(cfgShown === 1 && projShown && cfgGone === 0, `config head shown=${cfgShown} project head shown=${projShown} config head after=${cfgGone}`);
     });
 
+    // GAS-487: the graph's loading and error states once dropped the picker, so a repository whose
+    // graph was slow or failed left no way to pick another. The routes only hold or fail the graph
+    // read; the picker is clicked, and the outcome is the request it sends and the graph it draws.
+    await check('Changes and History › the repository picker is there and switches repository while a graph loads and after one fails', async () => {
+      const GLOB = '**/branch-graph?*';
+      const picker = () => pg.getByRole('combobox', { name: 'Repository', exact: true });
+      const pickerText = async () => (await picker().innerText().catch(() => '')).trim();
+      const drawn = () => pg.locator('.gitcfg-branches').first();
+      const out = {};
+      if (!pg || pg.isClosed()) await open();
+      for (const t of ['Changes', 'History']) {
+        const o = (out[t] = {});
+        // Loading: every graph read held until the end of this part.
+        const held = [];
+        const asked = [];
+        const hold = (r) => { asked.push(r.request().url()); held.push(r); };
+        await pg.route(GLOB, hold);
+        try {
+          await open(t);
+          o.loadingPicker = await picker().waitFor({ timeout: 30000 }).then(() => true, () => false);
+          o.loadingHeld = held.length > 0 && (await drawn().count()) === 0;
+          if (o.loadingPicker) await choose(pg, 'Repository', PA);
+          o.loadingAsked = !!(await until(async () => asked.some((u) => u.includes(`project=${encodeURIComponent(PA)}`)), 10000, 200));
+          o.loadingShows = await pickerText();
+          o.stillLoading = (await drawn().count()) === 0;
+        } finally {
+          await pg.unroute(GLOB, hold).catch(() => {});
+          for (const r of held) await r.continue().catch(() => {});
+        }
+        o.loadedAfter = await drawn().waitFor({ timeout: 30000 }).then(() => true, () => false) && (await pickerText()) === PA;
+        // Failed: every graph read answered with an error, then the picker used to leave it.
+        const fail = (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: `graph refused ${RUN}` }) });
+        await pg.route(GLOB, fail);
+        try {
+          await open(t);
+          o.errorShown = await pg.getByText(`graph refused ${RUN}`).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+          o.errorPicker = await picker().isVisible().catch(() => false);
+        } finally {
+          await pg.unroute(GLOB, fail).catch(() => {});
+        }
+        if (o.errorPicker) await choose(pg, 'Repository', PA);
+        o.errorAfter = await drawn().waitFor({ timeout: 30000 }).then(() => true, () => false) && (await pickerText()) === PA;
+      }
+      const ok = Object.values(out).every((o) => o.loadingPicker && o.loadingHeld && o.loadingAsked && o.loadingShows === PA
+        && o.stillLoading && o.loadedAfter && o.errorShown && o.errorPicker && o.errorAfter);
+      return pass(ok, JSON.stringify(out));
+    });
+
     for (const [field, label, text, want] of [
       ['message', 'Message', () => `graph alpha ${RUN}`, () => [gc.c1]],
       ['author', 'Author', () => `Graph Author ${RUN}`, () => [gc.c1]],
