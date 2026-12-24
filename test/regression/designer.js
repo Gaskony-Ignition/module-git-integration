@@ -26,7 +26,11 @@ module.exports = (h) => {
   const PROBE_PORT = 47999;
   const RUN = E.DZ_RUN || Date.now().toString(36).slice(-5);
   const P = (base) => `Dz${base}_${RUN}`;
-  const DENV = E.DESIGNER_DOCKER_HOST ? { ...process.env, DOCKER_HOST: E.DESIGNER_DOCKER_HOST } : process.env;
+  // designer-ssh/ssh first on PATH: that engine's docker commands and the gateway forward ride an
+  // ssh connection of their own (why: its header).
+  const DENV = E.DESIGNER_DOCKER_HOST
+    ? { ...process.env, DOCKER_HOST: E.DESIGNER_DOCKER_HOST, PATH: `${path.join(__dirname, 'designer-ssh')}:${process.env.PATH}` }
+    : process.env;
 
   // ── the container and X ────────────────────────────────────────────────────────────────────
   function dk(args, input) {
@@ -226,7 +230,7 @@ module.exports = (h) => {
         ? ['-O', 'forward', '-R', `${gwPort}:127.0.0.1:${gwPort}`, E.DESIGNER_FORWARD_SSH]
         : ['-S', path.join(process.env.HOME, '.cache/rig', `${E.RIG_NAME}.sock`), '-O', 'forward',
           '-L', `${host}:${gwPort}:127.0.0.1:${gwPort}`, 'rig'];
-      spawnSync('ssh', fwd, { encoding: 'utf8' });
+      spawnSync('ssh', fwd, { encoding: 'utf8', env: DENV });
     }
     if (!reachable(url)) throw new Error(`the Designer container cannot reach ${url}`);
     return url;
