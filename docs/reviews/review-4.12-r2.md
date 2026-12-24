@@ -22,11 +22,12 @@ the same one.
    `getUncommitedChangesImpl`) filters with `GitManager.filterJsonOrderingChanges` instead, a plain
    Gson equality, so it still lists `project.json`. Ignition writes `"parent": ""` into every
    imported `project.json` (repo CLAUDE.md), so after a clone or pull the panel shows `project.json`
-   and Discard Changes on it fails with "'project.json' has no uncommitted change to discard."; with
-   it among several picked rows, nothing at all is discarded. On `origin/main` the same RPC checked
-   the path out and succeeded. The same split applies to a resource's `files` order in
-   `resource.json` where it is listed. No test covers it: `DesignerDiscardTest` has no reformatted
-   file.
+   and its row menu's Discard Changes fails with "Failed to discard changes: 'project.json' has no
+   uncommitted change to discard." (`GitBaseAction.java:826-831`), while the row stays listed. On
+   `origin/main` the same RPC checked the path out and succeeded, so this is a regression in a
+   changed action. (A `resource.json` whose only change is its `files` order is hidden from the
+   panel as metadata-only, so `project.json` is the case that shows.) No test covers it:
+   `DesignerDiscardTest` has no reformatted file and designer.js discards a code file.
    *Proof:* a scratch JUnit test (not committed) in `gateway/src/test/.../managers/`: commit
    `{"title":"A","enabled":true}` as `project.json`, rewrite it as
    `{"title":"A","enabled":true,"parent":""}`; `GitManager.filterJsonOrderingChanges` returns
