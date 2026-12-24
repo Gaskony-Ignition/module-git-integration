@@ -1,7 +1,11 @@
-# Review 4.12 r2 (GAS-487) — in progress
+# Review 4.12 r2 (GAS-487)
+
+Verdict: HOLD
 
 Independent re-review of `cloud/git-4.12` (head 3dde7b2) against `origin/main`, 24/12/2026, in a
-cloud session. Verdict pending: runs still going.
+cloud session. One finding holds the release: a regression in the Designer's Discard Changes,
+which 4.12 rewrote. The picker finding from the earlier review is fixed, and its test was
+break-checked here.
 
 ## The picker finding
 
@@ -11,7 +15,7 @@ repository (`key={repo}`) and the page reload in `open()` resets the picked repo
 gateway's, so the web check's "error" half really picks a new repository rather than re-reading
 the same one.
 
-## Findings (draft)
+## Findings
 
 1. **The Designer's Discard Changes refuses a row the Designer lists: `project.json` after
    Ignition's rewrite.**
@@ -36,10 +40,46 @@ the same one.
    Fix by listing through the same `IgnitionReformat` filter, or by skipping (not refusing) a path
    that is only reformatted; add the case to `DesignerDiscardTest` and the designer phase.
 
-## Runs (draft)
+## Runs
 
 - `./gradlew build test -Punsigned` (JDK 17, Maven Central mirror via an uncommitted
   `~/.gradle/init.d` script): BUILD SUCCESSFUL, 378 tests, 0 failures (gateway and headless Designer
   units).
 - `test/regression/docker.sh --only web --modl <that build>` on a throwaway
   `inductiveautomation/ignition:8.3.10` gateway: **248 passed, 0 failed**.
+- Break-check of the picker test: `GraphView.tsx` as at c6dac18 (fix reverted) in a separate
+  worktree, built unsigned, same web phase on a fresh gateway: **247 passed, 1 failed**. Only the
+  new check failed, on both tabs:
+  `loadingPicker:false, loadingAsked:false, errorShown:true, errorPicker:false`. It passes on the
+  fixed build (above), so the check depends on the fix.
+- Finding 1's probe: a scratch JUnit test, run with `./gradlew :gateway:test --tests` and then
+  deleted (not committed).
+- `python3 test/inventory-check.py`: 571 rows, 0 missing. `modules/test-gate.sh .` (workspace):
+  no uncovered row, missing file or unknown suite. It fails only because no suite has a pass
+  marker for HEAD yet, which is expected before a release.
+- Sandbox notes: the three `gitreg-*` images were built with the proxy's CA (runner) and host
+  networking, labelled with the repo Dockerfiles' hashes so `docker.sh` used them. No repo file
+  changed. JDK 17 was installed from apt.
+
+## Not run
+
+- **Designer phase** (`test/regression/designer.js`): there is no Designer in the cloud, so this is
+  not counted against the code. The 4.12 changes to designer.js (Discard and Undo, the Pull popup,
+  the Commit panel's Pull/Push/Fetch buttons) have still never run anywhere. The release gate needs a
+  `designer` pass for HEAD before release.
+- Scheduled and gateway phases (`sep1` … `sync`): the gateway code changes since main are the
+  Designer discard/undo RPCs, removal of `checkoutCommit`, and wording. The discard/undo path is
+  covered by `DesignerDiscardTest` (run above) and by designer.js (not run).
+- The lint gate (`standards/gate/lint-gate.sh`): the standards repo is not in this session.
+  `lint-baseline.json` is `[]`, and the module has no Ignition project code for the gate to lint.
+
+## Checked, no finding
+
+- The Designer discard/undo RPCs take `GitManager.lockFor(repo)` (the `DataDirGitManager` lock in
+  Combined), check `PolicyGate RESET_UNDO`, act as the RPC session (`caller`/`project`), pass paths
+  through `SafePaths.repoPath`, and refuse `../` (`aPathOutsideTheProjectIsRefused`). Undo needs the
+  exact id of the repository's last action, and that action must be a discard.
+- `GET /remote`'s new `credential` field is a boolean only; no secret or secret name is exposed.
+- Removing `checkoutCommit` removes a Designer RPC only (no scripting function), and the CHANGELOG
+  records it.
+- `PruneSetting` invalidates `remote`, so the tick follows the saved value.
