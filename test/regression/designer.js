@@ -76,7 +76,19 @@ module.exports = (h) => {
   const typeSecret = (text) => dk(['exec', '-i', ...xenv(), C, 'xdotool', 'type', '--delay', '20', '--file', '-'], text);
   const wm = (...args) => spawnSync('docker', ['exec', ...xenv(), C, 'wmctrl', ...args], { encoding: 'utf8', env: DENV });
   // Raise a window by its exact title before clicking in it, so a click never lands on another.
-  const activate = (title) => { if (title) wm('-F', '-a', title); };
+  // Callers pass a window's exact title or a pattern for it (rowMenu, choose, menu); wmctrl -F takes
+  // only the exact title, so a pattern is first matched to the open window it names. Passed as it
+  // was, a pattern raised nothing, and a row menu aimed at Branch Management, with the main frame in
+  // front, landed on the main frame.
+  const activate = (title) => {
+    if (!title) return;
+    let t = title;
+    try {
+      const ws = windows();
+      if (!ws.some((w) => w.title === title)) t = (ws.find((w) => new RegExp(title).test(w.title)) || {}).title || title;
+    } catch (e) { /* probe busy: try the title as given */ }
+    wm('-F', '-a', t);
+  };
   const closeWin = (title) => wm('-F', '-c', title);
 
   // ── the probe ──────────────────────────────────────────────────────────────────────────────
@@ -1211,6 +1223,9 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       }, 10000, 'branch lists, in place');
     }
     const refreshButtons = () => find(BM, 'AbstractButton', '', '^Refresh$').sort((a, b) => a.x - b.x);
+    // Branch Management raised first, as every other click here: with the main frame in front the
+    // press lands on the main frame where the probe places the button.
+    const refreshList = (i) => { activate(BM); click(...centre(refreshButtons()[i])); };
     await dz('Status bar › branch button opens Branch Management listing the branches', async () => {
       const l = await openBranches();
       return pass(l[0].items.some((i) => /^main/.test(i.text)) && statusText() === 'main', JSON.stringify(l[0].items.map((i) => i.text)));
@@ -1239,7 +1254,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await openBranches();
       g(PL, 'branch dz-gw main');
       const before = !!localItem(/^dz-gw/);
-      click(...centre(refreshButtons()[0]));
+      refreshList(0);
       const after = await waitFor(() => localItem(/^dz-gw/), 10000, 'dz-gw').catch(() => null);
       return pass(!before && after, `before=${before} after=${!!after}`);
     });
@@ -1256,7 +1271,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await openBranches();
       const before = !!remoteItem(/dz-remote/);
       const n = logLines().length;
-      click(...centre(refreshButtons()[1]));
+      refreshList(1);
       const after = await waitFor(() => remoteItem(/origin\/dz-remote/), 30000, 'origin/dz-remote').catch(() => null);
       // On a miss: did the fetch reach the git server, did the gateway get the ref, what was on screen.
       const seen = after ? '' : ` fetches=${newLog(n).length} ref=${!!gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote')} windows=${JSON.stringify(windows().map((w) => w.title))}`;
@@ -1275,7 +1290,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       // Delete refuses a branch with commits on no remote; the merge rounds left main unpushed.
       g(PL, 'branch -f dz-gw refs/remotes/origin/main');
       await openBranches();
-      click(...centre(refreshButtons()[0]));
+      refreshList(0);
       const it = await waitFor(() => localItem(/^dz-gw/), 10000, 'dz-gw row');
       await rowMenu(BM, it.x, it.y, 'Delete');
       await answer('Confirm Delete', 'Yes');
@@ -1458,7 +1473,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await gatewayWrite(true);
       const from = branchOf(PL);
       await openBranches();
-      click(...centre(refreshButtons()[0]));
+      refreshList(0);
       const it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
       await rowMenu(BM, it.x, it.y, 'Checkout');
       if (await waitWin('^Checkout Branch$', 5000).catch(() => null)) await answer('Checkout Branch', 'Yes');
@@ -1481,7 +1496,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     await dz('Combined › Branch popup › Delete without the gateway\'s config write permission is refused and keeps the branch', async () => {
       await gatewayWrite(true);
       await openBranches();
-      click(...centre(refreshButtons()[0]));
+      refreshList(0);
       const it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
       await rowMenu(BM, it.x, it.y, 'Delete');
       await answer('Confirm Delete', 'Yes');
@@ -1494,7 +1509,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const out = {};
       try {
         await openBranches();
-        click(...centre(refreshButtons()[0]));
+        refreshList(0);
         let it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
         await rowMenu(BM, it.x, it.y, 'Checkout');
         if (await waitWin('^Checkout Branch$', 5000).catch(() => null)) await answer('Checkout Branch', 'Yes');
@@ -1515,7 +1530,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         await waitFor(() => statusText() === 'dz-cw-made', 60000, 'dz-cw-made on the status bar').catch(() => null);
         cgit('.', 'checkout -q main');
         await openBranches();
-        click(...centre(refreshButtons()[0]));
+        refreshList(0);
         it = await waitFor(() => localItem(/^dz-cw-made/), 10000, 'dz-cw-made row').catch(() => { throw new Error(`no dz-cw-made row; ${JSON.stringify(out)}`); });
         await rowMenu(BM, it.x, it.y, 'Delete');
         await answer('Confirm Delete', 'Yes');
