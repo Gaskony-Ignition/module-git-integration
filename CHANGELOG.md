@@ -105,6 +105,12 @@ upstream's; everything below is this fork.
   <name> --rig oci --only designer`) and the scheduled phase. Every Versioning page picture in
   README.md and docs/ was retaken by that shots.sh run; the two Designer pictures
   (project-browser-badges.png, designer-branch-cleanup.png) need a real Designer and were not.
+- The repository picker (GAS-487, after the re-review): a web check holds every graph read, then
+  answers every one with an error, on Changes and on History, and each time the picker must be
+  there and pick a project (the request it sends, then the graph it draws). Seen failing on the
+  build without the fix (247 passed, 1 failed: the picker missing in both states on both tabs),
+  then restored. Web phase 248 of 248 three times on the fixed build (`docker.sh --only web`,
+  `inductiveautomation/ignition:8.3.10`, unsigned), two of them in a row; unit tests 378 of 378.
 - Break-checks after the review, each seen failing, then restored: the 4.12.0 page as reviewed
   (0e7d9db's bundle, `WEB_BUNDLE`): the not-initialised sweep failed (six tabs scrolled,
   Initialize versioning at y=720–760) and the set-up sweep failed (Remote, Policy, Runner and Git
