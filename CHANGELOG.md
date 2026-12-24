@@ -6,6 +6,9 @@ upstream's; everything below is this fork.
 ## [4.12.0] - 2026-12-23
 
 ### Changed
+- Merged with 4.11.1: its fixes (the Designer shows the gateway's reason for a refusal, a loose file
+  at a project root is not imported as a resource, the Combined Designer checks) are in 4.12.0, in
+  4.12's words (Switch, Take ours, Finish merge, Abort merge).
 - The Versioning page's ten tabs are five: **Changes** (what is uncommitted, with Commit, Discard,
   Undo and the remote's Fetch, Pull and Push), **History** (the graph, which was the Graph tab, now
   with the Gateway history tab's Restore as "Restore this version…" on a commit), **Projects**,
@@ -35,6 +38,18 @@ upstream's; everything below is this fork.
 - docs/GETTING-STARTED.md and docs/EVERYDAY.md, for people new to git.
 - History's Show older commits draws 200 more, up to 500 (Load older commits, from the Gateway
   history tab).
+- SECURITY.md: how to report a security problem.
+- `test/regression/shots.sh` retakes the Versioning page's pictures in docs/images, each inside the
+  web check that sets its state up; `test/inventory-check.py` fails when a test the Action inventory
+  names is not in the file it names.
+
+### Fixed
+- The ignored-changes notice ("resources changed by users are ignored by Git ignore") shows on
+  Changes and Settings › Git ignore only. Above every tab it pushed Help › Practice past 1366×640.
+- Match remote's dialog said "1 uncommitted change are discarded"; one commit or one change now
+  reads "is".
+- A fresh clone builds: the branch carried `web-ui/node_modules` as a link to itself, so yarn could
+  not create the folder.
 
 ### Removed
 - The Gateway history tab's grid search: History's search covers it.
@@ -46,9 +61,28 @@ upstream's; everything below is this fork.
   versioning checklist, the header without remote buttons, the tabs, What changed and Commit on
   Changes, the Conflicts state, Switch on branch rows, Reset opening on Hard, Show older commits,
   Restore this version in History, Help's five jobs. run.sh runs the web and designer phases alone.
-- Release run, docker.sh on 23/12/2026 with an unsigned build of this code (given with `--modl`, as
-  for 4.11.1): gateway phases 194 of 194, web phase 241 of 241. The Designer phase was not run here
-  (no Designer): its changed checks await a run on a real Designer.
+- The Action inventory names each 4.12 surface (Settings › Remote, Configure versioning › Layout,
+  Push rather than Remote sync) and has a row, with a check, for the checklist's Settings › Remote
+  link on Changes, Configure versioning's Changes › Push link, What changed's Hide, the notice's tabs
+  and Match remote's singular. Every test it names exists (`test/inventory-check.py`).
+- Run on 24/12/2026 in a sandbox, `run.sh --local` with an unsigned build of the final code and the
+  suite's gateway and git-server images built locally. Unit tests twice: 275 gateway and 103
+  Designer, all passed each time. Gateway phases: 194 of 194 twice on the build before the two page
+  fixes (the gateway code is the same) and 194 of 194 twice on the final build. Web phase on the
+  final build: 243 of 243 twice, and 243 of 243 in the shots.sh run that took the pictures. Before
+  the notice fix both web runs failed the Practice fit check (242 of 243). Not run: the Designer
+  phase (no Designer in the sandbox), so the 4.11.1 Designer checks in 4.12's words, Discard's
+  Undo and the labelled Commit-tab buttons await a run on a real Designer; and the scheduled phase.
+  The two Designer pictures (project-browser-badges.png, designer-branch-cleanup.png) were not
+  retaken.
+- Break-checks for the new checks, each seen failing, then restored: the credential step's link
+  sent to Logs; Configure versioning's Changes › Push link leaving the drawer open; What changed
+  without Hide (one broken bundle, `WEB_BUNDLE`, 3 checks failed); the notice back on every tab
+  (its check and the Practice fit check failed); "are" for one change (its check failed); a renamed
+  web check and a missing test file (`test/inventory-check.py` failed); RpcReasons not unwrapping
+  (RpcReasonsTest failed).
+- Earlier run, docker.sh on 23/12/2026 before the merge with 4.11.1: gateway phases 194 of 194, web
+  phase 241 of 241.
 - Break-checks, all built into one module and run together, each seen failing (41 checks failed),
   then restored: no Set up versioning checklist; Fetch put back in the header; What changed showing
   no diff; no Switch button on branch rows; Reset opening on Mixed; Help without the five jobs; Show
