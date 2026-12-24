@@ -360,6 +360,11 @@ module.exports = (h) => {
   // keep: a window the next check goes on in, left open when this one passes.
   const dz = async (name, fn, { keep } = {}) => {
     if (only && !only.test(name)) return;
+    // Keeps the suite's own gateway session alive: the default identity provider ends a session idle
+    // for 30 min (sessionInactivityTimeout), and most checks here act through the Designer and docker
+    // only, so on a slow run the session lapsed and every later route call got 401. A platform
+    // request every minute kept a session alive past 32 min; one left idle 31 min got 401.
+    await plat('GET', '/projects/list').catch(() => {});
     let passed = false;
     // On a failure, the last mouse presses the Designer received (where each landed), from the probe.
     // and the windows then open.
