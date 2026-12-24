@@ -39,9 +39,37 @@ module.exports = (h) => {
     return ['-u', 'abc', '-e', 'DISPLAY=:1', '-e', 'HOME=/config', '-e', `XAUTHORITY=${xauth}`];
   }
   const xdo = (...args) => dk(['exec', ...xenv(), C, 'xdotool', ...args.map(String)]);
-  const click = (x, y) => xdo('mousemove', x, y, 'click', '1');
-  const dblclick = (x, y) => xdo('mousemove', x, y, 'click', '--repeat', '2', '--delay', '120', '1');
-  const rclick = (x, y) => xdo('mousemove', x, y, 'click', '3');
+  const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  // Before every mouse press: nothing in front of the point that would take it instead. A click
+  // sent while a progress dialog is up, while a modal it does not land in is showing, or into a
+  // window that does not have the focus yet (a dialog just closed) is swallowed or hits the wrong
+  // thing. Waits on what the probe reports; throws, naming what was in the way, if it never clears.
+  function clickReady(x, y) {
+    const end = Date.now() + 30000;
+    let why = '';
+    while (Date.now() < end) {
+      let ws = null;
+      try { ws = windows(); } catch (e) { why = e.message; }
+      if (ws) {
+        const inside = (w) => x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h;
+        const busy = ws.find((w) => /InitProgressDialog/.test(w.cls));
+        const modals = ws.filter((w) => w.modal);
+        // The smallest window under the point is the one drawn on top of it.
+        const under = ws.filter(inside).sort((a, b) => a.w * a.h - b.w * b.h)[0];
+        const popup = under && !under.title && !/FloatingContainer/.test(under.cls);
+        if (busy) why = `progress dialog ${busy.cls}`;
+        else if (modals.length && !modals.some(inside)) why = `modal ${modals.map((w) => w.title).join(',')} in front`;
+        else if (!under) why = 'no window under the point';
+        else if (!popup && !under.focused) { why = `${under.title} not focused`; activate(under.title); }
+        else return;
+      }
+      nap(200);
+    }
+    throw new Error(`click at ${x},${y} never clear: ${why}`);
+  }
+  const click = (x, y) => { clickReady(x, y); xdo('mousemove', x, y, 'click', '1'); };
+  const dblclick = (x, y) => { clickReady(x, y); xdo('mousemove', x, y, 'click', '--repeat', '2', '--delay', '120', '1'); };
+  const rclick = (x, y) => { clickReady(x, y); xdo('mousemove', x, y, 'click', '3'); };
   const key = (k) => xdo('key', '--', k);
   const type = (text) => xdo('type', '--delay', '30', '--', text);
   // A password or key reaches xdotool on stdin, never in argv (a key's newlines type as Return).
