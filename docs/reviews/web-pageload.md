@@ -1,8 +1,9 @@
 # Web phase: the page that never loads
 
-Branch `fix/designer-suite-races`, Git Integration 4.11.1 candidate. Cause not found: the fault does
-not occur on the Docker gateway `test/regression/docker.sh` starts, so this records what the capture
-holds and what was ruled out, for the next run on a rig.
+Applies to Git Integration 4.12.0: its web phase and failure capture (`test/regression/web.js`) are the
+ones these runs used. The runs used the unsigned 4.11.1 build of `b0e0372` and one 4.12.0 build (below).
+Cause not found: the fault does not occur on the Docker gateway `test/regression/docker.sh` starts, so
+this records what the capture holds and what was ruled out, for the next run on a rig.
 
 ## The fault
 
@@ -39,8 +40,8 @@ finished), or a pending `/data/app/*` read (the app waiting on the gateway).
 build of `b0e0372`, with the capture), three at a time on a 4-core machine (load 4 to 8): five at
 full speed, nine with the gateway held to one CPU (`docker update --cpus 1`), five of those also with
 the browser's container held to half a CPU. 12 passed 233 of 233; the other two are below. The fault
-occurred in none. The last eight ran with two test changes for those two faults, since withdrawn
-(neither was shown to be their cause); they touch no page load. One web run of the 4.12.0 build
+occurred in none. The last eight ran with two test changes aimed at those two faults, which are not in
+the suite (neither was shown to be their cause); they touch no page load. One web run of the 4.12.0 build
 (`cloud/git-4.12-next`) passed 248 of 248. At the rigs' rate, no fault in 14 runs has a chance
 below one in ten thousand: whatever triggers it is in the rigs' setup (their load, file system or
 network), not in the suite's order of checks.
