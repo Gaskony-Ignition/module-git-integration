@@ -29,7 +29,7 @@ push and pull without risk.
 Uncommitted work is marked in the Project Browser: green is new, amber changed, and a folder
 carries the state of what is inside it.
 
-![Change badges in the Designer's Project Browser](docs/images/project-browser-badges.png)
+![Change badges in the Designer's Project Browser: amber dot on a changed view and its folder](docs/images/project-browser-badges.png)
 
 The gateway's **Platform → System → Versioning** page has five tabs: **Changes**, **History**,
 **Projects**, **Settings** (Remote, Credentials, Policy, Runner, Git ignore) and **Logs**, with
