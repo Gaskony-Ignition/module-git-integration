@@ -25,6 +25,11 @@ val releaseVersion = file("version.properties").readLines()
 
 allprojects {
     version = "$releaseVersion.$timestamp"
+
+    // Sources are UTF-8 (arrows and dashes in strings); without this javac reads them in the
+    // platform charset, which under an unset or POSIX locale mangles them.
+    tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }
+    tasks.withType<Javadoc>().configureEach { options.encoding = "UTF-8" }
 }
 
 ignitionModule {
