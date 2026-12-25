@@ -54,4 +54,18 @@ it did on main; the row then returns, as it did on main.
 
 ## Runs
 
-See the commit that adds this file's run results below.
+- `rm -rf build/moduleContent && ./gradlew build test -Punsigned` (JDK 17 from apt, Maven Central
+  through an uncommitted `~/.gradle/init.d` mirror script, as Central answered 429): BUILD
+  SUCCESSFUL, 379 tests, 0 failures (gateway and headless Designer units; r2 had 378, plus the new one).
+- `test/regression/docker.sh --only web --modl build/GitIntegration-4.12.0.unsigned.modl` on a
+  throwaway `inductiveautomation/ignition:8.3.10` gateway: **248 passed, 0 failed**. The three
+  `gitreg-*` images were built from scratch copies of the repo Dockerfiles with the proxy's CA added,
+  labelled with the repo Dockerfiles' hashes so `docker.sh` used them; no repo file changed.
+  Containers removed after.
+- `python3 test/inventory-check.py`: 571 rows, 0 missing.
+
+## Not run
+
+- The designer phase, including the new check: no Designer here. The release gate still needs a
+  `designer` pass for HEAD from the workstation.
+- The unsigned build is for tests only; a release `.modl` is signed on the workstation.
