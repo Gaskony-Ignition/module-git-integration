@@ -116,9 +116,8 @@ and diffs, switch and clean up branches, and push or pull. What the Designer ref
 
 **On the gateway** — versions the data directory as code, commits automatically when a config
 resource changes, shows history and per-commit diffs, restores a previous version, and pushes to
-a remote. **Git ignore** edits `.gitignore` directly (unticking a tracked path also untracks it),
-keeping its own lines between `# >>> Git Integration` markers. **Join remote history** links this
-gateway to a branch another gateway started, and lists the files its commit would delete.
+a remote. **Git ignore** edits `.gitignore` directly. **Join remote history** links this gateway
+to a branch another gateway started.
 
 **Nothing is thrown away unseen** — Match remote lists what it will discard first. What Reset,
 Match remote, Sync — replace, Discard or a forced branch delete throws away is kept 7 days under
@@ -133,10 +132,9 @@ Runner — repo updates, Sync — pull or Sync — replace. It only brings chang
 pushed. What each does: [docs/AUTOMATION.md](docs/AUTOMATION.md).
 
 **Deployment modes** — on a gateway running in a mode (Dev, Prod), **Settings › Policy** sets what
-the module may do there: push, commits, branch and layout switches, which deliveries, which remote
-hosts, and whether a delivery must be a commit merged on GitHub. Each mode can override it. Each
-essential action writes one row to the gateway's audit profile. [docs/MODES.md](docs/MODES.md) has
-the setup.
+the module may do there: push, commits, branch and layout switches, deliveries and remote hosts.
+Each essential action writes one row to the gateway's audit profile. [docs/MODES.md](docs/MODES.md)
+has the setup.
 
 ![Settings › Policy, with a setting's help open](docs/images/versioning-policy.png)
 
