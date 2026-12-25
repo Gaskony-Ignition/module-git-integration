@@ -53,7 +53,8 @@ before; the 2027 form is used only when the 8.3 one is missing.
 - **Tag configuration read (`GitTagManager.readConfigs`).** 8.3's
   `getTagConfigsAsync(List, boolean, boolean)` became `getTagConfigsAsync(TagConfigQuery)`. The tag
   snapshot calls the 2027 form by reflection (the class is not in the 8.3 SDK) only when the 8.3
-  method is missing. The Designer's tag snapshot has not been run on 2027.
+  method is missing. `GitTagManager2027Test` runs that read against the 2027.2.0-beta4 SDK; the
+  Designer's tag snapshot itself has not been run on 2027.
 
 Nothing else differed: sign-in, the commissioning screen and the Versioning page work on both
 versions unchanged.
@@ -62,7 +63,10 @@ versions unchanged.
 
 - Unit: `ProjectPropsTest` (2027's `getIdps()` list: one, several, blank names, none, and an object
   without the method) and `LegacyStoreTest` (present when the class loads, absent when it is missing,
-  and the 8.3 SDK has the store).
+  and the 8.3 SDK has the store). `GitTagManager2027Test` (`./gradlew :gateway:test2027`, needs a Java 25
+  toolchain) links the module's classes, built against 8.3, to the 2027.2.0-beta4 SDK with a stand-in
+  tag provider: the 8.3 call fails with `NoSuchMethodError` as on a 2027 gateway, and the query built
+  by reflection must ask for the paths, recursive, local properties only.
 - Suites (`docs/TESTING.md`, "Ignition 2027"): `IGNITION=<version>` picks the gateway for `run.sh`
   (`--ignition` for `docker.sh`), and the suite installs the file for that version by name. Before a
   gateway starts, `run.sh` reads `requiredIgnitionVersion` from the file's `module.xml` and stops if it

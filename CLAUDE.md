@@ -111,7 +111,8 @@ No Vision client scope.
   `AuditRecordBuilder` (use `DefaultAuditRecord.newBuilder()`), `GlobalProps.getIdp()` and
   `getTagConfigsAsync(List, boolean, boolean)` (2027's forms by reflection, only when the 8.3 method is
   missing), and gives `req.getActor()` as `idp:<provider>:<path>:<name>`: name route users with `actor(req)`.
-  Check a change links on 2027 with the `regression2027` suite (`docs/TESTING.md`).
+  Check a change links on 2027 with the `regression2027` suite (`docs/TESTING.md`); a reflective 2027
+  path gets a test in `gateway/src/test2027` (`./gradlew :gateway:test2027`, Java 25, the 2027 SDK).
 
 ## Module packaging
 

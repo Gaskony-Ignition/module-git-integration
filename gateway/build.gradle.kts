@@ -58,3 +58,33 @@ tasks.test {
     environment("XDG_CONFIG_HOME", home.absolutePath)
     environment("GIT_CONFIG_NOSYSTEM", "1")
 }
+
+// The 2027 branches, which run only where Ignition 2027 removed an 8.3 method, driven against the
+// real 2027.2.0-beta4 SDK: this module's classes, compiled against 8.3 as they ship, linked as a 2027
+// gateway links them. The 2027 SDK needs Java 25 (what a 2027 gateway runs), so these compile and run
+// on a Java 25 toolchain, in their own task (the unit2027 suite, docs/TESTING.md), not in `test`.
+val sdk2027 = "2027.2.0-beta4"
+val test2027Set = sourceSets.create("test2027") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+dependencies {
+    "test2027Implementation"("com.inductiveautomation.ignitionsdk:ignition-common:$sdk2027")
+    "test2027Implementation"("com.inductiveautomation.ignitionsdk:gateway-api:$sdk2027")
+    "test2027Implementation"("org.junit.jupiter:junit-jupiter-api:5.14.4")
+    "test2027Implementation"("org.assertj:assertj-core:3.27.7")
+    "test2027RuntimeOnly"("org.junit.jupiter:junit-jupiter-engine:5.14.4")
+    "test2027RuntimeOnly"("org.junit.platform:junit-platform-launcher:1.14.4")
+    "test2027RuntimeOnly"("org.slf4j:slf4j-simple:2.0.20")
+}
+val test2027 = tasks.register<Test>("test2027") {
+    description = "Runs the 2027 branches against the Ignition 2027 SDK."
+    group = "verification"
+    testClassesDirs = test2027Set.output.classesDirs
+    classpath = test2027Set.runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
+    useJUnitPlatform()
+}
+tasks.named<JavaCompile>("compileTest2027Java") {
+    javaCompiler.set(javaToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(25)) })
+}

@@ -3,9 +3,9 @@
 `./gradlew test` runs the gateway's unit tests (branches, layout, Git ignore, policy, URLs, paths,
 sync and delivery records) and the Designer's panels and actions against a mocked RPC. Everything that
 needs a running gateway is in the regression suite. A row of the action inventory below whose only
-test is a unit test or a mocked-RPC Designer test carries the suite `unit` or `designer-unit`, and is
+test is a unit test or a mocked-RPC Designer test carries the suite `unit`, `unit2027` or `designer-unit`, and is
 **not** counted as covered by the real gateway, page or Designer, because a mock stands in for the
-thing the row names. There are 50 such rows: 16 `unit` and 34 `designer-unit`.
+thing the row names. There are 51 such rows: 16 `unit`, 1 `unit2027` and 34 `designer-unit`.
 
 ## Building
 
@@ -297,6 +297,7 @@ definitions those phases would trip over. The three:
 | RPC getUncommitedChanges (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Refresh lists a change made on the gateway at once" | designer |
 | RPC isRegisteredUser (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Status bar › user button opens User Credentials" | designer |
 | RPC snapshotTags (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Tags snapshots the gateway tag providers into the project" | designer |
+| Tag snapshot's read on Ignition 2027: `GitTagManager.readConfigs` falls back to `getTagConfigsAsync(TagConfigQuery)` built by reflection (the 8.3-built classes against the 2027.2.0-beta4 SDK, a stand-in provider) | gateway | `gateway/src/test2027/java/com/operametrix/ignition/git/managers/GitTagManager2027Test.java` readConfigsAsksTheProviderWithARecursiveLocalPropertiesQueryForThePaths, theSdkIsIgnition2027s | unit2027 |
 | RPC snapshotThemes (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Themes snapshots the project's theme into the project" | designer |
 | RPC snapshotImages (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Images snapshots the project's images folder into the project" | designer |
 | RPC setupLocalRepo (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Init Repo › No, initialize locally › Initialize makes the repository and its first commit" | designer |
@@ -722,6 +723,7 @@ definitions those phases would trip over. The three:
 |---|---|
 | unit | `./gradlew test` |
 | designer-unit | `./gradlew :designer:test -x :web-ui:build` |
+| unit2027 | `./gradlew :gateway:test2027` |
 | regression | `test/regression/run.sh gitreg --rig oci` |
 | web | `test/regression/run.sh gitweb --rig oci --only web` |
 | scheduled | `test/regression/run.sh gitsched --rig oci --only scheduled` |
@@ -758,7 +760,9 @@ page shows on both versions) and stops (exit 6) unless it is `ACTIVE`.
 `regression2027` and `web2027` are `regression` and `web` on 2027.2.0-beta4 with the 2027 file, run with
 `--local` (a stock gateway container on this machine; the rigs have not run 2027). Sign-in, the
 commissioning screen (`commission.js`) and the Versioning page work on both versions unchanged. `scheduled`
-and `designer` have not been run on 2027.
+and `designer` have not been run on 2027. `unit2027` (`./gradlew :gateway:test2027`, a Java 25 toolchain,
+which the 2027 SDK needs) runs the tag snapshot's 2027 read against the 2027.2.0-beta4 SDK: the classes
+as built for 8.3, which reach the 2027 form the way a 2027 gateway makes them, by a missing method.
 
 `refusal` and `refusal2027` install the other version's file (8.3.10 gets the 2027 file; 2027 the 8.3 one)
 and pass only if the module is not running and the gateway log says why
