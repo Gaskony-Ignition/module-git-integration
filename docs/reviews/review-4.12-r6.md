@@ -35,7 +35,7 @@ left holds the release. Findings 3 to 5 are non-blocking.
   Run here: `IGNITION=2027.2.0-beta4` and `IMAGE=foo/ignition:8.3.10` with a rig name exit 2 with the
   message; `IGNITION=8.3.10` goes past it.
 - **0329455**. `shots.sh` runs `--only ${SHOTS_PHASE:-web}`. `designer.js:107-120` `shotRegion` returns at once
-  without `SHOTS`; both call sites sit inside `if (E.SHOTS …)` (`designer.js:1463`, `:1513`), and nothing
+  without `SHOTS`; both call sites sit inside `if (E.SHOTS …)` (`designer.js:1462`, `:1512`), and nothing
   outside the `try` can throw (an empty row list gives NaN, which scrot refuses inside the `try`). With
   `SHOTS` unset no check's steps or predicate change. With it set, the Clean up check also sees
   `dz-gone`; its predicate tests only `dz-merged`.
