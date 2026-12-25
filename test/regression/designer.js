@@ -11,6 +11,9 @@
 // Run alone on a fresh gateway: run.sh <rig-name> --only designer (any rig; --local only when every rig is full). Needs the designer-drive
 // container (ignition-designer-web) up, with a Designer runtime already cached from any 8.3.10
 // gateway. DESIGNER_DRIVE=<skill tool dir> picks the login.sh to use.
+// The container on another Docker engine (this machine too loaded for the UI's timings):
+// DESIGNER_DOCKER_HOST=ssh://win-host sends every container command there, and
+// DESIGNER_FORWARD_SSH=win-host forwards an oci rig's gateway onto that host for it.
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -23,10 +26,15 @@ module.exports = (h) => {
   const PROBE_PORT = 47999;
   const RUN = E.DZ_RUN || Date.now().toString(36).slice(-5);
   const P = (base) => `Dz${base}_${RUN}`;
+  // designer-ssh/ssh first on PATH: that engine's docker commands and the gateway forward ride an
+  // ssh connection of their own (why: its header).
+  const DENV = E.DESIGNER_DOCKER_HOST
+    ? { ...process.env, DOCKER_HOST: E.DESIGNER_DOCKER_HOST, PATH: `${path.join(__dirname, 'designer-ssh')}:${process.env.PATH}` }
+    : process.env;
 
   // ── the container and X ────────────────────────────────────────────────────────────────────
   function dk(args, input) {
-    const r = spawnSync('docker', args, { input, encoding: 'utf8', maxBuffer: 64 << 20 });
+    const r = spawnSync('docker', args, { input, encoding: 'utf8', maxBuffer: 64 << 20, env: DENV });
     if (r.status !== 0) throw new Error(`docker ${args.slice(0, 4).join(' ')}: ${(r.stderr || r.stdout || '').slice(0, 300)}`);
     return (r.stdout || '').trim();
   }
@@ -39,16 +47,52 @@ module.exports = (h) => {
     return ['-u', 'abc', '-e', 'DISPLAY=:1', '-e', 'HOME=/config', '-e', `XAUTHORITY=${xauth}`];
   }
   const xdo = (...args) => dk(['exec', ...xenv(), C, 'xdotool', ...args.map(String)]);
-  const click = (x, y) => xdo('mousemove', x, y, 'click', '1');
-  const dblclick = (x, y) => xdo('mousemove', x, y, 'click', '--repeat', '2', '--delay', '120', '1');
-  const rclick = (x, y) => xdo('mousemove', x, y, 'click', '3');
+  const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  // Before every mouse press: nothing in front of the point that would take it instead. A click
+  // sent while a progress dialog is up, or while a modal it does not land in is showing, is
+  // swallowed or hits the wrong thing. Waits on what the probe reports; throws, naming what was in
+  // the way, if it never clears. (Focus is left to the callers' activate: raising the window
+  // under the point from here put the main frame over a non-modal dialog being clicked.)
+  function clickReady(x, y) {
+    const end = Date.now() + 30000;
+    let why = '';
+    while (Date.now() < end) {
+      let ws = null;
+      try { ws = windows(); } catch (e) { why = e.message; }
+      if (ws) {
+        const inside = (w) => x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h;
+        const busy = ws.find((w) => /InitProgressDialog/.test(w.cls));
+        const modals = ws.filter((w) => w.modal);
+        if (busy) why = `progress dialog ${busy.cls}`;
+        else if (modals.length && !modals.some(inside)) why = `modal ${modals.map((w) => w.title).join(',')} in front`;
+        else return;
+      }
+      nap(200);
+    }
+    throw new Error(`click at ${x},${y} never clear: ${why}`);
+  }
+  const click = (x, y) => { clickReady(x, y); xdo('mousemove', x, y, 'click', '1'); };
+  const dblclick = (x, y) => { clickReady(x, y); xdo('mousemove', x, y, 'click', '--repeat', '2', '--delay', '120', '1'); };
+  const rclick = (x, y) => { clickReady(x, y); xdo('mousemove', x, y, 'click', '3'); };
   const key = (k) => xdo('key', '--', k);
   const type = (text) => xdo('type', '--delay', '30', '--', text);
   // A password or key reaches xdotool on stdin, never in argv (a key's newlines type as Return).
   const typeSecret = (text) => dk(['exec', '-i', ...xenv(), C, 'xdotool', 'type', '--delay', '20', '--file', '-'], text);
-  const wm = (...args) => spawnSync('docker', ['exec', ...xenv(), C, 'wmctrl', ...args], { encoding: 'utf8' });
+  const wm = (...args) => spawnSync('docker', ['exec', ...xenv(), C, 'wmctrl', ...args], { encoding: 'utf8', env: DENV });
   // Raise a window by its exact title before clicking in it, so a click never lands on another.
-  const activate = (title) => { if (title) wm('-F', '-a', title); };
+  // Callers pass a window's exact title or a pattern for it (rowMenu, choose, menu); wmctrl -F takes
+  // only the exact title, so a pattern is first matched to the open window it names. Passed as it
+  // was, a pattern raised nothing, and a row menu aimed at Branch Management, with the main frame in
+  // front, landed on the main frame.
+  const activate = (title) => {
+    if (!title) return;
+    let t = title;
+    try {
+      const ws = windows();
+      if (!ws.some((w) => w.title === title)) t = (ws.find((w) => new RegExp(title).test(w.title)) || {}).title || title;
+    } catch (e) { /* probe busy: try the title as given */ }
+    wm('-F', '-a', t);
+  };
   const closeWin = (title) => wm('-F', '-c', title);
 
   // ── the probe ──────────────────────────────────────────────────────────────────────────────
@@ -169,18 +213,41 @@ module.exports = (h) => {
     return Object.values(j)[0].Gateway;
   }
   function reachable(url) {
-    return spawnSync('docker', ['exec', C, 'curl', '-s', '-m6', url + '/StatusPing'], { encoding: 'utf8' }).stdout.includes('RUNNING');
+    return spawnSync('docker', ['exec', C, 'curl', '-s', '-m6', url + '/StatusPing'], { encoding: 'utf8', env: DENV }).stdout.includes('RUNNING');
+  }
+  const forwards = [];
+  function cancelForwards() {
+    while (forwards.length) spawnSync('ssh', forwards.pop(), { encoding: 'utf8', env: DENV });
+  }
+  // An interrupted run (Ctrl-C, run.sh's trap, a kill) ends the forward too; 'exit' covers a crash.
+  let onExit = false;
+  function cancelOnExit() {
+    if (onExit) return;
+    onExit = true;
+    process.once('exit', cancelForwards);
+    for (const [sig, n] of [['SIGINT', 2], ['SIGTERM', 15], ['SIGHUP', 1]]) {
+      process.once(sig, () => { cancelForwards(); process.exit(128 + n); });
+    }
   }
   function designerUrl() {
     // A win rig slot is on SERVER-PC's own address, which the Designer container reaches as this machine does.
     if (!/^(127\.|localhost)/.test(new URL(GW).hostname) && reachable(GW)) return GW;
-    const host = containerGateway();
+    const host = E.DESIGNER_FORWARD_SSH ? 'host.docker.internal' : containerGateway();
     const url = `http://${host}:${gwPort}`;
     if (!E.LOCAL && !reachable(url)) {
       // A rig slot is forwarded to this machine's loopback only; add a forward on the container's
-      // bridge through the same ssh master `rig up` opened.
-      spawnSync('ssh', ['-S', path.join(process.env.HOME, '.cache/rig', `${E.RIG_NAME}.sock`), '-O', 'forward',
-        '-L', `${host}:${gwPort}:127.0.0.1:${gwPort}`, 'rig'], { encoding: 'utf8' });
+      // bridge through the same ssh master `rig up` opened. A container on another engine cannot
+      // reach this machine (Docker Desktop's VM has no route to it), so the forward goes the other
+      // way, onto that host's loopback, which its containers reach as host.docker.internal; it
+      // rides the ssh master DESIGNER_DOCKER_HOST's commands already opened.
+      const fwd = E.DESIGNER_FORWARD_SSH
+        ? ['-O', 'forward', '-R', `${gwPort}:127.0.0.1:${gwPort}`, E.DESIGNER_FORWARD_SSH]
+        : ['-S', path.join(process.env.HOME, '.cache/rig', `${E.RIG_NAME}.sock`), '-O', 'forward',
+          '-L', `${host}:${gwPort}:127.0.0.1:${gwPort}`, 'rig'];
+      const r = spawnSync('ssh', fwd, { encoding: 'utf8', env: DENV });
+      // Cancelled when the phase ends, pass, fail or interrupted (cancelForwards): a -R forward
+      // otherwise stays on the host's loopback for as long as the ssh master lives.
+      if (r.status === 0) { forwards.push(fwd.map((a) => (a === 'forward' ? 'cancel' : a))); cancelOnExit(); }
     }
     if (!reachable(url)) throw new Error(`the Designer container cannot reach ${url}`);
     return url;
@@ -253,7 +320,7 @@ module.exports = (h) => {
     gwForDesigner = gwForDesigner || designerUrl();
     await launch();
     const r = spawnSync('bash', [path.join(TOOL, 'login.sh'), 'gateway-under-test'],
-      { env: { ...process.env, DESIGNER_CONFIG: loginFiles(), DESIGNER_CONTAINER: C }, encoding: 'utf8', timeout: 300000 });
+      { env: { ...DENV, DESIGNER_CONFIG: loginFiles(), DESIGNER_CONTAINER: C }, encoding: 'utf8', timeout: 300000 });
     if (r.status !== 0) throw new Error('login.sh: ' + (r.stderr || r.stdout).slice(0, 300));
     await waitWin('Open/Create Project', 60000);
     await pickProject(name);
@@ -314,6 +381,11 @@ module.exports = (h) => {
   // keep: a window the next check goes on in, left open when this one passes.
   const dz = async (name, fn, { keep } = {}) => {
     if (only && !only.test(name)) return;
+    // Keeps the suite's own gateway session alive: the default identity provider ends a session idle
+    // for 30 min (sessionInactivityTimeout), and most checks here act through the Designer and docker
+    // only, so on a slow run the session lapsed and every later route call got 401. A platform
+    // request every minute kept a session alive past 32 min; one left idle 31 min got 401.
+    await plat('GET', '/projects/list').catch(() => {});
     let passed = false;
     // On a failure, the last mouse presses the Designer received (where each landed), from the probe.
     // and the windows then open.
@@ -332,11 +404,18 @@ module.exports = (h) => {
         throw e;
       } finally {
         // A check that failed half way leaves its dialogs open; the next one starts clean. Closing
-        // Merge Conflicts asks Abort merge, whose modal prompt then takes every click.
+        // Merge Conflicts asks Abort merge, whose modal prompt then takes every click: it opens
+        // after the close, so it is waited for and answered, ending the merge.
+        let closedMerge = false;
         for (const w of windows()) {
           if (!w.title || w.title === mainTitle || /Ignition Designer$/.test(w.title)) continue;
           if (passed && keep && keep.test(w.title)) continue;
+          if (w.title === 'Merge Conflicts') closedMerge = true;
           closeWin(w.title);
+        }
+        if (closedMerge && await waitWin('^Abort merge$', 5000).catch(() => null)) {
+          await press('^Abort merge$', 'Yes').catch(() => {});
+          await waitGone('^Merge Conflicts$', 30000).catch(() => {});
         }
       }
     });
@@ -363,6 +442,23 @@ module.exports = (h) => {
   const historyTable = () => tableWith(MAIN(), 'Message|Author|Refs');
   const changeRow = (re) => { const t = changesTable(); return t && t.rows.find((r) => re.test(cell(t, r, 'Resource'))); };
   const historyRow = (re) => { const t = historyTable(); return t && t.rows.find((r) => re.test(cell(t, r, 'Message'))); };
+  // The probe lists every row, scrolled out of sight or not. A click at the y of a row below the
+  // viewport lands on what is drawn there, the dock's tab strip, where a double-click floats the
+  // Project Browser and History is no longer shown. The table is wheeled until the row is in view.
+  async function historyRowInView(re) {
+    await waitFor(() => historyRow(re), 10000, `history row ${re}`);
+    for (let i = 0; i < 60; i++) {
+      const t = historyTable();
+      const r = t && t.rows.find((x) => re.test(cell(t, x, 'Message')));
+      if (!r) throw new Error(`history row ${re} gone`);
+      const top = t.visY + 8, bottom = t.visY + t.visH - 8;
+      if (r.y >= top && r.y <= bottom) return { t, r };
+      activate(mainTitle);
+      xdo('mousemove', t.visX + Math.round(t.visW / 2), t.visY + Math.round(t.visH / 2), 'click', r.y > bottom ? '5' : '4');
+      await sleep(200);
+    }
+    throw new Error(`history row ${re} never scrolled into view`);
+  }
   async function messageArea() {
     const amend = await comp(MAIN(), 'JCheckBox', '^Amend last commit$');
     const areas = find(MAIN(), '^JTextArea ').filter((a) => a.showing && a.y < amend.y && a.x <= amend.x + 20 && a.x + a.w >= amend.x);
@@ -418,6 +514,18 @@ module.exports = (h) => {
 
   // ── the checks ─────────────────────────────────────────────────────────────────────────────
   return async function designer() {
+    // The -R forward rides DESIGNER_DOCKER_HOST's ssh connection (designer-ssh/ssh): without it the forward would go
+    // through the shared ~/.ssh master and the container would still be on this machine's engine.
+    if (E.DESIGNER_FORWARD_SSH && !E.DESIGNER_DOCKER_HOST) {
+      throw new Error('DESIGNER_FORWARD_SSH needs DESIGNER_DOCKER_HOST (the engine the Designer container runs on), e.g. DESIGNER_DOCKER_HOST=ssh://win-host DESIGNER_FORWARD_SSH=win-host');
+    }
+    try {
+      return await designerChecks();
+    } finally {
+      cancelForwards();
+    }
+  };
+  async function designerChecks() {
     h.setPhase('designer');
     for (const [p, fx] of [[PC, 'Example_B'], [PL, 'Example_A']]) {
       rsh(`${fromSrv(`${D}/work/${fx}`, `${DATA}/projects/${p}`)}
@@ -836,8 +944,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
 
     const openDetail = async (re) => {
       await dockTab('History');
-      const t = historyTable();
-      const r = await waitFor(() => historyRow(re), 10000, `history row ${re}`);
+      const { t, r } = await historyRowInView(re);
       activate(mainTitle);
       dblclick(colX(t, 'Message'), r.y);
       return waitWin('^Commit: ');
@@ -861,14 +968,22 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(d.title.startsWith('Diff: ') && shown.includes('dz-b'), `title=${d.title}`);
     });
 
+    // HEAD moves while the Revert is still running in the Designer: the project reload
+    // (updateProject, on the EDT) and the History refresh come after. History lists the revert on
+    // top only once both are done; until then the next check's clicks and reads land mid-reload.
+    const revertShown = () => waitFor(() => {
+      const t = historyTable();
+      return t && t.rows.length && /^Revert/.test(cell(t, t.rows[0], 'Message'));
+    }, 60000, 'the revert at the top of History').catch(() => false);
     await dz('Commit Detail › Revert Commit makes a commit that undoes it', async () => {
       const w = hasWin('^Commit: ') || await openDetail(/^dz commit one, amended/);
       const before = headOf(PL);
       await press(exact(w.title), 'Revert Commit');
       await answer('Revert Commit', 'Yes');
       const after = await until(async () => (headOf(PL) !== before ? headOf(PL) : null), 30000, 1000);
-      return pass(after && gq(PL, 'rev-parse HEAD^') === before && /^Revert/.test(gq(PL, 'log -1 --format=%s'))
-        && !fileOf(PL, CSS).includes('dz-b'), `subject=${gq(PL, 'log -1 --format=%s')}`);
+      const shown = await revertShown();
+      return pass(after && shown && gq(PL, 'rev-parse HEAD^') === before && /^Revert/.test(gq(PL, 'log -1 --format=%s'))
+        && !fileOf(PL, CSS).includes('dz-b'), `shown=${shown} subject=${gq(PL, 'log -1 --format=%s')}`);
     });
 
     await dz('Commit Detail › offers Revert Commit and no Checkout, and opening it moves nothing', async () => {
@@ -887,12 +1002,13 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       gq(PL, 'add dz-x.txt');
       gq(PL, 'commit -qm "dz add x"');
       await historyRefresh();
-      const r = await waitFor(() => historyRow(/^dz add x/), 10000, 'row');
+      const { t, r } = await historyRowInView(/^dz add x/);
       const before = headOf(PL);
-      await rowMenu(mainTitle, colX(historyTable(), 'Message'), r.y, 'Revert Commit');
+      await rowMenu(mainTitle, colX(t, 'Message'), r.y, 'Revert Commit');
       await answer('Revert Commit', 'Yes');
       const after = await until(async () => (headOf(PL) !== before ? headOf(PL) : null), 30000, 1000);
-      return pass(after && !exists(PL, 'dz-x.txt') && /^Revert/.test(gq(PL, 'log -1 --format=%s')), `subject=${gq(PL, 'log -1 --format=%s')}`);
+      const shown = await revertShown();
+      return pass(after && shown && !exists(PL, 'dz-x.txt') && /^Revert/.test(gq(PL, 'log -1 --format=%s')), `shown=${shown} subject=${gq(PL, 'log -1 --format=%s')}`);
     });
 
     await dz('History row menu › offers Revert Commit and no Checkout Commit', async () => {
@@ -1246,6 +1362,9 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       }, 10000, 'branch lists, in place');
     }
     const refreshButtons = () => find(BM, 'AbstractButton', '', '^Refresh$').sort((a, b) => a.x - b.x);
+    // Branch Management raised first, as every other click here: with the main frame in front the
+    // press lands on the main frame where the probe places the button.
+    const refreshList = (i) => { activate(BM); click(...centre(refreshButtons()[i])); };
     await dz('Status bar › branch button opens Branch Management listing the branches', async () => {
       const l = await openBranches();
       return pass(l[0].items.some((i) => /^main/.test(i.text)) && statusText() === 'main', JSON.stringify(l[0].items.map((i) => i.text)));
@@ -1274,7 +1393,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await openBranches();
       g(PL, 'branch dz-gw main');
       const before = !!localItem(/^dz-gw/);
-      click(...centre(refreshButtons()[0]));
+      refreshList(0);
       const after = await waitFor(() => localItem(/^dz-gw/), 10000, 'dz-gw').catch(() => null);
       return pass(!before && after, `before=${before} after=${!!after}`);
     });
@@ -1291,7 +1410,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await openBranches();
       const before = !!remoteItem(/dz-remote/);
       const n = logLines().length;
-      click(...centre(refreshButtons()[1]));
+      refreshList(1);
       const after = await waitFor(() => remoteItem(/origin\/dz-remote/), 30000, 'origin/dz-remote').catch(() => null);
       // On a miss: did the fetch reach the git server, did the gateway get the ref, what was on screen.
       const seen = after ? '' : ` fetches=${newLog(n).length} ref=${!!gq(PL, 'rev-parse --verify -q refs/remotes/origin/dz-remote')} windows=${JSON.stringify(windows().map((w) => w.title))}`;
@@ -1310,7 +1429,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       // Delete refuses a branch with commits on no remote; the merge rounds left main unpushed.
       g(PL, 'branch -f dz-gw refs/remotes/origin/main');
       await openBranches();
-      click(...centre(refreshButtons()[0]));
+      refreshList(0);
       const it = await waitFor(() => localItem(/^dz-gw/), 10000, 'dz-gw row');
       await rowMenu(BM, it.x, it.y, 'Delete');
       await answer('Confirm Delete', 'Yes');
@@ -1440,14 +1559,17 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       writeFileAsRoot(SECP, JSON.stringify(j, null, 2) + '\n');
       const s = await writerPlat('POST', '/scan/config');
       if (!ok(s)) throw new Error(`config scan as ${GWW}: ${s.status}`);
-      // In force once the gateway's own record reads back as written.
+      // In force once the gateway's own record reads back as written. The scan route returns
+      // before the scan has applied, and a read while it applies can come back 200 with no
+      // config at all (the gateway logs NoSuchFileException on the outgoing version's
+      // .resources blob): that is not in force yet, so poll on.
       // Keys sorted: the file on disk and the API order them differently.
       const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
         ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
       const roles = (p) => JSON.stringify(sorted(p && p.securityLevels));
       const live = await until(async () => {
         const r = await writerPlat('GET', '/resources/singleton/ignition/security-properties');
-        return ok(r) && roles(r.json.config.writePermissions) === roles(want) ? true : null;
+        return ok(r) && r.json.config && roles(r.json.config.writePermissions) === roles(want) ? true : null;
       }, 30000, 1000);
       if (!live) throw new Error(`write permission not ${withheld ? 'withheld' : 'restored'} after the scan`);
       // The record change is config: let its auto-commit land before a check reads HEAD. Without
@@ -1490,7 +1612,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await gatewayWrite(true);
       const from = branchOf(PL);
       await openBranches();
-      click(...centre(refreshButtons()[0]));
+      refreshList(0);
       const it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
       await rowMenu(BM, it.x, it.y, 'Switch');
       if (await waitWin('^Switch branch$', 5000).catch(() => null)) await answer('Switch branch', 'Yes');
@@ -1513,7 +1635,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     await dz('Combined › Branch popup › Delete without the gateway\'s config write permission is refused and keeps the branch', async () => {
       await gatewayWrite(true);
       await openBranches();
-      click(...centre(refreshButtons()[0]));
+      refreshList(0);
       const it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
       await rowMenu(BM, it.x, it.y, 'Delete');
       await answer('Confirm Delete', 'Yes');
@@ -1526,7 +1648,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const out = {};
       try {
         await openBranches();
-        click(...centre(refreshButtons()[0]));
+        refreshList(0);
         let it = await waitFor(() => localItem(/^dz-cw/), 10000, 'dz-cw row');
         await rowMenu(BM, it.x, it.y, 'Switch');
         if (await waitWin('^Switch branch$', 5000).catch(() => null)) await answer('Switch branch', 'Yes');
@@ -1547,7 +1669,7 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         await waitFor(() => statusText() === 'dz-cw-made', 60000, 'dz-cw-made on the status bar').catch(() => null);
         cgit('.', 'checkout -q main');
         await openBranches();
-        click(...centre(refreshButtons()[0]));
+        refreshList(0);
         it = await waitFor(() => localItem(/^dz-cw-made/), 10000, 'dz-cw-made row').catch(() => { throw new Error(`no dz-cw-made row; ${JSON.stringify(out)}`); });
         await rowMenu(BM, it.x, it.y, 'Delete');
         await answer('Confirm Delete', 'Yes');
@@ -1851,5 +1973,5 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       await api('POST', '/credentials', { type: 'HTTPS', host: BR, username: c.username, mode: 'inline',
         password: c.username === 'writer' ? E.W_PW : E.R_PW });
     }
-  };
+  }
 };

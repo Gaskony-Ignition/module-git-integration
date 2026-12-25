@@ -109,7 +109,18 @@ definitions those phases would trip over. The three:
 - `designer` logs the real Designer (the `ignition:designer-drive` container) into the gateway
   and drives every popup and panel, reading the outcome on the gateway. A Java probe
   (`designer-probe/Probe.java`) reads the Swing tree. `DESIGNER_DRIVE` points at another
-  designer-drive tool folder.
+  designer-drive tool folder. The release run keeps the container on SERVER-PC's Docker
+  (`DESIGNER_DOCKER_HOST=ssh://win-host`; `DESIGNER_FORWARD_SSH=win-host` forwards the oci rig's
+  gateway onto the PC's loopback, which the container reaches as `host.docker.internal`: Docker
+  Desktop's containers cannot reach this VM's address): on this VM other sessions' load timed out
+  UI checks. The container (`ignition-designer-web:8.3.6`, volume `ign-designer-home` holding a
+  cached 8.3.10 Designer runtime) is started there before the run and removed after. Without the two
+  variables it is the local container. `DESIGNER_FORWARD_SSH` needs `DESIGNER_DOCKER_HOST`: the
+  phase refuses to start with only the first, since the forward rides the ssh connection that
+  `test/regression/designer-ssh/ssh` (first on `PATH` when `DESIGNER_DOCKER_HOST` is set) opens to
+  that host, a connection of its own rather than the shared `~/.ssh` master, whose `MaxSessions`
+  refused it. The forward (`ssh -O forward -R`, or `-L` on a rig's own master) is cancelled with
+  `ssh -O cancel` when the phase ends, passed, failed or interrupted.
 
 ## Action inventory
 
@@ -698,7 +709,7 @@ definitions those phases would trip over. The three:
 | regression | `test/regression/run.sh gitreg --rig oci` |
 | web | `test/regression/run.sh gitweb --rig oci --only web` |
 | scheduled | `test/regression/run.sh gitsched --rig oci --only scheduled` |
-| designer | `test/regression/run.sh gitdes --rig oci --only designer` |
+| designer | `DESIGNER_DOCKER_HOST=ssh://win-host DESIGNER_FORWARD_SSH=win-host test/regression/run.sh gitdes --rig oci --only designer` |
 | regression2027 | `IGNITION=2027.2.0-beta4 test/regression/run.sh --local` |
 | web2027 | `IGNITION=2027.2.0-beta4 test/regression/run.sh --local --only web` |
 | refusal | `test/regression/run.sh --local --refusal` |

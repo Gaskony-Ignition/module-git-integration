@@ -1,0 +1,6 @@
+#!/bin/sh
+# ssh for a Designer container on another Docker engine (DESIGNER_DOCKER_HOST): docker's ssh
+# transport and the gateway forward get a connection of their own. The shared ~/.ssh master for
+# that host carries every session on this machine, and past sshd's MaxSessions (10) it refused
+# ours: "mux_client_request_session: session request failed: Session open refused by peer".
+exec /usr/bin/ssh -o ControlMaster=auto -o "ControlPath=$HOME/.ssh/cm-designer-%r@%n" -o ControlPersist=10m "$@"
