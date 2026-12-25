@@ -88,12 +88,21 @@ upstream's; everything below is this fork.
 - A fresh clone builds: the branch carried `web-ui/node_modules` as a link to itself, so yarn could
   not create the folder.
 
+- The web page's build no longer pulls in a vulnerable domutils (Dependabot #135, #136: quadratic node
+  position comparison, `removeSubsets()` CPU, and three more, every version up to 4.0.2): domutils is
+  4.1.2, with css-select 7 and htmlparser2 12 under html-webpack-plugin's error renderer. Build tooling
+  only; nothing shipped in the module used it.
+
 ### Removed
 - The Gateway history tab's grid search: History's search covers it.
 - The Designer's Checkout Commit (History row menu, Commit Detail) and its detached-HEAD result, with
   the `checkoutCommit` RPC, and the gateway's `GitManager.checkoutCommit` it called.
 
 ### Tests
+- The Designer phase (GAS-589) cancels the ssh forward it adds (`-O cancel`) when it ends, passed,
+  failed or interrupted, and refuses `DESIGNER_FORWARD_SSH` without `DESIGNER_DOCKER_HOST`. It now
+  carries the fix/designer-suite-races work (the Designer container on another Docker engine,
+  `test/regression/designer-ssh/ssh`).
 - The web phase follows the new tabs (1366×640 throughout) and checks what is new: the Set up
   versioning checklist, the header without remote buttons, the tabs, What changed and Commit on
   Changes, the Conflicts state, Switch on branch rows, Reset opening on Hard, Show older commits,
