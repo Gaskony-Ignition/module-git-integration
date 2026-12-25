@@ -62,10 +62,10 @@ The gateway needs a way to sign in to the remote. On the same page, under **CRED
 how the **Secret** is given:
 
 - **Type the secret** — type it into the form. For an `https://` address it is a **Password /
-  token**; for SSH it is a **Private key**. On a GitHub address, **Create token on GitHub** opens
-  GitHub's new-token page already filled in (read and write access to the repository's contents,
-  90 days): sign in, press Generate token, and paste the token here. The username sent is `git`
-  unless you tick **Use a different username**.
+  token**; for SSH it is a **Private key**. On any `https://` address (meant for GitHub or GitHub
+  Enterprise Server), **Create token on GitHub** opens that host's new-token page already filled in
+  (read and write access to the repository's contents, 90 days): sign in, press Generate token, and
+  paste the token here. The username sent is `git` unless you tick **Use a different username**.
 - **Use a stored secret** — the secret stays in one of the gateway's secret providers. Pick the
   **Provider** and the **Secret name**. If there is no provider yet, create one under
   **Security › Secret Providers** first. With deployment modes, this is the better choice:
