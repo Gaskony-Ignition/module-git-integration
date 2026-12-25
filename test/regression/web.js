@@ -35,33 +35,13 @@ module.exports = (h) => {
     // A request an earlier document sent and the browser never reported ended is listed apart.
     const pending = [...netlog.pending.values()].map((r) => `${now - r.t} ms  ${r.method} ${r.url}${r.t < netlog.since ? '  (an earlier document)' : ''}`);
     fs.writeFileSync(`${base}.log`, [
-      `# ${name}`, `# since the last navigation, ${new Date(netlog.since).toISOString()}`,
+      `# ${name}`, `# since the last document load, ${new Date(netlog.since).toISOString()}`,
       '', '## console', ...netlog.console, '', '## page errors', ...netlog.errors,
       '', '## failed requests', ...netlog.failed, '', '## pending requests', ...pending,
       '', '## responses', ...netlog.responses, ''].join('\n'));
   }
-  // The browser's own record of the page, kept from its last navigation for failShot.
-  const netlog = { since: Date.now(), console: [], errors: [], failed: [], responses: [], pending: new Map() };
-  const stamp = () => `+${Date.now() - netlog.since}ms`;
-  function watch(page) {
-    page.on('framenavigated', (f) => {
-      if (f !== page.mainFrame()) return;
-      Object.assign(netlog, { since: Date.now(), console: [], errors: [], failed: [], responses: [] });
-    });
-    page.on('console', (m) => netlog.console.push(`${stamp()} ${m.type()}: ${m.text()} ${m.location().url || ''}:${m.location().lineNumber ?? ''}`));
-    page.on('pageerror', (e) => netlog.errors.push(`${stamp()} ${e.stack || e.message}`));
-    page.on('request', (r) => netlog.pending.set(r, { t: Date.now(), method: r.method(), url: r.url() }));
-    page.on('requestfailed', (r) => {
-      netlog.pending.delete(r);
-      netlog.failed.push(`${stamp()} ${r.method()} ${r.url()} ${r.failure() && r.failure().errorText}`);
-    });
-    page.on('requestfinished', (r) => netlog.pending.delete(r));
-    page.on('response', (r) => {
-      if (r.status() >= 300 || /\.(js|mjs|css)(\?|$)|\/app\/|\/res\//.test(r.url())) {
-        netlog.responses.push(`${stamp()} ${r.status()} ${r.request().method()} ${r.url()} ${r.headers()['content-type'] || ''}`);
-      }
-    });
-  }
+  // The browser's own record of the page since its last document load, for failShot (netlog.js).
+  const netlog = require('./netlog')();
   // The README's and docs' pictures (test/regression/shots.sh): with SHOTS naming a folder, the page
   // as it is at that moment of a check, at 1366 wide and `height` high (the viewport goes back to
   // what it was), into SHOTS/<file>. Off without SHOTS; never fails a check.
@@ -107,7 +87,7 @@ module.exports = (h) => {
   async function open(tabName) {
     if (!pg || pg.isClosed()) {
       pg = await h.ctx().newPage();
-      watch(pg);
+      netlog.watch(pg);
       await pg.setViewportSize({ width: 1366, height: 640 });
       if (E.WEB_BUNDLE) {
         await pg.route('**/res/git-config/gitConfig.js', (r) =>

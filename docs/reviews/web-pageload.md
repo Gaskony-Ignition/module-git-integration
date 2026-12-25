@@ -30,7 +30,8 @@ was unmounted. It is not a browser check failing. The module's page is never rea
 `failShot` writes `<n>.log` beside the screenshot and text in the run's `gitreg-web-fail-*` folder:
 console messages, uncaught page errors, failed requests, requests still waiting for a reply (one
 sent by an earlier document is marked), and every script, stylesheet, `/app/` and `/res/` response
-and non-2xx reply since the page's last navigation. For this fault it will show which of these
+and non-2xx reply since the main frame last started loading a document (a `history.pushState`
+keeps it). For this fault it will show which of these
 holds: a page error (the app unmounted), a failed or pending `/res/` script (the module graph never
 finished), or a pending `/data/app/*` read (the app waiting on the gateway).
 

@@ -114,7 +114,10 @@ them with other phases or on a kept gateway, as the gateway phases leave credent
 definitions those phases would trip over. The three:
 
 - `web` clicks the real Versioning page with Playwright, at a 1366×640 viewport, and checks where
-  each action lands (the commit, the file, the remote's branch, the stored record).
+  each action lands (the commit, the file, the remote's branch, the stored record). A failed check
+  leaves a screenshot, the page's text and a `.log` of what the browser saw since the page's last
+  document load (`netlog.js`; `node test/regression/netlog-probe.js` checks, in Chromium with no
+  gateway, that a `history.pushState` keeps that record and a new document starts a new one).
 - `scheduled` waits for the timers and start-up jobs to act by themselves (auto-commit sweeps,
   project and config sync, the credential check, the start-up migrations). It restarts its
   gateway, so it is kept apart.
