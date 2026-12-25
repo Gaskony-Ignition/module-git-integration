@@ -20,7 +20,7 @@ resolved:
 | README.md | 4.12's wording, plus 2027's two-file install note and its `-Ptarget2027` build line. |
 | test/regression/docker.sh | 2027's `IGNITION`/`gitreg-gateway:$IGNITION`, plus 4.12's `SHOTS` pass-through. |
 | test/regression/run.sh | 4.12's fresh-gateway check for web/designer, plus `IGNITION` in the export. |
-| docs/TESTING.md | 4.12's table as the base. 2027's columns go on the 213 rows 2027 had run, its four Suites rows, and its "Ignition 2027" section. Once regression2027 passed here, every regression row is marked. |
+| docs/TESTING.md | 4.12's table as the base. 2027's columns go on the 213 rows 2027 had run, its four Suites rows, and its "Ignition 2027" section. Once regression2027 and web2027 passed here, every regression and web row is marked. |
 
 `docs/IGNITION-2027.md` is the deliverable: the two files, why there are two, each API change and why,
 the tests, and installing on 2027.
@@ -97,7 +97,7 @@ These ran here, in a sandbox, on unsigned builds. Unsigned is for this builder r
     2027 tag on Docker Hub): 194 of 194.
   - refusal, the 2027 file on 8.3.10: PASS (FAULTED, the log refuses it).
   - refusal2027, the 8.3 file on 2027: PASS.
-  - web2027: see below.
+  - web2027, the web phase on 2027.2.0-beta4: 248 of 248.
 - The `gitreg-*` images were built from the repo's Dockerfiles with the proxy's CA added (labelled
   with the Dockerfiles' own hashes). No repo file was changed for that.
 - Not run:
