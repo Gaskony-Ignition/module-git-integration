@@ -42,6 +42,9 @@ A commit records your change with a message, so others can see what changed and 
 2. Write in **Commit message** what you did and why.
 3. Press **Commit**. Only the ticked resources go in, and the commit is made in your name.
 
+The list scrolls inside the commit panel, so the message and Commit stay on screen however many
+resources changed.
+
 **Amend the last commit** adds the ticked resources to the last commit and lets you change its
 message. It is off once that commit has been pushed, because others may already have it.
 
@@ -97,7 +100,12 @@ them, then pull again.
   first (*the push will be refused: Pull first*), and the refusal says *Push rejected: … has
   commits …*. Press **Pull**, then **Push** again. In the Designer the refusal may offer to force
   push, which overwrites the remote and deletes other people's commits from it: say no, Pull, then
-  Push.
+  Push. A force push is a force with lease: it refuses when the remote branch moved since the last
+  fetch.
+- **A Designer pull, branch switch, revert or merge abort is refused while that Designer has
+  unsaved edits**, listing them: save them, then try again. In the Combined layout a Designer's
+  branch switch, pull or merge also needs the gateway's config write permission
+  ([MODES.md](MODES.md)).
 - **The branch is protected.** Some hosts (GitHub, for example) protect a branch such as `main`, so
   changes only reach it through a pull request. The gateway finds this out by itself. On a
   protected branch it does not commit its own changes (the header shows them as *pending (held:

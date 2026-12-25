@@ -43,9 +43,7 @@ how many steps are done, the next one and its link, with **All four steps** for 
 **Changes** lists the uncommitted resources of the repository picked at its top (the gateway
 repository or a versioned project). **What changed** shows a resource's change line by line; tick
 resources, write a message and **Commit**, amend the last commit, or **Discard** (kept in a backup
-for 7 days; **Undo** puts it back). The list scrolls inside the commit panel, so the message and
-Commit stay on screen however many resources changed. Fetch, Pull, Match remote… and Push are on
-its toolbar.
+for 7 days; **Undo** puts it back). Fetch, Pull, Match remote… and Push are on its toolbar.
 
 ![Changes: an uncommitted resource's change, line by line, in the commit panel above the message and Commit](docs/images/versioning-changes.png)
 
@@ -88,9 +86,8 @@ Push and Pull need no credential. Its steps tick themselves off as git shows the
 
 ![Add project from repository](docs/images/versioning-add-project.png)
 
-**Settings › Remote** holds the gateway repository's Repository URL, branch and secret (**Type the
-secret**, or **Use a stored secret** from a secret provider), with **Use a different username**
-and **Create token on GitHub**.
+**Settings › Remote** holds the gateway repository's Repository URL, branch and secret, typed or
+from a secret provider ([docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)).
 
 ![Settings › Remote](docs/images/versioning-remote.png)
 
@@ -114,10 +111,8 @@ why one failed.
 
 **In the Designer** — clone or initialise a project repository, manage remotes and credentials,
 commit from a dockable panel with per-resource selection, amend the last commit, browse history
-and diffs, switch and clean up branches, and push or pull. Force push is a force with lease: it
-refuses when the remote branch moved since the last fetch. A pull, branch switch, revert or merge
-abort is refused while the Designer has unsaved edits, listing them. In the Combined layout a
-Designer's branch switch, pull or merge also needs the gateway's config write permission.
+and diffs, switch and clean up branches, and push or pull. What the Designer refuses, and why, is in
+[docs/EVERYDAY.md](docs/EVERYDAY.md).
 
 **On the gateway** — versions the data directory as code, commits automatically when a config
 resource changes, shows history and per-commit diffs, restores a previous version, and pushes to
@@ -150,11 +145,9 @@ the setup.
 Install the signed `.modl` from the latest release in **Config → Modules → Install or
 Upgrade Module**, then restart the gateway. Pick the file for your
 gateway: `GitIntegration-<version>.modl` is for Ignition 8.3,
-`GitIntegration-<version>-ignition2027.modl` for Ignition 2027 (same code). Ignition 2027 is a
-beta (pre-release) from Inductive Automation: the 2027 file is tested on 2027.2.0-beta4 only, its
-Designer side has not been run on 2027, and it may need rebuilding for the final 2027 release. A
-gateway refuses the other version's file: the module does not start and the gateway log says it
-requires the other version.
+`GitIntegration-<version>-ignition2027.modl` for the Ignition 2027 beta (same code; what it is
+tested on, and what a gateway does with the other version's file:
+[docs/IGNITION-2027.md](docs/IGNITION-2027.md)).
 
 - **Project versioning:** open a project, click **Configure** in the Designer's status bar, and
   either clone a remote or initialise locally. Commit from the **Commit** tab beside the Project
@@ -175,12 +168,8 @@ host ([docs/AUTOMATION.md](docs/AUTOMATION.md)). Remotes are HTTPS or SSH with T
 private CAs and a production checklist are in
 [docs/MODES.md](docs/MODES.md) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
-To build, copy `gradle.template.properties` to `gradle.properties`, fill in the keystore, and run
-`./gradlew build` for the signed `build/GitIntegration-<version>.modl`, or `./gradlew build
--Ptarget2027` for the 2027 file, `build/GitIntegration-<version>-ignition2027.modl`. `-Punsigned`
-builds an unsigned one for a test gateway (`test/regression/docker.sh`,
-[docs/TESTING.md](docs/TESTING.md)). `test/regression/shots.sh` retakes the Versioning page's
-pictures.
+Building the signed, 2027 and unsigned files, the tests and retaking the pictures:
+[docs/TESTING.md](docs/TESTING.md).
 
 ## Licence
 

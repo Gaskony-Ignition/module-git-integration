@@ -7,6 +7,18 @@ test is a unit test or a mocked-RPC Designer test carries the suite `unit` or `d
 **not** counted as covered by the real gateway, page or Designer, because a mock stands in for the
 thing the row names. There are 50 such rows: 16 `unit` and 34 `designer-unit`.
 
+## Building
+
+Copy `gradle.template.properties` to `gradle.properties` and fill in the keystore, then:
+
+- `./gradlew build` makes the signed `build/GitIntegration-<version>.modl`, for Ignition 8.3;
+- `./gradlew build -Ptarget2027` makes `build/GitIntegration-<version>-ignition2027.modl`, for
+  Ignition 2027 ([IGNITION-2027.md](IGNITION-2027.md));
+- `-Punsigned` makes an unsigned file, for a test gateway started with
+  `-Dignition.allowunsignedmodules=true` (`test/regression/docker.sh`).
+
+`test/regression/shots.sh` retakes the Versioning page's pictures in the README.
+
 ## Designer unit tests
 
 ```bash

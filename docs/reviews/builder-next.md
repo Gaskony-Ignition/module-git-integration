@@ -1,8 +1,7 @@
 # Builder: cloud/git-4.12-next (GAS-453, GAS-585, GAS-586, GAS-589)
 
-Branch `cloud/git-4.12-next`, cut from `cloud/git-4.12` at `fcb6c39` on 25/12/2026 in a cloud
-session, as asked. `cloud/git-4.12` moved on to `3b91e25` during the run, a docs-only commit
-(`docs/reviews/builder-r2.md`). It is not on this branch. Version stays 4.12.0.
+Branch `cloud/git-4.12-next`, from `cloud/git-4.12` at `fcb6c39`; version 4.12.0. Its later commit
+`3b91e25` (docs only, `docs/reviews/builder-r2.md`) is merged in.
 
 ## GAS-453: Ignition 2027
 
