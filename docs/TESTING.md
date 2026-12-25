@@ -59,7 +59,8 @@ test/regression/docker.sh --only web         # the Versioning page, clicked
 rebuilds it (`--rebuild` forces all three): `gitreg-gateway` (Ignition 8.3.10 with git),
 `gitreg-gitserver` (the TLS git servers' tools) and `gitreg-runner` (Node, Playwright 1.63.0's
 Chromium, the docker CLI, JDK 17, curl, unzip, ssh-keygen). It builds the module afresh, unsigned
-(`./gradlew build -Punsigned`), in the runner every time; `--modl <file>` tests that file instead.
+(`./gradlew build -Punsigned`), in the runner every time, deleting only the unsigned file it is about
+to make (a signed file in `build/`, of either version, stays); `--modl <file>` tests that file instead.
 Then it runs `run.sh --local` in the runner as the calling user, on the host network with the
 Docker socket: a throwaway gateway of its own, `gitreg-docker-<time>-<pid>` on a free port (so it never
 meets `run.sh --local`'s `gitreg-local` on 8097 or another run's; `GITREG_NAME=<name>` reuses one an

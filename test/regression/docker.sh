@@ -52,9 +52,10 @@ if [ -n "$MODL_GIVEN" ]; then
   # The file alone, read-only: its folder may be build/, which holds the runner's HOME and TMPDIR.
   RUN+=(-v "$MODL:$MODL:ro")
 else
-  # Always built for this run: a .modl left in build/ may be from other sources.
+  # Always built for this run: a .modl left in build/ may be from other sources. Only the unsigned
+  # file this build makes is deleted first; a signed file in build/ (either version's) stays.
   # (--refusal wants the other version's file: run.sh says so; give it with --modl.)
-  "${RUN[@]}" gitreg-runner sh -c "rm -rf build/moduleContent build/GitIntegration-*.modl && ./gradlew --no-daemon -q build -Punsigned $T27"
+  "${RUN[@]}" gitreg-runner sh -c "rm -rf build/moduleContent build/GitIntegration-$VER$SUFFIX.unsigned.modl && ./gradlew --no-daemon -q build -Punsigned $T27"
   MODL=$REPO/build/GitIntegration-$VER$SUFFIX.unsigned.modl
 fi
 # A free port, picked on the host network the gateway publishes to, unless the gateway is reused.
