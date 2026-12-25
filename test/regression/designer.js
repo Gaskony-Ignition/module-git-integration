@@ -118,6 +118,8 @@ module.exports = (h) => {
       console.log(`  shot ${file}`);
     } catch (e) { console.log(`  shot ${file} failed: ${String(e.message).slice(0, 200)}`); }
   }
+  // The Commit panel's Discard Changes with Reset and undo off (CommitPanel.discardItem, PolicyGate.refusals).
+  const DISCARD_OFF = /^Discard Changes \(off (on this gateway|in [^)]+)\)$/;
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const exact = (s) => `^${esc(s)}$`;
   const find = (win, cls, text = '', tip = '') => probe('find', win, cls, text, tip);
@@ -913,7 +915,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       const asked = hasWin('^Discard Changes$');
       if (asked) await answer('Discard Changes', 'No');
       g(PL, `checkout -- ${CODE}`);
-      return pass(ok(pol) && !!item && !item.enabled && /Reset, discard and undo are off/.test(label) && still && !asked,
+      // The item names the policy's short reason (PolicyRefusals.label: "Discard Changes (off on this
+      // gateway)", "(off in <mode>)"); the full sentence is the gateway's refusal message, not the label.
+      return pass(ok(pol) && !!item && !item.enabled && DISCARD_OFF.test(label) && still && !asked,
         `policy ${pol.status} item ${JSON.stringify(item && { text: item.text, enabled: item.enabled })} still edited=${still} confirm shown=${!!asked}`);
     });
 
