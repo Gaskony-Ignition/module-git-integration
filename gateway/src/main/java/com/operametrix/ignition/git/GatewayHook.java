@@ -2416,7 +2416,6 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    /** The signed-in gateway user behind a page request, for the Logs tab. */
     /**
      * Who made a request: the signed-in page user's name, else the platform's actor (an API token,
      * a security zone). On 8.3 that is what {@code req.getActor()} returns; 2027's {@code getActor()}
@@ -2427,6 +2426,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         return webUser(req).orElse(req.getActor());
     }
 
+    /** The signed-in gateway user behind a page request, if there is one. */
     private static java.util.Optional<String> webUser(RequestContext req) {
         return WebUiSession.find(req)
                 .flatMap(s -> s.getUserContext().getWebAuthUser())
