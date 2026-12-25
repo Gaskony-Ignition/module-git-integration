@@ -104,6 +104,20 @@ module.exports = (h) => {
     return j;
   }
   const windows = () => probe('windows');
+  // The README's Designer pictures (shots.sh --designer): with SHOTS naming a folder, a region of the
+  // Designer's screen is saved there as <file>, taken from inside the check that sets its state up.
+  // Off without SHOTS; never fails a check.
+  function shotRegion(file, x, y, w, h) {
+    if (!E.SHOTS) return;
+    try {
+      fs.mkdirSync(E.SHOTS, { recursive: true });
+      const r = [x, y, w, h].map((n) => Math.max(0, Math.round(n))).join(',');
+      dk(['exec', ...xenv(), C, 'scrot', '-o', '-z', '-a', r, '/tmp/dz-shot.png']);
+      const out = spawnSync('docker', ['cp', `${C}:/tmp/dz-shot.png`, path.join(E.SHOTS, file)], { env: DENV, encoding: 'utf8' });
+      if (out.status !== 0) throw new Error(out.stderr);
+      console.log(`  shot ${file}`);
+    } catch (e) { console.log(`  shot ${file} failed: ${String(e.message).slice(0, 200)}`); }
+  }
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const exact = (s) => `^${esc(s)}$`;
   const find = (win, cls, text = '', tip = '') => probe('find', win, cls, text, tip);
@@ -1441,6 +1455,18 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       // Merged into main and already on the remote, so Clean up may delete it.
       g(PL, 'branch -f dz-merged refs/remotes/origin/main');
       await openBranches();
+      if (E.SHOTS) {
+        // A branch whose remote branch is gone, beside the merged one, for the picture.
+        g(PL, 'branch -f dz-gone refs/remotes/origin/main');
+        g(PL, 'config branch.dz-gone.remote origin');
+        g(PL, 'config branch.dz-gone.merge refs/heads/dz-gone');
+        refreshList(0);
+        await sleep(2500);
+        activate(BM);
+        await sleep(800);
+        const bw = windows().find((w) => new RegExp(BM).test(w.title));
+        if (bw) shotRegion('designer-branch-cleanup.png', bw.x, bw.y, bw.w, bw.h);
+      }
       await press(BM, 'Clean up...');
       await waitWin('^Clean Up Branches$', 60000);
       const offered = JSON.stringify(texts('^Clean Up Branches$'));
@@ -1479,6 +1505,13 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const r = await waitFor(() => { const x = rowAt('com.inductiveautomation.perspective/views/Main'); return x && x.dot && x; }, 25000, 'dot on Main').catch(() => null);
       // The dot sits on the bottom-left of the row's leading icon.
       const px = r ? probe('pixels', r.rx, r.ry, 14, r.rh, 'e2a03f', 12).count : 0;
+      if (E.SHOTS && r) {
+        // The Project Browser's tree: its rows' extent, with room above for the tab and below.
+        const rows = browserRows();
+        const x0 = Math.min(...rows.map((q) => q.rx)) - 8, x1 = Math.max(...rows.map((q) => q.rx + q.rw));
+        const y0 = Math.min(...rows.map((q) => q.ry)) - 36, y1 = Math.max(...rows.map((q) => q.ry + q.rh)) + 12;
+        shotRegion('project-browser-badges.png', x0, y0, x1 - x0, y1 - y0);
+      }
       g(PL, `checkout -q -- ${VIEW}`);
       return pass(r && r.dot === '#e2a03f' && px > 10, `dot=${r && r.dot} painted=${px}`);
     });
