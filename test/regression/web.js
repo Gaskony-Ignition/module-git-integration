@@ -32,7 +32,8 @@ module.exports = (h) => {
     // What the browser saw since the check's last page load: console messages, page errors, failed
     // requests and those still waiting for a reply (the cause of a page that never rendered).
     const now = Date.now();
-    const pending = [...netlog.pending.values()].map((r) => `${now - r.t} ms  ${r.method} ${r.url}`);
+    // A request an earlier document sent and the browser never reported ended is listed apart.
+    const pending = [...netlog.pending.values()].map((r) => `${now - r.t} ms  ${r.method} ${r.url}${r.t < netlog.since ? '  (an earlier document)' : ''}`);
     fs.writeFileSync(`${base}.log`, [
       `# ${name}`, `# since the last navigation, ${new Date(netlog.since).toISOString()}`,
       '', '## console', ...netlog.console, '', '## page errors', ...netlog.errors,
