@@ -86,7 +86,7 @@ server and user, which is how the suite proves a credential reached only its own
 
 `--local` does the same with a stock gateway container `gitreg-local` on this machine (port
 8097) and the git servers on the local docker bridge; it is the last resort, for when every rig is
-full.
+full, and how the 2027 suites run (below).
 
 It then runs `suite.js`. By default: `sep1` (Separate), `comb` (Combined), `sep2` (Separate
 again, history restored), `sep3`, `audit`, `merged`, `modes` (core, then a restart in `Dev`,
@@ -758,7 +758,10 @@ module's row from the gateway's module list (`module-state.js`, the `/data/api/v
 page shows on both versions) and stops (exit 6) unless it is `ACTIVE`.
 
 `regression2027` and `web2027` are `regression` and `web` on 2027.2.0-beta4 with the 2027 file, run with
-`--local` (a stock gateway container on this machine; the rigs have not run 2027). Sign-in, the
+`--local` (a stock gateway container on this machine), and so are `refusal` and `refusal2027` (`--refusal`
+is `--local` only). They are an exception to the workspace's rig-first rule: a rig gateway is the rig's
+own image (8.3.10) and no rig has run 2027, so `run.sh` refuses a rig run with any other `IGNITION` or
+`IMAGE` (exit 2). They move to a rig once one has run 2027. Sign-in, the
 commissioning screen (`commission.js`) and the Versioning page work on both versions unchanged. `scheduled`
 and `designer` have not been run on 2027. `unit2027` (`./gradlew :gateway:test2027`, a Java 25 toolchain,
 which the 2027 SDK needs) runs the tag snapshot's 2027 read against the 2027.2.0-beta4 SDK: the classes

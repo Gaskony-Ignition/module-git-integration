@@ -38,6 +38,11 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$NAME" ] || { echo "usage: run.sh <rig-name> | --local [PORT]  [--only phases] [--keep] [--refusal]" >&2; exit 2; }
 if [ -n "$REFUSAL" ] && [ -z "$LOCAL" ]; then echo "--refusal runs with --local only" >&2; exit 2; fi
+# A rig gateway is the rig's own image (tools/rig: 8.3.10); run.sh does not pick its version. Any other
+# version (IGNITION, IMAGE), 2027 among them, runs with --local: no rig has run 2027 yet (docs/TESTING.md).
+if [ -z "$LOCAL" ] && [ "$IMAGE" != inductiveautomation/ignition:8.3.10 ]; then
+  echo "$IMAGE runs with --local only: a rig gateway is the rig's own image, 8.3.10" >&2; exit 2
+fi
 VER=$(sed -n 's/^version=//p' "$REPO/version.properties")
 # The file this run installs is for the gateway's major (the other one with --refusal).
 WANT_MAJOR=$MAJOR; [ -z "$REFUSAL" ] || { [ "$MAJOR" = 2027 ] && WANT_MAJOR=8 || WANT_MAJOR=2027; }
