@@ -1,7 +1,7 @@
 # Git Integration
 
-Version control for Ignition 8.3 — project resources from the Designer, gateway
-configuration from the gateway. A Gaskony build of
+Version control for Ignition 8.3 (with a separate file for the Ignition 2027 beta) — project
+resources from the Designer, gateway configuration from the gateway. A Gaskony build of
 [OperaMetrix's Git module](https://github.com/operametrix/ignition-git-module),
 under the Beerware licence.
 
@@ -148,7 +148,13 @@ the setup.
 ## How to use it
 
 Install the signed `.modl` from the latest release in **Config → Modules → Install or
-Upgrade Module**, then restart the gateway.
+Upgrade Module**, then restart the gateway. Pick the file for your
+gateway: `GitIntegration-<version>.modl` is for Ignition 8.3,
+`GitIntegration-<version>-ignition2027.modl` for Ignition 2027 (same code). Ignition 2027 is a
+beta (pre-release) from Inductive Automation: the 2027 file is tested on 2027.2.0-beta4 only, its
+Designer side has not been run on 2027, and it may need rebuilding for the final 2027 release. A
+gateway refuses the other version's file: the module does not start and the gateway log says it
+requires the other version.
 
 - **Project versioning:** open a project, click **Configure** in the Designer's status bar, and
   either clone a remote or initialise locally. Commit from the **Commit** tab beside the Project
@@ -170,8 +176,9 @@ private CAs and a production checklist are in
 [docs/MODES.md](docs/MODES.md) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 To build, copy `gradle.template.properties` to `gradle.properties`, fill in the keystore, and run
-`./gradlew build` for the signed `build/GitIntegration-<version>.modl`. `./gradlew build
--Punsigned` builds an unsigned one for a test gateway (`test/regression/docker.sh`,
+`./gradlew build` for the signed `build/GitIntegration-<version>.modl`, or `./gradlew build
+-Ptarget2027` for the 2027 file, `build/GitIntegration-<version>-ignition2027.modl`. `-Punsigned`
+builds an unsigned one for a test gateway (`test/regression/docker.sh`,
 [docs/TESTING.md](docs/TESTING.md)). `test/regression/shots.sh` retakes the Versioning page's
 pictures.
 

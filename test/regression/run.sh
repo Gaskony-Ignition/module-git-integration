@@ -2,6 +2,12 @@
 # Regression suite for Git Integration on a throwaway gateway. See docs/TESTING.md.
 #   test/regression/run.sh <rig-name> [--rig oci|win] [--only <phase>[,<phase>]] [--keep]
 #   test/regression/run.sh --local [PORT]  [--only ...] [--keep]      (last resort: every rig full)
+#   test/regression/run.sh --local [PORT] --refusal                    (the gateway refuses the other version's file)
+# IGNITION=<version> picks the gateway (default 8.3.10; IMAGE overrides the image, with that version in its tag).
+# Two files per release: GitIntegration-<v>.modl for 8.3 and GitIntegration-<v>-ignition2027.modl for 2027
+# (./gradlew build -Ptarget2027). A 2027 gateway gets the 2027 file, any other the 8.3 file, and run.sh stops before
+# a gateway starts if the file's module.xml requires another major. --refusal installs the other version's file
+# instead and passes only if the gateway does not run it and its log says why (--local only).
 # A rig name takes rig-<name> if it exists, else schedules it with `rig up` (oci, then win, unless
 # --rig names one); with every rig full it stops (exit 3) rather than start a gateway here. --local
 # starts a stock inductiveautomation/ignition container gitreg-local on this machine (port 8097 by default).
@@ -14,27 +20,39 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 RIG=${RIG_TOOL:-$HOME/Ignition-Work/tools/rig}
-IMAGE=${IMAGE:-inductiveautomation/ignition:8.3.10}
-LOCAL=; LPORT=8097; NAME=; ONLY=; KEEP=; WANT=
+IGNITION=${IGNITION:-8.3.10}
+IMAGE=${IMAGE:-inductiveautomation/ignition:$IGNITION}
+case $IGNITION in 2027*) MAJOR=2027 ;; *) MAJOR=8 ;; esac
+case ${IMAGE##*:} in "$IGNITION"*) ;; *) echo "IMAGE $IMAGE is not Ignition $IGNITION: set IGNITION to its version" >&2; exit 2 ;; esac
+LOCAL=; LPORT=8097; NAME=; ONLY=; KEEP=; WANT=; REFUSAL=
 while [ $# -gt 0 ]; do
   case $1 in
     --local) LOCAL=1; NAME=${LOCAL_NAME:-local}; if [[ ${2:-} =~ ^[0-9]+$ ]]; then LPORT=$2; shift; fi; shift ;;
     --only) ONLY=$2; shift 2 ;;
     --rig) WANT=$2; shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --refusal) REFUSAL=1; shift ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) NAME=$1; shift ;;
   esac
 done
-[ -n "$NAME" ] || { echo "usage: run.sh <rig-name> | --local [PORT]  [--only phases] [--keep]" >&2; exit 2; }
+[ -n "$NAME" ] || { echo "usage: run.sh <rig-name> | --local [PORT]  [--only phases] [--keep] [--refusal]" >&2; exit 2; }
+if [ -n "$REFUSAL" ] && [ -z "$LOCAL" ]; then echo "--refusal runs with --local only" >&2; exit 2; fi
 VER=$(sed -n 's/^version=//p' "$REPO/version.properties")
+# The file this run installs is for the gateway's major (the other one with --refusal).
+WANT_MAJOR=$MAJOR; [ -z "$REFUSAL" ] || { [ "$MAJOR" = 2027 ] && WANT_MAJOR=8 || WANT_MAJOR=2027; }
+SUFFIX=; [ "$WANT_MAJOR" = 2027 ] && SUFFIX=-ignition2027
 # A signed build, else the unsigned one (`./gradlew build -Punsigned`; --local only).
 # MODL names the file to install; it is never swapped for another one.
 if [ -z "${MODL:-}" ]; then
-  MODL=$REPO/build/GitIntegration-$VER.modl
-  [ -f "$MODL" ] || MODL=$REPO/build/GitIntegration-$VER.unsigned.modl
+  MODL=$REPO/build/GitIntegration-$VER$SUFFIX.modl
+  [ -f "$MODL" ] || MODL=$REPO/build/GitIntegration-$VER$SUFFIX.unsigned.modl
 fi
-[ -f "$MODL" ] || { echo "no $MODL — build first" >&2; exit 2; }
+[ -f "$MODL" ] || { echo "no $MODL — build first${SUFFIX:+ (./gradlew build -Ptarget2027)}" >&2; exit 2; }
+GOT_MAJOR=$(python3 -I -c 'import sys, zipfile, re; m = re.search(r"<requiredIgnitionVersion>\s*([0-9]+)\.", zipfile.ZipFile(sys.argv[1]).read("module.xml").decode()); print(m.group(1) if m else "")' "$MODL")
+if [ "$GOT_MAJOR" != "$WANT_MAJOR" ]; then
+  echo "$(basename "$MODL") requires Ignition ${GOT_MAJOR:-?}.x but this run needs the file for ${WANT_MAJOR/#8/8.3} on $IMAGE${REFUSAL:+ (refusal run)}" >&2; exit 2
+fi
 UNSIGNED=; python3 -c 'import sys, zipfile; sys.exit("certificates.p7b" in zipfile.ZipFile(sys.argv[1]).namelist())' "$MODL" && UNSIGNED=1
 if [ -n "$UNSIGNED" ] && [ -z "$LOCAL" ]; then echo "$MODL is unsigned: only --local installs it" >&2; exit 2; fi
 
@@ -110,13 +128,17 @@ PY
   if [ -n "$UNSIGNED" ]; then
     local end=$(( $(date +%s) + 300 ))
     until curl -s -m3 "$GW_URL/StatusPing" | grep -q COMMISSIONING; do
+      if [ -n "$REFUSAL" ] && curl -s -m3 "$GW_URL/system/gwinfo" | grep -q 'ContextStatus=RUNNING'; then break; fi
       [ "$(date +%s)" -lt "$end" ] || { echo "$CONTAINER never asked to trust the unsigned module" >&2; exit 6; }
       sleep 3
     done
-    node "$HERE/commission.js" "$GW_URL"
+    curl -s -m3 "$GW_URL/StatusPing" | grep -q COMMISSIONING && node "$HERE/commission.js" "$GW_URL"
   fi
   wait_running
 }
+
+# The module's row on the gateway's Modules page (module-state.js): exit 0 when it is ACTIVE.
+module_state() { node "$HERE/module-state.js" "$GW_URL" "$GW_PASS"; }
 
 fresh=
 if [ -n "$LOCAL" ]; then
@@ -138,6 +160,18 @@ if [ -n "$LOCAL" ]; then
     fresh=1
   fi
   GW_PASS=$(cat "$ST/admin")
+  if [ -n "$REFUSAL" ]; then
+    install_local
+    echo "installed $(basename "$MODL") on $IMAGE"
+    state=$(module_state) && running=1 || running=
+    echo "$state"
+    said=$(docker logs "$CONTAINER" 2>&1 | grep -E 'Module "Git Integration" requires Ignition .* is not compatible with Ignition' | tail -2 | cut -c1-400)
+    echo "gateway log lines refusing the module:"; echo "${said:-  (none)}" | sed 's/^/  /'
+    if [ -z "$running" ] && [ -n "$said" ]; then
+      echo "PASS  $IMAGE does not run the $(basename "$MODL") file; its log refuses it for its version"; exit 0
+    fi
+    echo "FAIL  $IMAGE ${running:+RUNS the wrong file}${running:-its log has no version refusal}"; exit 1
+  fi
 else
   # The git servers are sidecars beside the gateway on its docker host, reached only through docker
   # (exec, volumes): win's rig commands run on this machine with DOCKER_HOST, oci's on the rig itself.
@@ -181,6 +215,8 @@ if [ -n "$fresh" ] || [ ! -f "$ST/env" ]; then
   } | hsh >/dev/null
   if [ -n "$LOCAL" ]; then install_local
   else "$RIG" modl "$NAME" "$MODL" --project "$HERE/fixtures/Example_A" --project "$HERE/fixtures/Example_B"; fi
+  # Running, not merely installed: the Modules page's row (a module that fails its startup is listed as faulted).
+  if [ -n "$LOCAL" ]; then module_state || { echo "$(basename "$MODL") is not running on $IMAGE" >&2; exit 6; }; fi
   # git inside the throwaway container, so the suite can stage states (dirty files, a lone master,
   # fetched branches) in the gateway's own repositories.
   # The oci host's containers get no answer from the host's resolver; apt needs one.
@@ -198,6 +234,6 @@ for alone in web designer; do
     exit 2
   fi
 done
-export GW_URL GW_PASS RIG_TOOL="$RIG" RIG_NAME="$NAME" RIG_RIG="${RIGNAME:-}" CONTAINER LOCAL \
+export IGNITION GW_URL GW_PASS RIG_TOOL="$RIG" RIG_NAME="$NAME" RIG_RIG="${RIGNAME:-}" CONTAINER LOCAL \
   GIT_PORT=$PORT BR W_PW R_PW ONLY STATE_DIR="$ST" MODL_VERSION=$VER
 node "$HERE/suite.js"

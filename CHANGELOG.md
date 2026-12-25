@@ -29,6 +29,14 @@ upstream's; everything below is this fork.
   `discardChanges` RPC changed, so a 4.12 Designer needs a 4.12 gateway and the reverse.
 
 ### Added
+- **A file for the Ignition 2027 beta.** The same code builds two files: `GitIntegration-<version>.modl`
+  is for Ignition 8.3 (required version 8.3.0, unchanged) and `GitIntegration-<version>-ignition2027.modl`
+  is for Ignition 2027 (required version 2027.2.0); `./gradlew build -Ptarget2027` builds the 2027 file.
+  Ignition 2027 is a beta (pre-release) from Inductive Automation: the 2027 file is tested on
+  2027.2.0-beta4 only and may need rebuilding for the final 2027 release. A gateway refuses the other
+  version's file. The gateway regression suite and the Versioning page checks run on 2027.2.0-beta4 with
+  the 2027 file (`regression2027` and `web2027` in `docs/TESTING.md`); the Designer side has not been run
+  on 2027.
 - Configure versioning and the Changes tab start with a Set up versioning checklist: initialize,
   remote, credential, first push, each ticked off as it is done. On Changes it is one line, the next
   step and its link; All four steps opens the four over the page.
@@ -46,6 +54,13 @@ upstream's; everything below is this fork.
   names is not in the file it names.
 
 ### Fixed
+- The module starts on Ignition 2027: the one-time import of pre-8.3 settings runs only where the
+  gateway still has the pre-8.3 internal database store, which 2027 does not (it failed the module's
+  start-up there).
+- On Ignition 2027, audit rows are written, credentials and records saved from the Versioning page are
+  found again under their owner, and a replace reads the project properties' identity provider. Each used
+  an 8.3 API that 2027 removed or changed; 8.3 is unchanged. The Designer's tag snapshot calls 2027's form
+  of the tag configuration read as well, but has not been run on 2027.
 - Changes and History: the repository picker was missing while a graph loaded or after one failed,
   so a repository whose graph was slow or failed left no way to pick another (GAS-487). It shows in
   every state now.

@@ -1,9 +1,9 @@
 package com.operametrix.ignition.git.automation;
 
+import com.inductiveautomation.ignition.common.audit.DefaultAuditRecord;
 import com.inductiveautomation.ignition.common.model.ApplicationScope;
 import com.inductiveautomation.ignition.gateway.audit.AuditManager;
 import com.inductiveautomation.ignition.gateway.audit.AuditProfile;
-import com.inductiveautomation.ignition.gateway.audit.AuditRecordBuilder;
 import com.inductiveautomation.ignition.gateway.clientcomm.ClientReqSession;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 import com.inductiveautomation.ignition.gateway.rpc.RpcContext;
@@ -131,16 +131,18 @@ public final class GitAudit {
                 return;
             }
             boolean gateway = project == null || project.isBlank();
-            profile.audit(new AuditRecordBuilder()
-                    .setAction(action)
-                    .setActionTarget(gateway ? GATEWAY : project.trim())
-                    .setActionValue(value(branch, commit, detail))
-                    .setActor(user == null || user.isBlank() ? "gateway" : user)
-                    .setActorHost(designerHost == null ? "gateway" : designerHost)
-                    .setOriginatingContext(designerHost == null ? ApplicationScope.GATEWAY : ApplicationScope.DESIGNER)
-                    .setOriginatingSystem(system(ctx))
-                    .setStatusCode(STATUS_GOOD)
-                    .setTimestamp(when)
+            // DefaultAuditRecord's builder is in ignition-common on 8.3 and 2027 alike (8.3's gateway
+            // AuditRecordBuilder, gone in 2027, builds the same DefaultAuditRecord).
+            profile.audit(DefaultAuditRecord.newBuilder()
+                    .action(action)
+                    .actionTarget(gateway ? GATEWAY : project.trim())
+                    .actionValue(value(branch, commit, detail))
+                    .actor(user == null || user.isBlank() ? "gateway" : user)
+                    .actorHost(designerHost == null ? "gateway" : designerHost)
+                    .originatingContext(designerHost == null ? ApplicationScope.GATEWAY : ApplicationScope.DESIGNER)
+                    .originatingSystem(system(ctx))
+                    .statusCode(STATUS_GOOD)
+                    .timestamp(when)
                     .build());
             if (failing) {
                 failing = false;

@@ -36,6 +36,28 @@ class ProjectPropsTest {
         assertThat(ProjectProps.idp(new byte[] {1, 2, 3})).isNull();
     }
 
+    /** Stand-ins for 2027's GlobalProps.getIdps() and its ProjectIdentityProvider. */
+    public static final class Idp {
+        private final String name;
+        Idp(String name) { this.name = name; }
+        public String getName() { return name; }
+    }
+
+    public static final class Props2027 {
+        private final java.util.List<Idp> idps;
+        Props2027(java.util.List<Idp> idps) { this.idps = idps; }
+        public java.util.List<Idp> getIdps() { return idps; }
+    }
+
+    @Test
+    void reads2027sListOfIdentityProviders() {
+        assertThat(ProjectProps.idpsOf(new Props2027(java.util.List.of(new Idp("default"))))).isEqualTo("default");
+        assertThat(ProjectProps.idpsOf(new Props2027(java.util.List.of(new Idp("a"), new Idp(" "), new Idp("b"))))).isEqualTo("a, b");
+        assertThat(ProjectProps.idpsOf(new Props2027(java.util.List.of()))).isEmpty();
+        assertThat(ProjectProps.idpsOf(new Props2027(null))).isEmpty();
+        assertThat(ProjectProps.idpsOf("no getIdps here")).isNull();
+    }
+
     @Test
     void keepingPutsTheGatewaysFileBack() throws Exception {
         byte[] ours = fixture("no-idp.bin");

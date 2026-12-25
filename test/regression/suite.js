@@ -132,6 +132,10 @@ async function check(name, fn) {
   console.log(`${res}  [${phase}] ${name}${res === 'FAIL' ? '  — ' + detail : ''}`);
 }
 const pass = (cond, detail) => ({ pass: !!cond, detail });
+// The actor the platform records for a person's config change: the user name on 8.3, and on 2027
+// idp:<provider>:<path>:<name> (run.sh exports IGNITION). The module reports it as the platform wrote it.
+const personActor = (actor, user) => /^2027/.test(E.IGNITION || '')
+  ? new RegExp(`^idp:[^:]+:[^:]*:${user}$`).test(actor || '') : actor === user;
 async function until(fn, ms = 30000, step = 1500) {
   const end = Date.now() + ms; let v;
   while (Date.now() < end) { v = await fn(); if (v) return v; await sleep(step); }
@@ -3091,7 +3095,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const ack = await api('POST', '/ignored-changes-ack', {});
     const gone = !((await api('GET', '/ignored-changes')).json.items || []).some((i) => i.resource.endsWith(`holiday/${name}`));
     await api('POST', '/ignore', { exclude: [], include: [`config/resources/core/ignition/holiday/${name}`] });
-    return pass(ok(ex) && listed && listed.actor === 'admin' && ok(ack) && gone, `exclude ${ex.status} listed=${JSON.stringify(listed)} ack ${ack.status} gone=${gone}`);
+    return pass(ok(ex) && listed && personActor(listed.actor, 'admin') && ok(ack) && gone, `exclude ${ex.status} listed=${JSON.stringify(listed)} ack ${ack.status} gone=${gone}`);
   });
 }
 
