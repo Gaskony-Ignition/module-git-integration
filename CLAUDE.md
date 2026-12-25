@@ -98,7 +98,7 @@ No Vision client scope.
   config remote ops use `authOrigin`, so `origin` follows the mode's record.
 - **Designer RPCs act as the session, not their arguments**: `GatewayScriptModule.caller`
   and `project` read `RpcDelegate.CURRENT_CONTEXT` (user, open project); a route calls in
-  with no RPC context and passes `req.getActor()`. Attaching a credential checks its owner.
+  with no RPC context and passes `actor(req)`. Attaching a credential checks its owner.
 - **Every client-supplied name or path goes through `SafePaths`** (project names,
   repo-relative paths, 5 MB reads); in Combined a leading `/` path is accepted only for a
   file in conflict. Remote URLs go through `PolicyGate.checkHost` (`RemoteUrls`).
@@ -110,7 +110,7 @@ No Vision client scope.
   removed `PersistentRecord`/SimpleORM (the legacy importer runs only if `LegacyStore.present()`),
   `AuditRecordBuilder` (use `DefaultAuditRecord.newBuilder()`), `GlobalProps.getIdp()` and
   `getTagConfigsAsync(List, boolean, boolean)` (2027's forms by reflection, only when the 8.3 method is
-  missing), and gives `req.getActor()` as `idp:<provider>:/usr:<name>`: name route users with `actor(req)`.
+  missing), and gives `req.getActor()` as `idp:<provider>:<path>:<name>`: name route users with `actor(req)`.
   Check a change links on 2027 with the `regression2027` suite (`docs/TESTING.md`).
 
 ## Module packaging

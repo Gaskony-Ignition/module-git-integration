@@ -41,7 +41,7 @@ before; the 2027 form is used only when the 8.3 one is missing.
   rows with `DefaultAuditRecord.newBuilder()` from ignition-common, which both versions have (8.3's
   builder built the same `DefaultAuditRecord`). Before, no audit row was written on 2027.
 - **Who made a request (`GatewayHook.actor(req)`).** 2027's `req.getActor()` gives a page user as
-  `idp:<provider>:/usr:<name>`, while records, credential owners and the Designer's RPC calls name the
+  `idp:<provider>:<path>:<name>`, while records, credential owners and the Designer's RPC calls name the
   user. Every route names its user with `actor(req)`: the signed-in page user's name first, else the
   platform's actor (an API token, a security zone). Without it, credentials and records saved from
   the Versioning page were not found again under their owner on 2027. 4.12's own routes (Discard,
