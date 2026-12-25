@@ -133,6 +133,9 @@ Swing `JDialog`s parented to the Designer frame; callbacks live in `GitActionMan
 
 ## Git ignore tree rules
 
+Unticking a path git tracks also untracks it (`git rm --cached`): the file stays on disk, and the
+commit Save makes removes it from the branch.
+
 Re-including under a glob appends a negation rather than editing the glob:
 deleting `**/logs` to recover one file would version a gigabyte. Nothing under an
 excluded directory can be re-included, so that row is read-only. A folder's tick
