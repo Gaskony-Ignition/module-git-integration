@@ -1048,23 +1048,24 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
   usePaletteKey(openPalette);
 
   // The picker stays while a graph loads or after one fails, so another repository can be picked.
-  if (isFetching && !g) {
-    return (
-      <>
-        {picker}
-        <Loading isLoading={true} />
-      </>
-    );
-  }
+  // It sits at the same place in the tree as in the drawn graph below (Provider > div > div, first
+  // child), so React keeps it mounted when the graph arrives: a remount closed a menu opened during
+  // the load, and the choice in it was lost.
   if (!g) {
     return (
-      <>
-        {picker}
-        <p className="gitcfg-empty">
-          {(error as any)?.data?.error ||
-            "No branch graph for this repository."}
-        </p>
-      </>
+      <GitCommandLog.Provider value={setLast}>
+        <div>
+          <div>{picker}</div>
+          {isFetching ? (
+            <Loading isLoading={true} />
+          ) : (
+            <p className="gitcfg-empty">
+              {(error as any)?.data?.error ||
+                "No branch graph for this repository."}
+            </p>
+          )}
+        </div>
+      </GitCommandLog.Provider>
     );
   }
 

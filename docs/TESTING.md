@@ -430,6 +430,7 @@ definitions those phases would trip over. The three:
 | History: Set this project's remote (opens Projects) | web | `test/regression/web.js` "History › Set this project's remote opens the Projects tab" | web, web2027 |
 | History: repository picker (gateway, project) | web | `test/regression/web.js` "History › the repository picker loads the gateway repository, then a project" | web, web2027 |
 | Changes and History: repository picker shown and usable while a graph loads and after one fails | web | `test/regression/web.js` "Changes and History › the repository picker is there and switches repository while a graph loads and after one fails" | web, web2027 |
+| Changes and History: repository picker menu opened while a graph loads stays open when it arrives, and picks | web | `test/regression/web.js` "Changes and History › the repository picker's menu opened while a graph loads stays open when it arrives, and picks the repository" | web, web2027 |
 | History: search by message | web | `test/regression/web.js` "History › search by message shows exactly the commits that match" | web, web2027 |
 | History: search by author | web | `test/regression/web.js` "History › search by author shows exactly the commits that match" | web, web2027 |
 | History: search by SHA | web | `test/regression/web.js` "History › search by SHA shows exactly the commits that match" | web, web2027 |

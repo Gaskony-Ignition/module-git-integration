@@ -2000,6 +2000,44 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(ok, JSON.stringify(out));
     });
 
+    // The picker's menu opened while a graph loads stays open when the graph arrives, and the
+    // repository picked in it is the one shown. The picker once moved in the page as the graph drew,
+    // which closed the menu; on a large repository the load outlasted the click and History never
+    // reached the project.
+    await check('Changes and History › the repository picker\'s menu opened while a graph loads stays open when it arrives, and picks the repository', async () => {
+      const GLOB = '**/branch-graph?*';
+      const picker = () => pg.getByRole('combobox', { name: 'Repository', exact: true });
+      const option = () => pg.getByRole('option', { name: PA, exact: true }).first();
+      const drawn = () => pg.locator('.gitcfg-branches').first();
+      const out = {};
+      for (const t of ['Changes', 'History']) {
+        const o = (out[t] = {});
+        const held = [];
+        const hold = (r) => held.push(r);
+        await pg.route(GLOB, hold);
+        try {
+          await open(t);
+          await picker().waitFor({ timeout: 30000 });
+          o.held = (await until(async () => held.length > 0, 10000, 200)) === true && (await drawn().count()) === 0;
+          await picker().click();
+          o.openBefore = await option().waitFor({ timeout: 10000 }).then(() => true, () => false);
+        } finally {
+          await pg.unroute(GLOB, hold).catch(() => {});
+          for (const r of held) await r.continue().catch(() => {});
+        }
+        o.drawn = await drawn().waitFor({ timeout: 30000 }).then(() => true, () => false);
+        o.openAfter = await option().isVisible().catch(() => false);
+        const asked = pg.waitForRequest((r) => r.url().includes('branch-graph?') && r.url().includes(`project=${encodeURIComponent(PA)}`), { timeout: 15000 })
+          .then(() => true, () => false);
+        o.picked = o.openAfter && await option().click({ timeout: 5000 }).then(() => true, () => false);
+        o.asked = await asked;
+        o.shows = o.picked && await until(async () => (await picker().innerText().catch(() => '')).trim() === PA, 15000, 300) === true
+          && (t === 'Changes' || await pg.locator(`.gitcfg-graph-rows li[data-sha="${gc.c2}"]`).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+        if (!o.picked) await pg.keyboard.press('Escape');
+      }
+      return pass(Object.values(out).every((o) => o.held && o.openBefore && o.drawn && o.openAfter && o.picked && o.asked && o.shows), JSON.stringify(out));
+    });
+
     for (const [field, label, text, want] of [
       ['message', 'Message', () => `graph alpha ${RUN}`, () => [gc.c1]],
       ['author', 'Author', () => `Graph Author ${RUN}`, () => [gc.c1]],
@@ -2600,15 +2638,20 @@ with zipfile.ZipFile(out, 'w') as z:
       const { listed } = await pullToResolve(button('Pull', toolbar()));
       const finishBtn = () => button('Finish merge', conflicts());
       const abortBtn = () => button('Abort merge…', conflicts());
-      await api('POST', '/policy', { designerCommit: false });
-      await graph(PA, ours);
-      await conflicts().waitFor({ timeout: 30000 });
-      const commitsOff = { finish: await finishBtn().isDisabled(), why: await finishBtn().getAttribute('title') };
-      await api('POST', '/policy', { resetUndo: false });
-      await graph(PA, ours);
-      await conflicts().waitFor({ timeout: 30000 });
-      const resetOff = { abort: await abortBtn().isDisabled(), why: await abortBtn().getAttribute('title') };
-      await api('POST', '/policy', {});
+      let commitsOff, resetOff;
+      // Put the policy back even when a step throws: left off, every commit check after this fails.
+      try {
+        await api('POST', '/policy', { designerCommit: false });
+        await graph(PA, ours);
+        await conflicts().waitFor({ timeout: 30000 });
+        commitsOff = { finish: await finishBtn().isDisabled(), why: await finishBtn().getAttribute('title') };
+        await api('POST', '/policy', { resetUndo: false });
+        await graph(PA, ours);
+        await conflicts().waitFor({ timeout: 30000 });
+        resetOff = { abort: await abortBtn().isDisabled(), why: await abortBtn().getAttribute('title') };
+      } finally {
+        await api('POST', '/policy', {});
+      }
       await graph(PA, ours);
       await conflicts().waitFor({ timeout: 30000 });
       await abortBtn().click();
