@@ -2412,6 +2412,38 @@ with zipfile.ZipFile(out, 'w') as z:
       `panels: ${where}; panel hidden by the detail=${hidden}; prefilled "${prefilled}"; head ${h} parent ok=${h && parentOf(RA, h) === before} files=${h && filesOf(RA, h)} meta=${h && metaOf(RA, h)} status=${JSON.stringify(st)} drawn=${drawn} ${await toastText()}`);
     });
 
+    // The panel once went as soon as the 15 s poll found nothing uncommitted (someone else committed
+    // meanwhile), and the message typed into it with it.
+    await check('History › commit panel (project) › a typed message survives the changes being committed elsewhere: the panel stays, says nothing is left to commit, and keeps the text and focus', async () => {
+      const base = head(RA);
+      const msg = `web kept ${RUN}`;
+      asGw(`mkdir -p ${DATA}/${RA}/web-cm-${RUN} && echo k > ${DATA}/${RA}/web-cm-${RUN}/k.txt`);
+      await graph(PA, base);
+      await panelRow(`web-cm-${RUN}/k.txt`).waitFor({ timeout: 30000 });
+      const box = panel().getByLabel('Commit message');
+      await box.fill(msg);
+      const el = await box.elementHandle();
+      // The poll that finds nothing uncommitted, after a commit made outside the page.
+      const none = pg.waitForResponse(async (r) => r.url().includes('/data/git-config/uncommitted?') && r.request().method() === 'GET'
+        && ((await r.json().catch(() => ({}))).changes || [1]).length === 0, { timeout: 60000 });
+      const o = {};
+      try {
+        cgit(RA, 'add -A');
+        cgit(RA, `commit -q -m "web elsewhere ${RUN}"`);
+        o.committed = head(RA) !== base;
+        o.polled = await none.then(() => true, () => false);
+        await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+        o.kept = await el.evaluate((e) => e.isConnected && e === document.activeElement);
+        o.text = await box.inputValue().catch(() => null);
+        o.says = await panel().getByRole('status').filter({ hasText: 'Nothing left to commit' }).isVisible().catch(() => false);
+      } finally {
+        // That commit undone and its file gone, so HEAD and the files are as the checks after this expect.
+        cgit(RA, `reset -q --mixed ${base}`);
+        asGw(`rm -rf ${DATA}/${RA}/web-cm-${RUN}`);
+      }
+      return pass(o.committed && o.polled && o.kept && o.text === msg && o.says, JSON.stringify(o));
+    });
+
     await check('History › right-click › Revert… with uncommitted work shows the refusal and changes nothing', async () => {
       const at = head(RA);
       asGw(`echo dirty > ${DATA}/${RA}/web-cp-${RUN}/dirty.txt`);

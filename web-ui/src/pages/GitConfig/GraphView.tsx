@@ -1031,6 +1031,9 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
     { project, config },
     { pollingInterval: 15000 },
   );
+  // A message typed in the commit panel: the panel stays while there is one, even when a poll
+  // finds the changes committed elsewhere, so the text is not thrown away.
+  const [drafting, setDrafting] = React.useState(false);
   const menuBack = React.useRef<HTMLElement | null>(null);
   const closeMenu = React.useCallback(() => {
     setMenu(null);
@@ -2176,12 +2179,16 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
                   }
                 />
               </ScrollBox>
-            ) : uncommitted && changeCount ? (
+            ) : uncommitted && (changeCount || drafting) ? (
               <ScrollBox
                 className="gitcfg-commit-detail"
                 wrapClassName="gitcfg-detail-wrap"
               >
-                <CommitPanel repo={{ project, config }} data={uncommitted} />
+                <CommitPanel
+                  repo={{ project, config }}
+                  data={uncommitted}
+                  onDraft={setDrafting}
+                />
               </ScrollBox>
             ) : mode === "changes" ? (
               <div className="gitcfg-commit-detail gitcfg-nothing">

@@ -51,9 +51,12 @@ const HOLD_RENEW_MS = 20000;
 const CommitPanel = ({
   repo,
   data,
+  onDraft,
 }: {
   repo: RepoArg;
   data: UncommittedResp;
+  // Told whether a message is typed, so the page keeps the panel while one is.
+  onDraft?: (typed: boolean) => void;
 }) => {
   const toasts = useToastNotifications();
   const { data: status } = useGetStatusQuery();
@@ -66,6 +69,9 @@ const CommitPanel = ({
   const [message, setMessage] = React.useState("");
   const [amend, setAmend] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const typed = !!message.trim();
+  React.useEffect(() => onDraft?.(typed), [typed, onDraft]);
+  React.useEffect(() => () => onDraft?.(false), [onDraft]);
   const record = useRecordCommand();
   // The change to one resource, uncommitted against the last commit: the no-hash file diff.
   const [showDiff, { data: diff, isFetching: diffLoading, error: diffError }] =
@@ -157,6 +163,12 @@ const CommitPanel = ({
         </label>
       </div>
       <div className="gitcfg-commit-scroll">
+        {data.changes.length === 0 ? (
+          <p className="gitcfg-hint" role="status">
+            Nothing left to commit: these changes were committed meanwhile. Your
+            message is kept.
+          </p>
+        ) : null}
         <ul className="gitcfg-commit-list" aria-label="Uncommitted changes">
           {data.changes.map((c) => (
             <li key={c.path} data-path={c.path} title={c.files.join("\n")}>
