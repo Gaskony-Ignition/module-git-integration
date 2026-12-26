@@ -2707,45 +2707,100 @@ with zipfile.ZipFile(out, 'w') as z:
       remoteFiles('dev', 'example-a', { [CODE]: code0 + `# theirs ${T}\n`, [`web-in-${RUN}.txt`]: 'in\n' }, `web theirs ${T}`);
       const ours = commitFiles(RA, { [CODE]: code0 + `# ours ${T}\n` }, `web ours ${T}`);
       const backups0 = backupsIn(RA);
-      await api('POST', '/project-fetch', { project: PA });
-      await graph(PA, ours);
-      const { listed } = await pullToResolve(button('Pull', toolbar()));
-      const finishBtn = () => button('Finish merge', conflicts());
-      const abortBtn = () => button('Abort merge…', conflicts());
-      let commitsOff, resetOff;
-      // Put the policy back even when a step throws: left off, every commit check after this fails.
+      // A throw anywhere below would leave the merge open, and every check after this would run
+      // against it: the finally aborts it and levels the branch with the remote on every path.
       try {
-        await api('POST', '/policy', { designerCommit: false });
+        await api('POST', '/project-fetch', { project: PA });
+        await graph(PA, ours);
+        const { listed } = await pullToResolve(button('Pull', toolbar()));
+        const finishBtn = () => button('Finish merge', conflicts());
+        const abortBtn = () => button('Abort merge…', conflicts());
+        let commitsOff, resetOff;
+        // Put the policy back even when a step throws: left off, every commit check after this fails.
+        // api() does not throw on an HTTP error, so a refused restore fails the check here.
+        try {
+          await api('POST', '/policy', { designerCommit: false });
+          await graph(PA, ours);
+          await conflicts().waitFor({ timeout: 30000 });
+          commitsOff = { finish: await finishBtn().isDisabled(), why: await finishBtn().getAttribute('title') };
+          await api('POST', '/policy', { resetUndo: false });
+          await graph(PA, ours);
+          await conflicts().waitFor({ timeout: 30000 });
+          resetOff = { abort: await abortBtn().isDisabled(), why: await abortBtn().getAttribute('title') };
+        } finally {
+          const restored = await api('POST', '/policy', {});
+          if (!ok(restored)) throw new Error(`the policy was not put back: ${restored.status} ${restored.text.slice(0, 200)}`);
+        }
         await graph(PA, ours);
         await conflicts().waitFor({ timeout: 30000 });
-        commitsOff = { finish: await finishBtn().isDisabled(), why: await finishBtn().getAttribute('title') };
-        await api('POST', '/policy', { resetUndo: false });
-        await graph(PA, ours);
-        await conflicts().waitFor({ timeout: 30000 });
-        resetOff = { abort: await abortBtn().isDisabled(), why: await abortBtn().getAttribute('title') };
+        await abortBtn().click();
+        await cancelModal();
+        const keptOpen = refAt(RA, 'MERGE_HEAD') !== '';
+        await abortBtn().click();
+        await confirm('Abort merge');
+        const ended = !!(await until(async () => refAt(RA, 'MERGE_HEAD') === '', 30000, 500));
+        const lastAbort = !!(await lastShows('git merge --abort'));
+        const panelGone = !!(await until(async () => (await conflicts().count()) === 0, 30000, 500));
+        const added = backupsIn(RA).filter((b) => !backups0.includes(b));
+        const out = { head: head(RA) === ours, code: catIn(`${RA}/${CODE}`).split('\n').includes(`# ours ${T}`) && !catIn(`${RA}/${CODE}`).includes(`# theirs ${T}`),
+          incoming: onDisk(`${RA}/web-in-${RUN}.txt`), st: cgit(RA, `status --porcelain -- ${CODE} web-in-${RUN}.txt`), added,
+          kept: added.length === 1 && /<<<<<<< /.test(cgit(RA, `show ${added[0]}:${CODE}`)) };
+        return pass(listed && commitsOff.finish && /^Commits are off/.test(commitsOff.why || '') && resetOff.abort && /^Reset, discard and undo are off/.test(resetOff.why || '')
+          && keptOpen && ended && lastAbort && panelGone && out.head && out.code && !out.incoming && out.st === '' && out.kept,
+        `listed=${listed} commits off ${JSON.stringify(commitsOff)} reset off ${JSON.stringify(resetOff)} cancel kept open=${keptOpen} ended=${ended} last git merge --abort=${lastAbort} panel gone=${panelGone} ${JSON.stringify(out)} ${await toastText()}`);
       } finally {
-        await api('POST', '/policy', {});
+        // Ends the merge and levels with the remote again for the checks after these. Not git merge
+        // --abort: with the merge left open by a throw it refused ("Entry … not uptodate. Cannot merge.").
+        cgit(RA, 'reset -q --hard origin/main');
+        await plat('POST', '/scan/projects');
       }
-      await graph(PA, ours);
-      await conflicts().waitFor({ timeout: 30000 });
-      await abortBtn().click();
-      await cancelModal();
-      const keptOpen = refAt(RA, 'MERGE_HEAD') !== '';
-      await abortBtn().click();
-      await confirm('Abort merge');
-      const ended = !!(await until(async () => refAt(RA, 'MERGE_HEAD') === '', 30000, 500));
-      const lastAbort = !!(await lastShows('git merge --abort'));
-      const panelGone = !!(await until(async () => (await conflicts().count()) === 0, 30000, 500));
-      const added = backupsIn(RA).filter((b) => !backups0.includes(b));
-      const out = { head: head(RA) === ours, code: catIn(`${RA}/${CODE}`).split('\n').includes(`# ours ${T}`) && !catIn(`${RA}/${CODE}`).includes(`# theirs ${T}`),
-        incoming: onDisk(`${RA}/web-in-${RUN}.txt`), st: cgit(RA, `status --porcelain -- ${CODE} web-in-${RUN}.txt`), added,
-        kept: added.length === 1 && /<<<<<<< /.test(cgit(RA, `show ${added[0]}:${CODE}`)) };
-      // Level with the remote again for the checks after these.
-      cgit(RA, 'reset -q --hard origin/main');
-      await plat('POST', '/scan/projects');
-      return pass(listed && commitsOff.finish && /^Commits are off/.test(commitsOff.why || '') && resetOff.abort && /^Reset, discard and undo are off/.test(resetOff.why || '')
-        && keptOpen && ended && lastAbort && panelGone && out.head && out.code && !out.incoming && out.st === '' && out.kept,
-      `listed=${listed} commits off ${JSON.stringify(commitsOff)} reset off ${JSON.stringify(resetOff)} cancel kept open=${keptOpen} ended=${ended} last git merge --abort=${lastAbort} panel gone=${panelGone} ${JSON.stringify(out)} ${await toastText()}`);
+    });
+
+    // A resolve refetches the open file even when the gateway refuses it, and the merge editor once
+    // gave way to "Loading" for it: the textarea came back new, its caret and focus gone.
+    await check('History › Conflicts (project) › a refused Save merged keeps the merge editor: Shift+Tab from Save merged goes back to the text with its caret where it was', async () => {
+      const T = `${RUN}e`;
+      const code0 = cgit(RA, `show HEAD:${CODE}`) + '\n';
+      remoteFiles('dev', 'example-a', { [CODE]: code0 + `# theirs ${T}\n` }, `web theirs ${T}`);
+      const ours = commitFiles(RA, { [CODE]: code0 + `# ours ${T}\n` }, `web ours ${T}`);
+      const o = {};
+      try {
+        await api('POST', '/project-fetch', { project: PA });
+        await graph(PA, ours);
+        o.listed = (await pullToResolve(button('Pull', toolbar()))).listed;
+        await openConflict(UG);
+        await button('Edit merged…', cview()).click();
+        const text = cview().getByLabel('Merged result');
+        await text.waitFor({ timeout: 15000 });
+        const el = await text.elementHandle();
+        const value = await text.inputValue();
+        // The caret on the line between the two sides, which still has the markers round it.
+        const at = value.indexOf('=======');
+        await text.focus();
+        await el.evaluate((e, n) => e.setSelectionRange(n, n), at);
+        const save = button('Save merged', cview());
+        const saveEl = await save.elementHandle();
+        const reread = pg.waitForResponse((r) => r.url().includes('/data/git-config/conflict-file?') && r.request().method() === 'GET', { timeout: 30000 });
+        await pg.keyboard.press('Tab');
+        o.tabbed = await saveEl.evaluate((e) => e === document.activeElement);
+        await pg.keyboard.press('Enter');
+        o.refused = await pg.getByText('The merged text still has conflict markers').first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+        o.reread = await reread.then(() => true, () => false);
+        await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+        o.kept = await el.evaluate((e) => e.isConnected);
+        // Save merged is disabled while the resolve runs, so Chromium drops focus from it whatever
+        // the page does; the next Shift+Tab starts from it, and lands back in the text.
+        await pg.keyboard.press('Shift+Tab');
+        o.back = await el.evaluate((e, n) => ({ focused: e === document.activeElement, caret: e.selectionStart === n && e.selectionEnd === n }), at);
+        o.text = (await text.inputValue()) === value;
+        o.open = refAt(RA, 'MERGE_HEAD') !== '';
+      } finally {
+        // Ends the merge (git merge --abort can refuse here) and levels with the remote again.
+        cgit(RA, 'reset -q --hard origin/main');
+        await plat('POST', '/scan/projects');
+      }
+      return pass(o.listed && o.tabbed && o.refused && o.reread && o.kept && o.back.focused && o.back.caret && o.text && o.open,
+        `${JSON.stringify(o)} ${await toastText()}`);
     });
 
     await check('History › right-click › Reset main to here… (project) lists the commits leaving; Mixed moves the branch and keeps the files as uncommitted changes', async () => {

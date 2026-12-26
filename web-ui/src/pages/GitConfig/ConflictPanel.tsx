@@ -188,7 +188,9 @@ export const ConflictView = ({
   const prefix = repoPrefix(combinedFor(layout, repo.project), repo.project);
   const [file, setFile] = React.useState(group.files[0]);
   const current = group.files.includes(file) ? file : group.files[0];
-  const { data: f, isFetching } = useGetConflictFileQuery({
+  // currentData: a refetch (any resolve invalidates it) keeps the merge editor mounted, with its
+  // caret and focus; another file still loads afresh.
+  const { currentData: f } = useGetConflictFileQuery({
     ...repo,
     path: current,
   });
@@ -270,7 +272,7 @@ export const ConflictView = ({
           </Button>
         </span>
       </div>
-      {isFetching || !f ? (
+      {!f ? (
         <Loading isLoading={true} />
       ) : editing !== null ? (
         <div className="gitcfg-conflict-edit">
