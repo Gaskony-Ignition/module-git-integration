@@ -724,9 +724,9 @@ definitions those phases would trip over. The three:
 | unit | `./gradlew test` |
 | designer-unit | `./gradlew :designer:test -x :web-ui:build` |
 | unit2027 | `./gradlew :gateway:test2027` |
-| regression | `test/regression/run.sh gitreg --rig oci` |
-| web | `test/regression/run.sh gitweb --rig oci --only web` |
-| scheduled | `test/regression/run.sh gitsched --rig oci --only scheduled` |
+| regression | `LOCAL_NAME=gitreg test/regression/run.sh --local` |
+| web | `LOCAL_NAME=gitweb test/regression/run.sh --local --only web` |
+| scheduled | `LOCAL_NAME=gitsched test/regression/run.sh --local --only scheduled` |
 | designer | `DESIGNER_DOCKER_HOST=ssh://win-host DESIGNER_FORWARD_SSH=win-host test/regression/run.sh gitdes --rig oci --only designer` |
 | regression2027 | `IGNITION=2027.2.0-beta4 test/regression/run.sh --local` |
 | web2027 | `IGNITION=2027.2.0-beta4 test/regression/run.sh --local --only web` |
@@ -737,7 +737,10 @@ These are the release run: from the repository root, on a clean tree, with the s
 `build/GitIntegration-<version>.modl` that the release builds. On a rig `run.sh` installs only a signed
 file (the `rig modl` route: the file in `data/var/ignition/modl` and a `data/modules.json` entry with its
 `certFingerprint`, no `-Dignition.allowunsignedmodules`) and exits 2 if `build/` holds only the unsigned
-one. Each suite has its own rig name, so two of them never share or remove each other's gateway.
+one. regression, web and scheduled run with `--local` on SERVER-PC's WSL distro `cigate`, never on
+nigel-VM; designer runs its gateway on the oci rig. Each suite has its own rig name or `LOCAL_NAME`
+(`--local` names its container `gitreg-<LOCAL_NAME>`), so two of them never share or remove each
+other's gateway.
 Everyday runs without a signed file use `test/regression/docker.sh` (add `--only web` for the page),
 which builds and installs the unsigned module, or `test/regression/run.sh --local` with `--only <phase>`.
 

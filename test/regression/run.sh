@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression suite for Git Integration on a throwaway gateway. See docs/TESTING.md.
 #   test/regression/run.sh <rig-name> [--rig oci|win] [--only <phase>[,<phase>]] [--keep]
-#   test/regression/run.sh --local [PORT]  [--only ...] [--keep]      (last resort: every rig full)
+#   test/regression/run.sh --local [PORT]  [--only ...] [--keep]      (on cigate, never on nigel-VM: docs/TESTING.md)
 #   test/regression/run.sh --local [PORT] --refusal                    (the gateway refuses the other version's file)
 # IGNITION=<version> picks the gateway (default 8.3.10; IMAGE overrides the image, with that version in its tag).
 # Two files per release: GitIntegration-<v>.modl for 8.3 and GitIntegration-<v>-ignition2027.modl for 2027
