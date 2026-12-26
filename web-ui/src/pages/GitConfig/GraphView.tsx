@@ -2519,16 +2519,34 @@ const GraphView = ({
   const { data: projects } = useGetProjectsQuery();
   const versioned = (projects?.projects ?? []).filter((p) => p.versioned);
   const project = repo === CONFIG_REPO ? undefined : repo;
+  // A pick remounts RepoGraph (keyed by repository) and the picker inside it, so focus would fall
+  // to the page's start: once the new picker is drawn, it gets focus back.
+  const pickerRef = React.useRef<HTMLDivElement>(null);
+  const picked = React.useRef(false);
+  React.useEffect(() => {
+    if (!picked.current) return;
+    picked.current = false;
+    pickerRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+  }, [repo]);
   const picker = (
-    <div className="gitcfg-graph-picker">
+    <div className="gitcfg-graph-picker" ref={pickerRef}>
       <SelectInput
         label="Repository"
         value={repo}
         values={[
           { label: "Gateway repository", value: CONFIG_REPO },
           ...versioned.map((p) => ({ label: p.name, value: p.name })),
+          // A project a drawer opened before the list has it (still loading, or not versioned)
+          // is listed too: a value with no option draws a blank picker.
+          ...(project && !versioned.some((p) => p.name === project)
+            ? [{ label: project, value: project }]
+            : []),
         ]}
-        onChange={(e: unknown) => onRepo(selectValue(e) || CONFIG_REPO)}
+        onChange={(e: unknown) => {
+          const next = selectValue(e) || CONFIG_REPO;
+          if (next !== repo) picked.current = true;
+          onRepo(next);
+        }}
       />
     </div>
   );

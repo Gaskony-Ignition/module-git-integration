@@ -2040,6 +2040,12 @@ with zipfile.ZipFile(out, 'w') as z:
       const picker = () => pg.getByRole('combobox', { name: 'Repository', exact: true });
       const option = () => pg.getByRole('option', { name: PA, exact: true }).first();
       const drawn = () => pg.locator('.gitcfg-branches').first();
+      // Where keyboard focus is: in the open menu, or on the Repository picker itself.
+      const inMenu = () => pg.evaluate(() => !!document.activeElement?.closest('[role="listbox"]'));
+      const onPicker = () => pg.evaluate(() => {
+        const a = document.activeElement;
+        return !!a && a.getAttribute('role') === 'combobox' && a.getAttribute('aria-label') === 'Repository';
+      });
       const out = {};
       for (const t of ['Changes', 'History']) {
         const o = (out[t] = {});
@@ -2052,21 +2058,26 @@ with zipfile.ZipFile(out, 'w') as z:
           o.held = (await until(async () => held.length > 0, 10000, 200)) === true && (await drawn().count()) === 0;
           await picker().click();
           o.openBefore = await option().waitFor({ timeout: 10000 }).then(() => true, () => false);
+          o.focusBefore = await inMenu();
         } finally {
           await pg.unroute(GLOB, hold).catch(() => {});
           for (const r of held) await r.continue().catch(() => {});
         }
         o.drawn = await drawn().waitFor({ timeout: 30000 }).then(() => true, () => false);
         o.openAfter = await option().isVisible().catch(() => false);
+        o.focusAfterLoad = await inMenu();
         const asked = pg.waitForRequest((r) => r.url().includes('branch-graph?') && r.url().includes(`project=${encodeURIComponent(PA)}`), { timeout: 15000 })
           .then(() => true, () => false);
         o.picked = o.openAfter && await option().click({ timeout: 5000 }).then(() => true, () => false);
         o.asked = await asked;
         o.shows = o.picked && await until(async () => (await picker().innerText().catch(() => '')).trim() === PA, 15000, 300) === true
           && (t === 'Changes' || await pg.locator(`.gitcfg-graph-rows li[data-sha="${gc.c2}"]`).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+        // The pick redraws the tab for the new repository; focus stays on the picker, not the page's start.
+        o.focusPicked = await onPicker();
         if (!o.picked) await pg.keyboard.press('Escape');
       }
-      return pass(Object.values(out).every((o) => o.held && o.openBefore && o.drawn && o.openAfter && o.picked && o.asked && o.shows), JSON.stringify(out));
+      return pass(Object.values(out).every((o) => o.held && o.openBefore && o.focusBefore && o.drawn && o.openAfter && o.focusAfterLoad
+        && o.picked && o.asked && o.shows && o.focusPicked), JSON.stringify(out));
     });
 
     for (const [field, label, text, want] of [
@@ -4457,6 +4468,31 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/${PR}`);
       return pass(log === 'Ada: Name the station North / Grace: Show whether pump 1 is running / Ada: Start the practice project'
         && refs === 'blue-header main v1.0' && url === `${DATA}/${PO}` && loaded && p && p.changes === 0 && p.practice === true && steps,
       `log "${log}" origin "${refs}" url ${url} loaded=${!!loaded} row ${JSON.stringify(p || {}).slice(0, 160)} steps "${await stepsDone()}" ${await toastText()}`);
+    });
+
+    // The picker once drew blank when a drawer or button opened Changes on a project the
+    // repository list did not have yet. The list's read is held until the picker has been read.
+    await check('Practice › Open in Changes while the repository list is still loading shows Git_Practice in the picker', async () => {
+      const GLOB = '**/data/git-config/projects';
+      const picker = pg.getByRole('combobox', { name: 'Repository', exact: true });
+      const held = [];
+      const hold = (r) => (r.request().method() === 'GET' ? held.push(r) : r.continue());
+      const o = {};
+      await pg.route(GLOB, hold);
+      try {
+        await open('Help');
+        await button('Open in Changes').click();
+        await toolbar().waitFor({ timeout: 30000 });
+        o.held = held.length > 0;
+        o.loading = (await picker.innerText().catch((e) => e.message)).trim();
+      } finally {
+        await pg.unroute(GLOB, hold).catch(() => {});
+        for (const r of held) await r.continue().catch(() => {});
+      }
+      o.loaded = await until(async () => { const t = (await picker.innerText()).trim(); return t === 'Git_Practice' ? t : null; }, 15000, 300)
+        || (await picker.innerText()).trim();
+      await open('Help');
+      return pass(o.held && o.loading === 'Git_Practice' && o.loaded === 'Git_Practice', JSON.stringify(o));
     });
 
     await check('Practice › each step ticks itself off as it is done: edit, Commit on the Changes tab, Push…, Have Grace push a change then Fetch and Pull, Switch to origin/blue-header', async () => {
