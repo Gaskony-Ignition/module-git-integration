@@ -400,6 +400,7 @@ definitions those phases would trip over. The three:
 | Settings › Credentials: Remove confirm | web | `test/regression/web.js` "Credentials › Remove (confirmed)" | web, web2027 |
 | Settings › Credentials: Remove Cancel | web | `test/regression/web.js` "Credentials › Remove › Cancel keeps it" | web, web2027 |
 | Settings › Credentials: Check | web | `test/regression/web.js` "Credentials › Check asks the remote with the stored token" | web, web2027 |
+| Settings › Credentials: the list reloading (after Check) keeps the table and keyboard focus | web | `test/regression/web.js` "Credentials › the list reloading after Check keeps the table in place: the row's Edit button keeps keyboard focus" | web, web2027 |
 | Settings › Credentials: Pull request status Save | web | `test/regression/web.js` "Credentials › Pull request status saved" | web, web2027 |
 | Settings › Credentials: Edit ⋮ Create Override confirm | web | `test/regression/web.js` "Credentials › Edit › ⋮ Create Override in Dev" | web, web2027 |
 | Settings › Credentials: Edit ⋮ Create Override Cancel | web | `test/regression/web.js` "Credentials › Edit › ⋮ Create Override › Cancel creates nothing" | web, web2027 |

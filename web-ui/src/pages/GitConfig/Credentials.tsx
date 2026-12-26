@@ -365,7 +365,9 @@ const Credentials = () => {
         </>
       </SettingsDrawer>
 
-      {isFetching ? (
+      {/* Only the first load: a refetch (the pending-check poll, after Check) keeps the table,
+          its buttons and focus in place. */}
+      {isFetching && !data ? (
         <Loading isLoading={true} />
       ) : rows.length === 0 ? (
         <p className="gitcfg-empty">

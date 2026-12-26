@@ -3842,6 +3842,39 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       return pass(after && lines.some((l) => /-dev writer .*example-a.* 200$/.test(l)), `checkedAt ${before}→${after && after.check.checkedAt} log=${lines.join(' | ').slice(0, 200)}`);
     });
 
+    // The table once gave way to "Loading" on every reload of the list (after Check, and every 3 s
+    // while a check was pending), and its buttons and keyboard focus went with it. The check's
+    // request is held until focus is on the row's Edit button, so the reload measured is the one
+    // that follows it.
+    await check('Credentials › the list reloading after Check keeps the table in place: the row\'s Edit button keeps keyboard focus', async () => {
+      const before = ((await creds()).find((x) => x.id === id.writer && x.type === 'HTTPS').check || {}).checkedAt || 0;
+      await open('Settings › Credentials');
+      const edit = button('Edit', row(WRITER));
+      await edit.waitFor({ timeout: 30000 });
+      const el = await edit.elementHandle();
+      const GLOB = '**/data/git-config/credential-check';
+      const held = [];
+      const hold = (r) => held.push(r);
+      const o = {};
+      let reloaded;
+      await pg.route(GLOB, hold);
+      try {
+        await button('Check', row(WRITER)).click();
+        o.held = (await until(async () => held.length > 0, 10000, 200)) === true;
+        await edit.focus();
+        o.focused = await el.evaluate((e) => e === document.activeElement);
+        reloaded = pg.waitForResponse((r) => /\/data\/git-config\/credentials$/.test(r.url()) && r.request().method() === 'GET', { timeout: 30000 });
+      } finally {
+        await pg.unroute(GLOB, hold).catch(() => {});
+        for (const r of held) await r.continue().catch(() => {});
+      }
+      o.reloaded = await reloaded.then(() => true, () => false);
+      await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      o.kept = await el.evaluate((e) => e.isConnected && e === document.activeElement);
+      o.checked = !!(await until(async () => { const c = (await creds()).find((x) => x.id === id.writer && x.type === 'HTTPS'); return c.check && c.check.checkedAt > before ? c : null; }, 30000));
+      return pass(o.held && o.focused && o.reloaded && o.kept && o.checked, JSON.stringify(o));
+    });
+
     await check('Credentials › Pull request status saved', async () => {
       await open('Settings › Credentials');
       await pg.locator('.gitcfg-prs-details summary').click();
