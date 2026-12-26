@@ -76,11 +76,15 @@ const ConfigDrawer = ({
   const [tab, setTab] = useState<"delivery" | "layout" | "delete">("delivery");
 
   useEffect(() => {
-    if (!open) {
-      return;
+    if (open) {
+      setTab("delivery");
     }
-    setTab("delivery");
-    if (!remote) {
+  }, [open]);
+  // Filled on opening, or when the remote first loads with the drawer already open; not on its
+  // later polls, which would overwrite what is being typed.
+  const loaded = !!remote;
+  useEffect(() => {
+    if (!open || !remote) {
       return;
     }
     setDeliveryMode(asMode(remote.delivery?.mode || "off"));
@@ -89,7 +93,7 @@ const ConfigDrawer = ({
     );
     setDeliveryEvery(String(remote.delivery?.intervalSeconds || 300));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, loaded]);
 
   const configured = !!(remote && remote.configured);
 

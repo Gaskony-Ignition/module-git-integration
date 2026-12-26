@@ -1252,6 +1252,37 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       return pass(r && r.branch === 'main' && r.intervalSeconds === 3600, `delivery=${JSON.stringify((await remote()).delivery)} ${await toastText()}`);
     });
 
+    // The drawer once filled its delivery fields only from a remote record already loaded when it
+    // opened; one arriving later left the defaults (Off, every 300 s) on screen.
+    await check('Configure versioning › opened before the remote record has loaded, the delivery fields fill in when it arrives', async () => {
+      const want = (await remote()).delivery || {};
+      const GLOB = '**/data/git-config/remote';
+      const held = [];
+      const hold = (r) => (r.request().method() === 'GET' ? held.push(r) : r.continue());
+      const d = drawer();
+      const mode = () => d.getByRole('combobox', { name: 'How changes reach this gateway', exact: true });
+      const o = {};
+      await pg.route(GLOB, hold);
+      try {
+        await open();
+        await button('Configure versioning').click();
+        // Open on its Delivery tab, which shows its fields only once the record says a remote is set.
+        await d.getByRole('tab', { name: 'Delivery', exact: true }).waitFor({ timeout: 15000 });
+        o.held = held.length > 0 && (await mode().count()) === 0;
+      } finally {
+        await pg.unroute(GLOB, hold).catch(() => {});
+        for (const r of held) await r.continue().catch(() => {});
+      }
+      const fields = async () => ({ mode: (await mode().innerText({ timeout: 2000 }).catch(() => '')).trim(),
+        branch: await d.getByLabel('Branch', { exact: true }).inputValue({ timeout: 2000 }).catch(() => null),
+        every: await d.getByLabel('Every (seconds, minimum 30)', { exact: true }).inputValue({ timeout: 2000 }).catch(() => null) });
+      const wanted = (f) => f.mode === 'Sync — replace (overwrites local edits)' && f.branch === 'main' && f.every === '3600';
+      o.shown = await until(async () => { const f = await fields(); return wanted(f) ? f : null; }, 15000, 300) || await fields();
+      await cancelDrawer();
+      return pass(want.mode === 'replace' && want.branch === 'main' && want.intervalSeconds === 3600 && o.held && wanted(o.shown),
+        `saved ${JSON.stringify(want)} ${JSON.stringify(o)}`);
+    });
+
     await check('Configure versioning › Sync now brings the branch in', async () => {
       if (((await remote()).delivery || {}).mode !== 'replace') {
         deliveryOn = Date.now();
