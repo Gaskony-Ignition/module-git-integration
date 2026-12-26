@@ -4011,6 +4011,37 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       return pass(got, `tracked=${got} ${await toastText()}`);
     });
 
+    // Save reloads every open level of the tree, and each once collapsed to "Loading…" for it: its
+    // rows were drawn afresh, the tree's scroll went to the top and focus on a tick was lost.
+    await check('Git ignore › Save keeps the open tree in place: config stays open and its rows are the same ones, not redrawn', async () => {
+      const f = 'config/zz-web-fetch.txt';
+      await open('Settings › Git ignore');
+      await button('Collapse').click();
+      await pg.locator('.gitcfg-tree-row').filter({ has: pg.getByText('config', { exact: true }) }).first().locator('.gitcfg-tree-twisty').click();
+      const r = pg.locator('.gitcfg-tree-row').filter({ hasText: 'zz-web-fetch.txt' }).first();
+      await r.waitFor({ timeout: 15000 });
+      const el = await r.elementHandle();
+      const o = {};
+      try {
+        await r.locator('input[type=checkbox]').uncheck();
+        const reread = pg.waitForResponse((x) => x.url().endsWith('/data/git-config/tree?path=config') && x.request().method() === 'GET', { timeout: 30000 });
+        await button('Save').click();
+        o.untracked = !!(await until(async () => !tracked(f), 30000));
+        o.reread = await reread.then(() => true, () => false);
+        await pg.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res()))));
+        o.kept = await el.evaluate((e) => e.isConnected);
+      } finally {
+        // Versioned again, as the checks after this expect.
+        if (!tracked(f)) {
+          await open('Settings › Git ignore');
+          await (await searchRow('zz-web-fetch.txt')).locator('input[type=checkbox]').check();
+          await button('Save').click();
+          o.restored = !!(await until(async () => tracked(f), 30000));
+        }
+      }
+      return pass(o.untracked && o.reread && o.kept && o.restored, `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
     await check('Git ignore › Edit .gitignore saves the raw text', async () => {
       const mark = `# web-raw-${Date.now()}`;
       await open('Settings › Git ignore');

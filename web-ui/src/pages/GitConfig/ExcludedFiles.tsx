@@ -213,7 +213,8 @@ const Children = ({ path, depth }: { path: string; depth: number }) => {
     );
   }, [expandGen, data, depth, openMany]);
 
-  if (isFetching) return <Note depth={depth}>Loading…</Note>;
+  // Only the first load: Save refetches every open level, which kept the tree open and in place.
+  if (isFetching && !data) return <Note depth={depth}>Loading…</Note>;
   if (error)
     return (
       <Note depth={depth} error>
@@ -238,8 +239,9 @@ const Children = ({ path, depth }: { path: string; depth: number }) => {
 /** Search results: a flat list of full paths, ticked the same way as the tree. */
 const SearchResults = ({ query }: { query: string }) => {
   const { showExcluded } = React.useContext(Ctx);
-  const { data, isFetching, error } = useSearchTreeQuery(query);
-  if (isFetching) return <Note depth={0}>Searching…</Note>;
+  // currentData: a Save's refetch keeps the results, a new search still says Searching….
+  const { currentData: data, isFetching, error } = useSearchTreeQuery(query);
+  if (isFetching && !data) return <Note depth={0}>Searching…</Note>;
   if (error)
     return (
       <Note depth={0} error>
