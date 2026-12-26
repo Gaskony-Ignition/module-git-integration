@@ -1444,6 +1444,9 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     });
     await dz('Branch popup › Delete (row menu, confirmed) deletes the branch', async () => {
       g(PL, 'checkout -q main');
+      // The status bar's 10 s poll renames its branch button from dz-remote to main; until it has,
+      // the button is about to shrink, and a press aimed at its old middle lands beside it.
+      await waitFor(() => statusText() === 'main', 15000, 'branch label main');
       // Delete refuses a branch with commits on no remote; the merge rounds left main unpushed.
       g(PL, 'branch -f dz-gw refs/remotes/origin/main');
       await openBranches();
