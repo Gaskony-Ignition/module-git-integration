@@ -120,6 +120,19 @@ public class GitManager {
                 : REPO_LOCKS.computeIfAbsent(repo.root().toAbsolutePath().normalize(), k -> new Object());
     }
 
+    /**
+     * What a read of the uncommitted list and a branch switch's working-tree steps synchronise on,
+     * per repository root. Held only over local git work, never over a fetch, pull or push, so a
+     * list read never waits on the network (unlike {@link #lockFor}, which some writers hold across
+     * it). Taken inside {@link #lockFor} by a switch, and on its own by a read, so it cannot deadlock.
+     */
+    public static Object treeLockFor(Path root) {
+        return TREE_LOCKS.computeIfAbsent(root.toAbsolutePath().normalize(), k -> new Object());
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<Path, Object> TREE_LOCKS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     /** One lock per Separate repository, so two Designers on one project take turns. */
     private static final java.util.concurrent.ConcurrentHashMap<Path, Object> REPO_LOCKS =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -768,6 +781,15 @@ public class GitManager {
     }
 
     private static boolean checkoutBranch(Path projectFolderPath, String branchName, boolean stash)
+            throws Exception {
+        // Stash, checkout and apply as one step for a list read (treeLockFor), which otherwise saw
+        // the stashed changes as gone in between.
+        synchronized (treeLockFor(projectFolderPath)) {
+            return switchTree(projectFolderPath, branchName, stash);
+        }
+    }
+
+    private static boolean switchTree(Path projectFolderPath, String branchName, boolean stash)
             throws Exception {
         try (Git git = getGit(projectFolderPath)) {
             String currentBranch = git.getRepository().getBranch();

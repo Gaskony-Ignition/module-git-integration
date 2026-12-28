@@ -36,6 +36,37 @@ public final class PageCommit {
     public record Change(String path, String kind, List<String> files) {
     }
 
+    /** HEAD, for an amend: the remote-tracking branch already holding it in {@code pushed}, or null. */
+    public record Head(String sha, String message, String pushed) {
+    }
+
+    /** What the commit panel lists: the uncommitted changes, and HEAD (null before the first commit). */
+    public record Listing(List<Change> changes, Head head) {
+    }
+
+    /**
+     * The commit panel's list, read under {@link GitManager#treeLockFor}: a Designer branch switch
+     * stashes, checks out and applies the stash under it, and a read between those steps listed the
+     * stashed changes as gone. That lock is never held over network work, so the read never waits
+     * on a fetch, pull or push.
+     */
+    public static Listing uncommitted(RepoLocator.Repo repo) throws Exception {
+        synchronized (GitManager.treeLockFor(repo.root())) {
+            try (Git git = GitManager.getGit(repo.root())) {
+                List<Change> changes = changes(git, repo);
+                Repository r = git.getRepository();
+                ObjectId head = r.resolve(Constants.HEAD);
+                if (head == null) {
+                    return new Listing(changes, null);
+                }
+                try (RevWalk w = new RevWalk(r)) {
+                    RevCommit c = w.parseCommit(head);
+                    return new Listing(changes, new Head(c.name(), c.getFullMessage(), pushedIn(r)));
+                }
+            }
+        }
+    }
+
     /**
      * What is uncommitted, by resource: counted through {@link IgnitionReformat}, so a file Ignition
      * only rewrote is not listed. Kind is added, deleted or modified (a resource with some of each).
