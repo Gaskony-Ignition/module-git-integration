@@ -2696,6 +2696,34 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(o.committed && o.said && o.row === 0, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
+    // The page's own operations take ticked files off the list too: Stash once set off the
+    // "no longer uncommitted" toast, as if someone else had taken them.
+    await check('History › commit panel (project) with a file ticked, the page\'s own Stash takes it off the list without calling it gone', async () => {
+      const f = `web-tk-${RUN}.txt`;
+      const before = refAt(RA, 'refs/stash');
+      asGw(`echo t > ${DATA}/${RA}/${f}`);
+      const o = {};
+      try {
+        await graph(PA, head(RA));
+        await panelRow(f).waitFor({ timeout: 30000 });
+        await panelRow(f).locator('input[type="checkbox"]').check();
+        const stashed = pg.waitForResponse((r) => r.url().endsWith('/data/git-config/stash') && r.request().method() === 'POST',
+          { timeout: 30000 }).then((r) => r.ok(), () => false);
+        await button('Stash…', pg.locator('.gitcfg-graph-search')).click();
+        await confirm('Stash');
+        o.stashOk = await stashed;
+        o.stash = refAt(RA, 'refs/stash') !== before;
+        await panelRow(f).waitFor({ state: 'detached', timeout: 20000 });
+        // The list read after the stash, and a 15 s poll after that.
+        await sleep(17000);
+        o.quiet = !(await pg.locator('body').innerText()).includes('no longer uncommitted');
+      } finally {
+        if (refAt(RA, 'refs/stash') !== before) cgit(RA, 'stash drop -q');
+        asGw(`rm -f ${DATA}/${RA}/${f}`);
+      }
+      return pass(o.stashOk && o.stash && o.quiet, `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
     await check('History › right-click › Cherry-pick onto the branch… (gateway configuration) applies a side branch\'s commit as the signed-in user', async () => {
       await waitSettled();
       const base = head();
