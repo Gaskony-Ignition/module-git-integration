@@ -2581,7 +2581,8 @@ with zipfile.ZipFile(out, 'w') as z:
         o.drawn = drawn;
         o.left = cgit('.', `status --porcelain -- ${g2}`);
       } finally {
-        asGw(`rm -f ${DATA}/${g2}`);
+        // The committed file out of the gateway's configuration again (the auto-commit records it).
+        asGw(`rm -f ${DATA}/${g2} ${DATA}/${f}`);
       }
       return pass(o.detail && o.hidden && o.kept && o.commit && o.commit.parent && o.commit.files === f
         && o.commit.meta === `admin|web config held ${RUN}` && o.left === `?? ${g2}` && o.drawn, `${JSON.stringify(o)} ${await toastText()}`);
@@ -2995,7 +2996,8 @@ with zipfile.ZipFile(out, 'w') as z:
           const said = pg.getByText(WHY).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
           await button('Take ours', cview()).evaluate((b) => b.click());
           o.refused = await said;
-          o.refusedFocus = await until(inView, 5000, 100) || await where();
+          o.refusedFocus = await until(inView, 5000, 100);
+          if (!o.refusedFocus) o.refusedAt = await where();
         } finally {
           await pg.unroute(isResolve, refuse).catch(() => {});
         }
@@ -3006,15 +3008,15 @@ with zipfile.ZipFile(out, 'w') as z:
         await pg.keyboard.press('Tab');
         await pg.keyboard.press('Enter');
         o.one = !!(await until(async () => (await files.count()) === 0, 30000, 200));
-        o.savedFocus = await until(inView, 5000, 100) || await where();
+        o.savedFocus = await until(inView, 5000, 100);
+        if (!o.savedFocus) o.savedAt = await where();
         o.twoResolved = cgit(RA, `ls-files -u -- ${TWO}`) === '' && catIn(`${RA}/${TWO}`) === `merged two ${T}`;
         o.codeUnmerged = cgit(RA, `ls-files -u -- ${CODE}`) !== '';
       } finally {
         await pg.unroute(isResolve, refuse).catch(() => {});
         await dropTwo(TWO);
       }
-      return pass(o.listed && o.refused && typeof o.refusedFocus === 'string' && !o.refusedFocus.startsWith('<')
-        && o.one && typeof o.savedFocus === 'string' && !o.savedFocus.startsWith('<') && o.twoResolved && o.codeUnmerged,
+      return pass(o.listed && o.refused && !!o.refusedFocus && o.one && !!o.savedFocus && o.twoResolved && o.codeUnmerged,
       `${JSON.stringify(o)} ${await toastText()}`);
     });
 
