@@ -2757,8 +2757,9 @@ with zipfile.ZipFile(out, 'w') as z:
     });
 
     // A resolve refetches the open file even when the gateway refuses it, and the merge editor once
-    // gave way to "Loading" for it: the textarea came back new, its caret and focus gone.
-    await check('History › Conflicts (project) › a refused Save merged keeps the merge editor: Shift+Tab from Save merged goes back to the text with its caret where it was', async () => {
+    // gave way to "Loading" for it: the textarea came back new, its caret and focus gone. Save merged
+    // is disabled while the resolve runs, which drops focus to the page whatever it was.
+    await check('History › Conflicts (project) › a refused Save merged keeps the merge editor and puts focus back in the text with its caret where it was; a Save merged that resolves the last file puts focus on the Conflicts list', async () => {
       const T = `${RUN}e`;
       const code0 = cgit(RA, `show HEAD:${CODE}`) + '\n';
       remoteFiles('dev', 'example-a', { [CODE]: code0 + `# theirs ${T}\n` }, `web theirs ${T}`);
@@ -2788,19 +2789,171 @@ with zipfile.ZipFile(out, 'w') as z:
         o.reread = await reread.then(() => true, () => false);
         await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
         o.kept = await el.evaluate((e) => e.isConnected);
-        // Save merged is disabled while the resolve runs, so Chromium drops focus from it whatever
-        // the page does; the next Shift+Tab starts from it, and lands back in the text.
-        await pg.keyboard.press('Shift+Tab');
-        o.back = await el.evaluate((e, n) => ({ focused: e === document.activeElement, caret: e.selectionStart === n && e.selectionEnd === n }), at);
+        o.back = await until(() => el.evaluate((e, n) => (e === document.activeElement && e.selectionStart === n && e.selectionEnd === n
+          ? { focused: true, caret: true } : null), at), 5000, 100)
+          || await el.evaluate((e, n) => ({ focused: e === document.activeElement, caret: e.selectionStart === n && e.selectionEnd === n, on: document.activeElement?.outerHTML.slice(0, 80) }), at);
         o.text = (await text.inputValue()) === value;
         o.open = refAt(RA, 'MERGE_HEAD') !== '';
+        // Now a text git takes, saved from the keyboard: the view closes with the last file, and
+        // focus goes to the list in its place, not to the page.
+        await el.evaluate((e) => { e.select(); });
+        await pg.keyboard.type(`merged ${T}\n`);
+        await pg.keyboard.press('Tab');
+        o.tabbed2 = await saveEl.evaluate((e) => e === document.activeElement);
+        await pg.keyboard.press('Enter');
+        o.closed = !!(await until(async () => (await cview().count()) === 0, 30000, 500));
+        o.listFocus = await until(() => pg.evaluate(() => !!document.activeElement?.closest('[aria-label="Conflicts"]')), 5000, 100)
+          || await pg.evaluate(() => document.activeElement?.outerHTML.slice(0, 80) || 'none');
       } finally {
         // Ends the merge (git merge --abort can refuse here) and levels with the remote again.
         cgit(RA, 'reset -q --hard origin/main');
         await plat('POST', '/scan/projects');
       }
-      return pass(o.listed && o.tabbed && o.refused && o.reread && o.kept && o.back.focused && o.back.caret && o.text && o.open,
+      return pass(o.listed && o.tabbed && o.refused && o.reread && o.kept && o.back.focused && o.back.caret && o.text && o.open
+        && o.tabbed2 && o.closed && o.listFocus === true,
         `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
+    // The merge editor's text once outlived its file: with the open file resolved elsewhere, the
+    // poll moved the view to the resource's other file and Save merged wrote the text into that one.
+    // The util resource in conflict with two files, code.py and a text file beside it; dropTwo ends
+    // the merge and takes the text file out of the project and its remote again.
+    async function twoFileConflict(T) {
+      const TWO = `${UG}/web-two-${T}.txt`;
+      commitFiles(RA, { [TWO]: 'base\n' }, `web two base ${T}`);
+      await api('POST', '/project-push', { project: PA });
+      const code0 = cgit(RA, `show HEAD:${CODE}`) + '\n';
+      remoteFiles('dev', 'example-a', { [CODE]: code0 + `# theirs ${T}\n`, [TWO]: `theirs ${T}\n` }, `web theirs ${T}`);
+      const ours = commitFiles(RA, { [CODE]: code0 + `# ours ${T}\n`, [TWO]: `ours ${T}\n` }, `web ours ${T}`);
+      await api('POST', '/project-fetch', { project: PA });
+      return { TWO, ours, name: `web-two-${T}.txt` };
+    }
+    async function dropTwo(TWO) {
+      cgit(RA, 'reset -q --hard origin/main');
+      if (cgit(RA, `ls-files -- ${TWO}`)) {
+        cgit(RA, `rm -q -- ${TWO}`);
+        cgit(RA, `commit -q -m "web two gone ${RUN}" --only -- ${TWO}`);
+        await api('POST', '/project-push', { project: PA });
+      }
+      await plat('POST', '/scan/projects');
+    }
+    await check('History › Conflicts (project) › text typed for one file is never saved into another: the open file resolved outside the page closes its merge editor, and the other file stays in conflict and untouched', async () => {
+      const T = `${RUN}f`;
+      const { TWO, ours, name } = await twoFileConflict(T);
+      const o = {};
+      try {
+        await graph(PA, ours);
+        o.listed = (await pullToResolve(button('Pull', toolbar()))).listed;
+        await openConflict(UG);
+        const files = cview().getByRole('group', { name: 'Files in conflict' });
+        await files.getByRole('button', { name, exact: true }).click();
+        await button('Edit merged…', cview()).click();
+        const text = cview().getByLabel('Merged result');
+        await text.fill(`typed for two ${T}\n`);
+        // Resolved by someone else; the next conflicts poll drops it from the resource.
+        cgit(RA, `checkout -q --theirs -- ${TWO}`);
+        cgit(RA, `add -- ${TWO}`);
+        o.dropped = !!(await until(async () => (await files.count()) === 0, 40000, 500));
+        // The other file loaded: its panes, or (the fault) the editor with the typed text.
+        o.loaded = !!(await until(async () => (await text.count()) + (await cview().locator('.gitcfg-conflict-panes').count()) > 0, 15000, 200));
+        await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+        o.editor = await text.count();
+        const save = button('Save merged', cview());
+        if (await save.count()) {
+          const posted = pg.waitForResponse((r) => r.url().includes('/data/git-config/resolve-conflict'), { timeout: 30000 });
+          await save.click();
+          await posted.catch(() => null);
+        }
+        o.codeUnmerged = cgit(RA, `ls-files -u -- ${CODE}`) !== '';
+        o.codeClean = !catIn(`${RA}/${CODE}`).includes(`typed for two ${T}`);
+        o.open = refAt(RA, 'MERGE_HEAD') !== '';
+      } finally {
+        await dropTwo(TWO);
+      }
+      o.gone = cgit(RA, `ls-files -- ${TWO}`) === '' && !onDisk(`${RA}/${TWO}`) && cgit(RA, 'rev-parse HEAD') === cgit(RA, 'rev-parse origin/main');
+      return pass(o.listed && o.dropped && o.loaded && o.editor === 0 && o.codeUnmerged && o.codeClean && o.open && o.gone,
+        `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
+    // Focus after a resolve: a refusal of a button the click did not focus (Safari, Firefox on
+    // macOS), and a success that leaves the resource one file, whose file buttons then go.
+    await check('History › Conflicts (project) › a refused Take ours clicked without focus leaves focus in the conflict view; Save merged on one of two files leaves focus in the view once the resource is down to one file', async () => {
+      const T = `${RUN}h`;
+      const WHY = `web resolve refused ${RUN}`;
+      const { TWO, ours, name } = await twoFileConflict(T);
+      const isResolve = (u) => u.pathname.endsWith('/data/git-config/resolve-conflict');
+      const refuse = (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: WHY }) });
+      const inView = () => pg.evaluate(() => { const a = document.activeElement;
+        return a && a.tagName === 'BUTTON' && !!a.closest('.gitcfg-conflict-view') ? a.textContent.trim() : null; });
+      const where = () => pg.evaluate(() => document.activeElement?.outerHTML.slice(0, 80) || 'none');
+      const o = {};
+      try {
+        await graph(PA, ours);
+        o.listed = (await pullToResolve(button('Pull', toolbar()))).listed;
+        await openConflict(UG);
+        const files = cview().getByRole('group', { name: 'Files in conflict' });
+        await files.waitFor({ timeout: 15000 });
+        await pg.route(isResolve, refuse);
+        try {
+          await pg.evaluate(() => document.activeElement?.blur());
+          const said = pg.getByText(WHY).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+          await button('Take ours', cview()).evaluate((b) => b.click());
+          o.refused = await said;
+          o.refusedFocus = await until(inView, 5000, 100) || await where();
+        } finally {
+          await pg.unroute(isResolve, refuse).catch(() => {});
+        }
+        await files.getByRole('button', { name, exact: true }).click();
+        await button('Edit merged…', cview()).click();
+        const text = cview().getByLabel('Merged result');
+        await text.fill(`merged two ${T}\n`);
+        await pg.keyboard.press('Tab');
+        await pg.keyboard.press('Enter');
+        o.one = !!(await until(async () => (await files.count()) === 0, 30000, 200));
+        o.savedFocus = await until(inView, 5000, 100) || await where();
+        o.twoResolved = cgit(RA, `ls-files -u -- ${TWO}`) === '' && catIn(`${RA}/${TWO}`) === `merged two ${T}`;
+        o.codeUnmerged = cgit(RA, `ls-files -u -- ${CODE}`) !== '';
+      } finally {
+        await pg.unroute(isResolve, refuse).catch(() => {});
+        await dropTwo(TWO);
+      }
+      return pass(o.listed && o.refused && typeof o.refusedFocus === 'string' && !o.refusedFocus.startsWith('<')
+        && o.one && typeof o.savedFocus === 'string' && !o.savedFocus.startsWith('<') && o.twoResolved && o.codeUnmerged,
+      `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
+    // A conflict file that could not be read once showed Loading for ever.
+    await check('History › Conflicts (project) › a conflict file that cannot be read says so with the gateway\'s words and a Try again, which then shows its sides', async () => {
+      const T = `${RUN}g`;
+      const WHY = `web conflict read refused ${RUN}`;
+      const code0 = cgit(RA, `show HEAD:${CODE}`) + '\n';
+      remoteFiles('dev', 'example-a', { [CODE]: code0 + `# theirs ${T}\n` }, `web theirs ${T}`);
+      const ours = commitFiles(RA, { [CODE]: code0 + `# ours ${T}\n` }, `web ours ${T}`);
+      const isFile = (u) => u.pathname.endsWith('/data/git-config/conflict-file');
+      const fail = (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: WHY }) });
+      const o = {};
+      try {
+        await api('POST', '/project-fetch', { project: PA });
+        await graph(PA, ours);
+        o.listed = (await pullToResolve(button('Pull', toolbar()))).listed;
+        await pg.route(isFile, fail);
+        try {
+          await openConflict(UG);
+          const alert = cview().getByRole('alert').filter({ hasText: WHY });
+          o.said = await alert.waitFor({ timeout: 30000 }).then(() => true, () => false);
+          o.panesWhileFailing = await cview().locator('.gitcfg-conflict-panes').count();
+        } finally {
+          await pg.unroute(isFile, fail).catch(() => {});
+        }
+        await button('Try again', cview()).click().catch(() => {});
+        o.sides = await cview().locator('.gitcfg-conflict-panes').waitFor({ timeout: 30000 }).then(() => true, () => false);
+        o.gone = await cview().getByRole('alert').filter({ hasText: WHY }).count();
+      } finally {
+        await pg.unroute(isFile, fail).catch(() => {});
+        cgit(RA, 'reset -q --hard origin/main');
+        await plat('POST', '/scan/projects');
+      }
+      return pass(o.listed && o.said && o.panesWhileFailing === 0 && o.sides && o.gone === 0, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
     await check('History › right-click › Reset main to here… (project) lists the commits leaving; Mixed moves the branch and keeps the files as uncommitted changes', async () => {

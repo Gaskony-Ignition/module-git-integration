@@ -190,27 +190,84 @@ export const ConflictView = ({
   const current = group.files.includes(file) ? file : group.files[0];
   // currentData: a refetch (any resolve invalidates it) keeps the merge editor mounted, with its
   // caret and focus; another file still loads afresh.
-  const { currentData: f } = useGetConflictFileQuery({
+  const {
+    currentData: f,
+    error: readError,
+    isFetching,
+    refetch,
+  } = useGetConflictFileQuery({
     ...repo,
     path: current,
   });
   const [resolve, { isLoading }] = useResolveConflictMutation();
-  const [editing, setEditing] = React.useState<string | null>(null);
+  // The text being written, with the file it is for: a poll that drops the open file (resolved
+  // elsewhere) moves `current` to another file, and the text must never be shown as, or saved
+  // into, that one.
+  const [editing, setEditing] = React.useState<{
+    path: string;
+    text: string;
+  } | null>(null);
+  const draft = editing && editing.path === current ? editing.text : null;
+  React.useEffect(() => {
+    if (editing && editing.path !== current) {
+      setEditing(null);
+    }
+  }, [editing, current]);
+  const viewRef = React.useRef<HTMLDivElement>(null);
+  const textRef = React.useRef<HTMLTextAreaElement>(null);
+  // The pressed button is disabled while the resolve runs, which drops focus to the page: once it
+  // is enabled again, a refusal goes back to where the user was, a success to the next file.
+  const [after, setAfter] = React.useState<{
+    to: HTMLElement | null;
+    done: string[] | null;
+  } | null>(null);
+  React.useEffect(() => {
+    if (!after || isLoading) {
+      return;
+    }
+    // After a success, wait for the conflicts that no longer list the resolved files: the file
+    // buttons change with them (and go when one file is left), so focus on one before would be lost.
+    if (after.done && after.done.some((p) => group.files.includes(p))) {
+      return;
+    }
+    setAfter(null);
+    const view = viewRef.current;
+    const first = () =>
+      view?.querySelector<HTMLElement>("button:not([disabled])");
+    if (after.done) {
+      (view?.querySelector<HTMLElement>("[data-file]") ?? first())?.focus();
+    } else if (after.to?.isConnected) {
+      after.to.focus();
+    } else {
+      (textRef.current ?? first())?.focus();
+    }
+  }, [after, isLoading, group.files]);
   const take = (t: ConflictTake, paths: string[], content?: string) => {
     onRefused(null);
+    // A click that does not focus its button (Safari, Firefox on macOS) leaves the page focused:
+    // a refusal then goes to the view's first button instead.
+    const active = document.activeElement as HTMLElement | null;
+    const pressed = active && viewRef.current?.contains(active) ? active : null;
     const cmd = resolveCmd(conflictPaths(prefix, paths), t);
     resolve({ ...repo, paths, take: t, content })
       .unwrap()
       .then((r) => {
         setEditing(null);
+        setAfter({ to: null, done: paths });
         record(cmd);
         toasts.notifySuccess(r.message);
       })
-      .catch((e) => onRefused(errorMessage(e)));
+      .catch((e) => {
+        setAfter({
+          to: t === "merged" ? textRef.current : pressed,
+          done: null,
+        });
+        onRefused(errorMessage(e));
+      });
   };
   const off = commitRefused || isLoading;
   return (
-    <div className="gitcfg-conflict-view" aria-label="Conflict">
+    <div className="gitcfg-conflict-view" aria-label="Conflict" ref={viewRef}>
       <div className="gitcfg-conflict-head">
         <strong>{group.path}</strong>
         {group.files.length > 1 ? (
@@ -219,6 +276,7 @@ export const ConflictView = ({
               <button
                 key={p}
                 type="button"
+                data-file={p}
                 aria-pressed={p === current}
                 className="gitcfg-linkbtn"
                 onClick={() => {
@@ -256,14 +314,14 @@ export const ConflictView = ({
           </Button>
           <Button
             colorClass="secondary"
-            disabled={!!off || !f || f.binary || editing !== null}
+            disabled={!!off || !f || f.binary || draft !== null}
             title={
               commitRefused ||
               (f?.binary
                 ? "A binary file: take one side."
                 : `Write ${current.slice(current.lastIndexOf("/") + 1)} yourself, starting from the file with its conflict markers.`)
             }
-            onClick={() => setEditing(f?.merged ?? "")}
+            onClick={() => setEditing({ path: current, text: f?.merged ?? "" })}
           >
             Edit merged…
           </Button>
@@ -272,22 +330,34 @@ export const ConflictView = ({
           </Button>
         </span>
       </div>
-      {!f ? (
+      {!f && readError && !isFetching ? (
+        <div role="alert">
+          <p className="gitcfg-dialog-error">
+            Could not read {current}: {errorMessage(readError)}
+          </p>
+          <Button colorClass="secondary" onClick={() => refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : !f ? (
         <Loading isLoading={true} />
-      ) : editing !== null ? (
+      ) : draft !== null ? (
         <div className="gitcfg-conflict-edit">
           <textarea
+            ref={textRef}
             aria-label="Merged result"
             className="gitcfg-conflict-text"
             spellCheck={false}
-            value={editing}
-            onChange={(e) => setEditing(e.target.value)}
+            value={draft}
+            onChange={(e) =>
+              setEditing({ path: current, text: e.target.value })
+            }
           />
           <span className="gitcfg-conflict-actions">
             <Button
               colorClass="primary"
               disabled={!!off}
-              onClick={() => take("merged", [current], editing)}
+              onClick={() => take("merged", [current], draft)}
             >
               Save merged
             </Button>

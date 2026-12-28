@@ -1049,6 +1049,24 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
   // The middle pane: the commit graph, or where each changed resource's versions are.
   const [view, setView] = React.useState<"graph" | "flow">("graph");
   usePaletteKey(openPalette);
+  // A conflict view that closes (Back, or its last file resolved) takes the focused control with
+  // it: the focus goes to the conflict list that replaces it.
+  const openPath = conflicts?.merging
+    ? conflicts.conflicts.find((c) => c.path === openConflict)?.path
+    : undefined;
+  const wasOpen = React.useRef(openPath);
+  React.useEffect(() => {
+    const was = wasOpen.current;
+    wasOpen.current = openPath;
+    if (!was || openPath || document.activeElement !== document.body) {
+      return;
+    }
+    rootRef.current
+      ?.querySelector<HTMLElement>(
+        '[aria-label="Conflicts"] button:not([disabled])',
+      )
+      ?.focus();
+  }, [openPath]);
 
   // The picker stays while a graph loads or after one fails, so another repository can be picked.
   // It sits at the same place in the tree as in the drawn graph below (Provider > div > div, first
