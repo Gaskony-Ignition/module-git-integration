@@ -4083,6 +4083,27 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       return pass(o.held && o.focused && o.reloaded && o.kept && o.checked, JSON.stringify(o));
     });
 
+    // A failed read once showed "None yet", inviting a credential that is already there.
+    await check('Credentials › a list that cannot be read says so with the gateway\'s words, not "None yet"; Try again then shows the table', async () => {
+      const WHY = `web credentials read refused ${RUN}`;
+      const isList = (u) => u.pathname.endsWith('/data/git-config/credentials');
+      const fail = (r) => (r.request().method() === 'GET'
+        ? r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: WHY }) }) : r.continue());
+      const o = {};
+      await pg.route(isList, fail);
+      try {
+        await open('Settings › Credentials');
+        const alert = pg.getByRole('alert').filter({ hasText: WHY });
+        o.said = await alert.waitFor({ timeout: 30000 }).then(() => true, () => false);
+        o.noneYet = await pg.getByText('None yet.').count();
+      } finally {
+        await pg.unroute(isList, fail).catch(() => {});
+      }
+      await button('Try again', pg.getByRole('alert').filter({ hasText: WHY })).click().catch(() => {});
+      o.table = await row(WRITER).waitFor({ timeout: 30000 }).then(() => true, () => false);
+      return pass(o.said && o.noneYet === 0 && o.table, JSON.stringify(o));
+    });
+
     await check('Credentials › Pull request status saved', async () => {
       await open('Settings › Credentials');
       await pg.locator('.gitcfg-prs-details summary').click();

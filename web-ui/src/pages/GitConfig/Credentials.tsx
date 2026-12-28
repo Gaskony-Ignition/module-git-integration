@@ -19,7 +19,7 @@ import {
   useGetStatusQuery,
   useGetDefinitionQuery,
 } from "./GitConfig.service";
-import { errorToast } from "./errors";
+import { errorMessage, errorToast } from "./errors";
 import { selectValue } from "./selectValue";
 import SettingsDrawer from "./SettingsDrawer";
 import Definitions, {
@@ -42,9 +42,12 @@ const Credentials = () => {
   const { data: status } = useGetStatusQuery();
   // Polls only while a check the gateway queued (after an add) has not reported yet.
   const [pending, setPending] = React.useState(false);
-  const { data, isFetching } = useGetCredentialsQuery(undefined, {
-    pollingInterval: pending ? 3000 : 0,
-  });
+  const { data, isFetching, error, refetch } = useGetCredentialsQuery(
+    undefined,
+    {
+      pollingInterval: pending ? 3000 : 0,
+    },
+  );
   const [check] = useCheckCredentialMutation();
   // Which row is being checked — one shared isLoading disabled every button and told you nothing
   // about which one was working.
@@ -369,6 +372,16 @@ const Credentials = () => {
           its buttons and focus in place. */}
       {isFetching && !data ? (
         <Loading isLoading={true} />
+      ) : error && !data ? (
+        // A failed read is not an empty list: "None yet" would invite adding one already there.
+        <div role="alert">
+          <p className="gitcfg-dialog-error">
+            Could not read the credentials: {errorMessage(error)}
+          </p>
+          <Button colorClass="secondary" onClick={() => refetch()}>
+            Try again
+          </Button>
+        </div>
       ) : rows.length === 0 ? (
         <p className="gitcfg-empty">
           None yet. Needed only when a project pulls from a remote.
