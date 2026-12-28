@@ -2455,6 +2455,33 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(o.committed && o.polled && o.kept && o.text === msg && o.says, JSON.stringify(o));
     });
 
+    // Opening a commit puts its detail in the panel's place, and the message and ticks being written
+    // once went with the panel.
+    await check('History › commit panel (project) › a message and ticks being written survive opening a commit: back from it with "uncommitted — Commit…", both are still there', async () => {
+      const base = head(RA);
+      const msg = `web draft ${RUN}`;
+      const P = `web-cd-${RUN}/d.txt`;
+      asGw(`mkdir -p ${DATA}/${RA}/web-cd-${RUN} && echo d > ${DATA}/${RA}/${P}`);
+      const o = {};
+      try {
+        await graph(PA, base);
+        await panelRow(P).waitFor({ timeout: 30000 });
+        await panelRow(P).locator('input[type="checkbox"]').check();
+        await panel().getByLabel('Commit message').fill(msg);
+        await commitRow(base).locator('.gitcfg-graph-subject').click();
+        o.detail = await pg.locator('.gitcfg-commit-detail-body').waitFor({ timeout: 15000 }).then(() => true, () => false);
+        o.hidden = (await panel().count()) === 0;
+        await pg.getByRole('button', { name: /uncommitted — Commit…$/ }).click();
+        await panelRow(P).waitFor({ timeout: 15000 });
+        o.text = await panel().getByLabel('Commit message').inputValue();
+        o.ticked = await panelRow(P).locator('input[type="checkbox"]').isChecked();
+        o.head = head(RA) === base;
+      } finally {
+        asGw(`rm -rf ${DATA}/${RA}/web-cd-${RUN}`);
+      }
+      return pass(o.detail && o.hidden && o.text === msg && o.ticked && o.head, JSON.stringify(o));
+    });
+
     await check('History › right-click › Revert… with uncommitted work shows the refusal and changes nothing', async () => {
       const at = head(RA);
       asGw(`echo dirty > ${DATA}/${RA}/web-cp-${RUN}/dirty.txt`);
@@ -2520,6 +2547,41 @@ with zipfile.ZipFile(out, 'w') as z:
       asGw(`rm -f ${DATA}/${g2}`);
       return pass(kept && h && parentOf('.', h) === base && filesOf('.', h) === f && metaOf('.', h) === `admin|web config panel ${RUN}` && left === `?? ${g2}` && drawn,
         `HEAD kept while ticked=${kept} head ${h} files=${h && filesOf('.', h)} meta=${h && metaOf('.', h)} left=${JSON.stringify(left)} drawn=${drawn} ${await toastText()}`);
+    });
+
+    // The ticks and message outlive the panel while a commit is open, and the hold that keeps the
+    // auto-commit off them once stopped with the panel.
+    await check('History › commit panel (gateway configuration) ticked and typed, then a commit opened: the auto-commit stays off the ticked file until the panel commits it', async () => {
+      await waitSettled();
+      const base = head();
+      const f = `config/zz-web-ch-${RUN}.txt`;
+      const g2 = `config/zz-web-ch2-${RUN}.txt`;
+      const held = await api('POST', '/commit-hold', { repo: 'config' });
+      if (!ok(held)) throw new Error('commit-hold ' + held.status);
+      asGw(`echo c > ${DATA}/${f} && echo d > ${DATA}/${g2}`);
+      const o = {};
+      try {
+        await graph('Gateway repository', base);
+        await panelRow(f).waitFor({ timeout: 30000 });
+        await panelRow(f).locator('input[type="checkbox"]').check();
+        await panel().getByLabel('Commit message').fill(`web config held ${RUN}`);
+        await commitRow(base).locator('.gitcfg-graph-subject').click();
+        o.detail = await pg.locator('.gitcfg-commit-detail-body').waitFor({ timeout: 15000 }).then(() => true, () => false);
+        o.hidden = (await panel().count()) === 0;
+        // Past the 45 s hold and a whole 15 s sweep after it, with the panel not on the page.
+        await sleep(65000);
+        o.kept = head() === base;
+        await pg.getByRole('button', { name: /uncommitted — Commit…$/ }).click();
+        await button('Commit 1', panel()).click();
+        const { h, drawn } = await movedOff('.', base);
+        o.commit = h ? { parent: parentOf('.', h) === base, files: filesOf('.', h), meta: metaOf('.', h) } : null;
+        o.drawn = drawn;
+        o.left = cgit('.', `status --porcelain -- ${g2}`);
+      } finally {
+        asGw(`rm -f ${DATA}/${g2}`);
+      }
+      return pass(o.detail && o.hidden && o.kept && o.commit && o.commit.parent && o.commit.files === f
+        && o.commit.meta === `admin|web config held ${RUN}` && o.left === `?? ${g2}` && o.drawn, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
     await check('History › right-click › Cherry-pick onto the branch… (gateway configuration) applies a side branch\'s commit as the signed-in user', async () => {

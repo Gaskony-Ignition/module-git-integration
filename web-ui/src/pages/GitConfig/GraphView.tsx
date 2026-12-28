@@ -46,7 +46,11 @@ import {
   useGetConflictsQuery,
   usePullConfigMutation,
 } from "./GitConfig.service";
-import CommitPanel, { ShortList } from "./CommitPanel";
+import CommitPanel, {
+  ShortList,
+  useCommitDraft,
+  useCommitHold,
+} from "./CommitPanel";
 import { useFillHeight } from "./fillHeight";
 import { useDismiss } from "./dismiss";
 import { ConflictsPanel, ConflictView } from "./ConflictPanel";
@@ -1031,9 +1035,12 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
     { project, config },
     { pollingInterval: 15000 },
   );
-  // A message typed in the commit panel: the panel stays while there is one, even when a poll
-  // finds the changes committed elsewhere, so the text is not thrown away.
-  const [drafting, setDrafting] = React.useState(false);
+  // The commit being written, held here so opening a commit (which puts the detail in the panel's
+  // place) does not throw it away; the panel also stays while a message is typed, even when a
+  // poll finds the changes committed elsewhere.
+  const draft = useCommitDraft();
+  const drafting = !!draft.message.trim();
+  useCommitHold(!!config, draft, uncommitted);
   const menuBack = React.useRef<HTMLElement | null>(null);
   const closeMenu = React.useCallback(() => {
     setMenu(null);
@@ -1370,6 +1377,7 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };
   const changeCount = uncommitted?.changes.length ?? 0;
+  const commitShown = !!uncommitted && !!(changeCount || drafting);
   const merging = !!conflicts?.merging;
   const conflictGroup = merging
     ? conflicts?.conflicts.find((c) => c.path === openConflict)
@@ -2197,7 +2205,7 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
                   }
                 />
               </ScrollBox>
-            ) : uncommitted && (changeCount || drafting) ? (
+            ) : uncommitted && commitShown ? (
               <ScrollBox
                 className="gitcfg-commit-detail"
                 wrapClassName="gitcfg-detail-wrap"
@@ -2205,7 +2213,7 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
                 <CommitPanel
                   repo={{ project, config }}
                   data={uncommitted}
-                  onDraft={setDrafting}
+                  draft={draft}
                 />
               </ScrollBox>
             ) : mode === "changes" ? (

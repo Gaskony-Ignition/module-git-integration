@@ -48,15 +48,44 @@ const HOLD_RENEW_MS = 20000;
 
 // Ticks whole resources (or files) of the picked repository to commit, a message, Amend. The
 // gateway commits only the ticked ones, with --only, as the signed-in user.
+// The ticks, message and Amend of a commit being written, held by the page so they outlive the panel.
+export const useCommitDraft = () => {
+  const [ticked, setTicked] = React.useState<Set<string>>(new Set());
+  const [message, setMessage] = React.useState("");
+  const [amend, setAmend] = React.useState(false);
+  return { ticked, setTicked, message, setMessage, amend, setAmend };
+};
+export type CommitDraft = ReturnType<typeof useCommitDraft>;
+
+// The auto-commit sweeps every 15 s and would commit the ticked files and the rest under the
+// user, so it is held while something is ticked or typed, and only then: an open tab alone never
+// stops it. Run by the page with the draft, so it also holds while a commit is open in its place.
+export const useCommitHold = (
+  config: boolean,
+  draft: CommitDraft,
+  data?: UncommittedResp,
+) => {
+  const { data: status } = useGetStatusQuery();
+  const refused = status?.policy?.refused?.DESIGNER_COMMIT;
+  const [hold] = useCommitHoldMutation();
+  const chosen = (data?.changes ?? []).some((c) => draft.ticked.has(c.path));
+  const composing = config && !refused && (chosen || !!draft.message.trim());
+  React.useEffect(() => {
+    if (!composing) return undefined;
+    hold();
+    const t = window.setInterval(() => hold(), HOLD_RENEW_MS);
+    return () => window.clearInterval(t);
+  }, [composing, hold]);
+};
+
 const CommitPanel = ({
   repo,
   data,
-  onDraft,
+  draft,
 }: {
   repo: RepoArg;
   data: UncommittedResp;
-  // Told whether a message is typed, so the page keeps the panel while one is.
-  onDraft?: (typed: boolean) => void;
+  draft: CommitDraft;
 }) => {
   const toasts = useToastNotifications();
   const { data: status } = useGetStatusQuery();
@@ -65,13 +94,8 @@ const CommitPanel = ({
   const discardRefused = status?.policy?.refused?.RESET_UNDO;
   const [discard, { isLoading: discarding }] = useDiscardMutation();
   const [confirmDiscard, setConfirmDiscard] = React.useState(false);
-  const [ticked, setTicked] = React.useState<Set<string>>(new Set());
-  const [message, setMessage] = React.useState("");
-  const [amend, setAmend] = React.useState(false);
+  const { ticked, setTicked, message, setMessage, amend, setAmend } = draft;
   const [error, setError] = React.useState<string | null>(null);
-  const typed = !!message.trim();
-  React.useEffect(() => onDraft?.(typed), [typed, onDraft]);
-  React.useEffect(() => () => onDraft?.(false), [onDraft]);
   const record = useRecordCommand();
   // The change to one resource, uncommitted against the last commit: the no-hash file diff.
   const [showDiff, { data: diff, isFetching: diffLoading, error: diffError }] =
@@ -100,18 +124,6 @@ const CommitPanel = ({
   );
   const pushed = data.head?.pushed;
   const noHead = !data.head;
-  // The auto-commit sweeps every 15 s and would commit the ticked files and the rest under the
-  // user, so it is held while something is ticked or typed, and only then: an open tab alone
-  // never stops it.
-  const [hold] = useCommitHoldMutation();
-  const composing =
-    !!repo.config && !refused && (chosen.length > 0 || !!message.trim());
-  React.useEffect(() => {
-    if (!composing) return undefined;
-    hold();
-    const t = window.setInterval(() => hold(), HOLD_RENEW_MS);
-    return () => window.clearInterval(t);
-  }, [composing, hold]);
   const toggle = (p: string, on: boolean) => {
     const next = new Set(ticked);
     if (on) next.add(p);
