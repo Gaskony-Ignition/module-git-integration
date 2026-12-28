@@ -2439,8 +2439,8 @@ with zipfile.ZipFile(out, 'w') as z:
         && ((await r.json().catch(() => ({}))).changes || [1]).length === 0, { timeout: 60000 });
       const o = {};
       try {
-        cgit(RA, 'add -A');
-        cgit(RA, `commit -q -m "web elsewhere ${RUN}"`);
+        cgit(RA, `add -- web-cm-${RUN}/k.txt`);
+        cgit(RA, `commit -q -m "web elsewhere ${RUN}" --only -- web-cm-${RUN}/k.txt`);
         o.committed = head(RA) !== base;
         o.polled = await none.then(() => true, () => false);
         await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
@@ -4347,23 +4347,43 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
 
     // Save reloads every open level of the tree, and each once collapsed to "Loading…" for it: its
     // rows were drawn afresh, the tree's scroll went to the top and focus on a tick was lost.
-    await check('Git ignore › Save keeps the open tree in place: config stays open and its rows are the same ones, not redrawn', async () => {
+    await check('Git ignore › Save keeps the open tree in place: config stays open, its rows are the same ones, not redrawn, the tree keeps its scroll and a focused tick keeps focus', async () => {
       const f = 'config/zz-web-fetch.txt';
       await open('Settings › Git ignore');
       await button('Collapse').click();
-      await pg.locator('.gitcfg-tree-row').filter({ has: pg.getByText('config', { exact: true }) }).first().locator('.gitcfg-tree-twisty').click();
+      // Three levels open, so the tree scrolls in its box.
+      await button('Expand').click();
       const r = pg.locator('.gitcfg-tree-row').filter({ hasText: 'zz-web-fetch.txt' }).first();
       await r.waitFor({ timeout: 15000 });
       const el = await r.elementHandle();
+      const tick = await r.locator('input[type=checkbox]').elementHandle();
+      const box = pg.locator('.gitcfg-tree').first();
+      const isRead = (u) => u.pathname.endsWith('/data/git-config/tree') && u.searchParams.get('path') === 'config';
+      const held = [];
+      const hold = (x) => (x.request().method() === 'GET' ? held.push(x) : x.continue());
       const o = {};
       try {
         await r.locator('input[type=checkbox]').uncheck();
-        const reread = pg.waitForResponse((x) => x.url().endsWith('/data/git-config/tree?path=config') && x.request().method() === 'GET', { timeout: 30000 });
-        await button('Save').click();
-        o.untracked = !!(await until(async () => !tracked(f), 30000));
+        o.scrollable = await box.evaluate((e) => e.scrollHeight > e.clientHeight + 40);
+        await pg.route(isRead, hold);
+        try {
+          await button('Save').click();
+          o.untracked = !!(await until(async () => !tracked(f), 30000));
+          o.held = !!(await until(async () => held.length > 0, 10000, 200));
+          // Focus on the tick while its folder is being read again, then the tree scrolled (after
+          // the focus, which scrolls the tick into view).
+          await tick.focus().catch(() => {});
+          o.top = await box.evaluate((e) => { e.scrollTop = 40; return e.scrollTop; });
+        } finally {
+          await pg.unroute(isRead, hold).catch(() => {});
+        }
+        const reread = pg.waitForResponse((x) => isRead(new URL(x.url())) && x.request().method() === 'GET', { timeout: 30000 });
+        for (const x of held) await x.continue().catch(() => {});
         o.reread = await reread.then(() => true, () => false);
         await pg.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res()))));
         o.kept = await el.evaluate((e) => e.isConnected);
+        o.focused = await tick.evaluate((e) => e.isConnected && e === document.activeElement);
+        o.scroll = await box.evaluate((e) => e.scrollTop);
       } finally {
         // Versioned again, as the checks after this expect.
         if (!tracked(f)) {
@@ -4373,7 +4393,8 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
           o.restored = !!(await until(async () => tracked(f), 30000));
         }
       }
-      return pass(o.untracked && o.reread && o.kept && o.restored, `${JSON.stringify(o)} ${await toastText()}`);
+      return pass(o.untracked && o.held && o.reread && o.kept && o.restored && o.focused && o.scrollable && o.top === 40 && o.scroll === o.top,
+        `${JSON.stringify(o)} ${await toastText()}`);
     });
 
     await check('Git ignore › Edit .gitignore saves the raw text', async () => {

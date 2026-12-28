@@ -536,7 +536,7 @@ definitions those phases would trip over. The three:
 | History: Restore this version… Cancel | web | `test/regression/web.js` "History › right-click › Restore this version… › Cancel changes nothing" | web, web2027 |
 | Settings › Git ignore: tick/untick a file, Save | web | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web, web2027 |
 | Settings › Git ignore: re-tick, Save | web | `test/regression/web.js` "Git ignore › ticking it again and Save versions it" | web, web2027 |
-| Settings › Git ignore: Save keeps the open tree (folders open, rows not redrawn) | web | `test/regression/web.js` "Git ignore › Save keeps the open tree in place: config stays open and its rows are the same ones, not redrawn" | web, web2027 |
+| Settings › Git ignore: Save keeps the open tree (folders open, rows not redrawn, scroll, focus on a tick) | web | `test/regression/web.js` "Git ignore › Save keeps the open tree in place: config stays open, its rows are the same ones, not redrawn, the tree keeps its scroll and a focused tick keeps focus" | web, web2027 |
 | Settings › Git ignore: Search box | web | `test/regression/web.js` "Git ignore › unticking a file and Save stops versioning it" | web, web2027 |
 | Settings › Git ignore: Edit .gitignore (raw text) Save | web | `test/regression/web.js` "Git ignore › Edit .gitignore saves the raw text" | web, web2027 |
 | Settings › Git ignore: switch view with unsaved ticks, Discard | web | `test/regression/web.js` "Git ignore › switching view with unsaved ticks › Discard drops them" | web, web2027 |
