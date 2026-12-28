@@ -2548,7 +2548,7 @@ with zipfile.ZipFile(out, 'w') as z:
       const { h, drawn } = await movedOff('.', base);
       const left = cgit('.', `status --porcelain -- ${g2}`);
       // Committed from the panel: the list read after it does not call the file gone.
-      await panelRow(f).waitFor({ state: 'detached', timeout: 20000 }).catch(() => {});
+      await panelRow(f).waitFor({ state: 'detached', timeout: 20000 });
       await sleep(2000);
       const quiet = !(await pg.locator('body').innerText()).includes('no longer uncommitted');
       asGw(`rm -f ${DATA}/${g2}`);
@@ -4322,6 +4322,8 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
         const STF = `web-padd-st-${RUN}.txt`;
         const stashBefore = refAt(`projects/${PADD}`, 'refs/stash');
         asGw(`echo s > ${DATA}/projects/${PADD}/${STF}`);
+        // The stash's own reply, so the clean-up below never runs before a stash still landing.
+        let stashDone = Promise.resolve();
         try {
           await panelRow(STF).waitFor({ timeout: 40000 });
           const isList = (u) => u.pathname.endsWith('/data/git-config/projects');
@@ -4329,6 +4331,8 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
           const holdList = (r) => (r.request().method() === 'GET' ? heldList.push(r) : r.continue());
           await pg.route(isList, holdList);
           try {
+            stashDone = pg.waitForResponse((r) => r.url().endsWith('/data/git-config/stash') && r.request().method() === 'POST',
+              { timeout: 60000 }).then(() => undefined, () => undefined);
             await button('Stash…', pg.locator('.gitcfg-graph-search')).click();
             await confirm('Stash');
             o.listHeld = !!(await until(async () => heldList.length > 0, 15000, 100));
@@ -4342,6 +4346,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
           const top = await until(async () => { const s = refAt(`projects/${PADD}`, 'refs/stash'); return s && s !== stashBefore ? s : null; }, 15000, 500);
           o.stashed = !!top && cgit(`projects/${PADD}`, `show --name-only --format= ${top}^3`).split('\n').includes(STF);
         } finally {
+          await stashDone;
           const s = refAt(`projects/${PADD}`, 'refs/stash');
           if (s && s !== stashBefore) cgit(`projects/${PADD}`, 'stash drop -q');
           asGw(`rm -f ${DATA}/projects/${PADD}/${STF}`);
