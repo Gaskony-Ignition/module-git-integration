@@ -2546,6 +2546,21 @@ const GraphView = ({
     useGetProjectsQuery();
   const versioned = (projects?.projects ?? []).filter((p) => p.versioned);
   const project = repo === CONFIG_REPO ? undefined : repo;
+  // Whether the last list read to the end has the picked project unversioned: kept through a
+  // reread (many actions reload the list), so the picker's label does not flicker meanwhile.
+  const settled = React.useRef<{ project?: string; unversioned: boolean }>({
+    unversioned: false,
+  });
+  if (projects && !projectsFetching) {
+    settled.current = {
+      project,
+      unversioned: projects.projects.some(
+        (p) => p.name === project && !p.versioned,
+      ),
+    };
+  }
+  const unversioned =
+    settled.current.project === project && settled.current.unversioned;
   // A pick remounts RepoGraph (keyed by repository) and the picker inside it, so focus would fall
   // to the page's start: once the new picker is drawn, it gets focus back.
   const pickerRef = React.useRef<HTMLDivElement>(null);
@@ -2568,15 +2583,9 @@ const GraphView = ({
           ...(project && !versioned.some((p) => p.name === project)
             ? [
                 {
-                  // Said only when an up-to-date list has it unversioned: a project the list does
-                  // not have (gone, or newer than the list) and a list being reread get no label.
-                  label:
-                    !projectsFetching &&
-                    projects?.projects.some(
-                      (p) => p.name === project && !p.versioned,
-                    )
-                      ? `${project} (not versioned)`
-                      : project,
+                  // Said only when a list read to the end has it unversioned: a project the list
+                  // does not have (gone, or newer than the list) gets no label.
+                  label: unversioned ? `${project} (not versioned)` : project,
                   value: project,
                 },
               ]
