@@ -2544,16 +2544,29 @@ with zipfile.ZipFile(out, 'w') as z:
       await sleep(65000);
       const kept = head() === base;
       await panel().getByLabel('Commit message').fill(`web config panel ${RUN}`);
+      // The commit's reply held back past a 15 s list read, so a read lands while the commit is
+      // still running: it no longer lists the file, and must not call it gone.
+      const glob = '**/data/git-config/commit-changes';
+      let polled = 0;
+      const onPoll = (r) => { if (r.url().includes('/data/git-config/uncommitted') && r.request().method() === 'GET') polled += 1; };
+      await pg.route(glob, async (r) => {
+        const resp = await r.fetch();
+        pg.on('response', onPoll);
+        await sleep(16000);
+        pg.off('response', onPoll);
+        await r.fulfill({ response: resp });
+      });
       await button('Commit 1', panel()).click();
       const { h, drawn } = await movedOff('.', base);
       const left = cgit('.', `status --porcelain -- ${g2}`);
       // Committed from the panel: the list read after it does not call the file gone.
-      await panelRow(f).waitFor({ state: 'detached', timeout: 20000 });
+      await panelRow(f).waitFor({ state: 'detached', timeout: 40000 });
+      await pg.unroute(glob);
       await sleep(2000);
       const quiet = !(await pg.locator('body').innerText()).includes('no longer uncommitted');
       asGw(`rm -f ${DATA}/${g2}`);
-      return pass(kept && h && parentOf('.', h) === base && filesOf('.', h) === f && metaOf('.', h) === `admin|web config panel ${RUN}` && left === `?? ${g2}` && drawn && quiet,
-        `HEAD kept while ticked=${kept} head ${h} files=${h && filesOf('.', h)} meta=${h && metaOf('.', h)} left=${JSON.stringify(left)} drawn=${drawn} quiet=${quiet} ${await toastText()}`);
+      return pass(kept && h && parentOf('.', h) === base && filesOf('.', h) === f && metaOf('.', h) === `admin|web config panel ${RUN}` && left === `?? ${g2}` && drawn && polled > 0 && quiet,
+        `HEAD kept while ticked=${kept} head ${h} files=${h && filesOf('.', h)} meta=${h && metaOf('.', h)} left=${JSON.stringify(left)} drawn=${drawn} polled=${polled} quiet=${quiet} ${await toastText()}`);
     });
 
     // The ticks and message outlive the panel while a commit is open, and the hold that keeps the
@@ -2694,6 +2707,61 @@ with zipfile.ZipFile(out, 'w') as z:
         await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
       }
       return pass(o.committed && o.said && o.row === 0, `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
+    // After a page operation only the list read it sets off is passed over: a check that also
+    // passed over the read after that would leave a file taken in between unsaid.
+    await check('History › commit panel (gateway configuration) after the panel\'s own commit, a ticked file committed behind its back is named on the next list read', async () => {
+      await waitSettled();
+      const f = `config/zz-web-nx-${RUN}.txt`;
+      const g = `config/zz-web-ng-${RUN}.txt`;
+      const held = await api('POST', '/commit-hold', { repo: 'config' });
+      if (!ok(held)) throw new Error('commit-hold ' + held.status);
+      asGw(`echo n > ${DATA}/${f} && echo m > ${DATA}/${g}`);
+      // List reads and the commit's reply, in the order the browser saw them: the first read after
+      // the reply is the one the commit sets off.
+      const seen = [];
+      const onReq = (q) => { if (q.url().includes('/data/git-config/uncommitted') && q.method() === 'GET') seen.push(q); };
+      const onResp = (r) => { if (r.url().endsWith('/data/git-config/commit-changes')) seen.push(r.ok() ? 'ok' : 'failed'); };
+      const readAfter = async (i) => {
+        const q = await until(async () => seen.slice(i).find((x) => typeof x !== 'string') || null, 20000, 100);
+        return q ? q.response() : null;
+      };
+      const painted = () => pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const o = {};
+      try {
+        await graph('Gateway repository', head());
+        await panelRow(f).waitFor({ timeout: 30000 });
+        await panelRow(g).locator('input[type="checkbox"]').check();
+        await panel().getByLabel('Commit message').fill(`web next read ${RUN}`);
+        pg.on('request', onReq);
+        pg.on('response', onResp);
+        await button('Commit 1', panel()).click();
+        await until(async () => seen.some((x) => typeof x === 'string'), 30000, 100);
+        const at = seen.findIndex((x) => typeof x === 'string');
+        o.commitOk = seen[at] === 'ok';
+        // The read the commit sets off: once drawn, it is the baseline and still lists f.
+        o.r1 = !!(await readAfter(at + 1));
+        await painted();
+        o.listed = (await panelRow(f).count()) === 1 && (await panelRow(g).count()) === 0;
+        await panelRow(f).locator('input[type="checkbox"]').check();
+        cgit('.', `add -- ${f}`);
+        cgit('.', `commit -q -m "web behind after commit ${RUN}" --only -- ${f}`);
+        // The next read started after that (the 15 s poll) is compared with that baseline and
+        // names f once its reply is drawn; a read passed over never does.
+        o.r2 = !!(await readAfter(seen.length));
+        o.said = !!(await until(async () => {
+          const t = await pg.locator('body').innerText().catch(() => '');
+          return t.includes('no longer uncommitted, though not committed from this panel') && t.includes(f);
+        }, 3000, 100));
+      } finally {
+        pg.off('request', onReq);
+        pg.off('response', onResp);
+        await pg.goto('about:blank');
+        asGw(`rm -f ${DATA}/${f} ${DATA}/${g}`);
+        await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
+      }
+      return pass(o.commitOk && o.r1 && o.listed && o.r2 && o.said, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
     // The tick once outlived its file: committed elsewhere and then changed again, the file came
