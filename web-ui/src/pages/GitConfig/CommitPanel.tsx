@@ -66,67 +66,57 @@ export const useCommitHold = (
   config: boolean,
   draft: CommitDraft,
   data?: UncommittedResp,
-  dataAt?: number,
-  refetch?: () => unknown,
 ) => {
   const { data: status } = useGetStatusQuery();
   const refused = status?.policy?.refused?.DESIGNER_COMMIT;
   const [hold] = useCommitHoldMutation();
-  const toasts = useToastNotifications();
-  const chosenPaths = (data?.changes ?? [])
-    .filter((c) => draft.ticked.has(c.path))
-    .map((c) => c.path);
-  const chosenRef = React.useRef(chosenPaths);
-  chosenRef.current = chosenPaths;
-  const refetchRef = React.useRef(refetch);
-  refetchRef.current = refetch;
-  const composing =
-    config && !refused && (chosenPaths.length > 0 || !!draft.message.trim());
-  // When the gateway's hold runs out, as the reply to the last renewal said.
-  const heldUntil = React.useRef(0);
-  // The ticked files when a renewal came after the hold had run out: a frozen tab (Chrome freezes
-  // background tabs) sends none, and the sweep then commits them under the gateway's name.
-  const lapsed = React.useRef<{ paths: string[]; at: number } | null>(null);
+  const chosen = (data?.changes ?? []).some((c) => draft.ticked.has(c.path));
+  const composing = config && !refused && (chosen || !!draft.message.trim());
   React.useEffect(() => {
     if (!composing) return undefined;
     // A hidden tab's timers can run once a minute (Chrome, after 5 minutes hidden), so while it is
     // hidden each renewal asks for the gateway's longer hold; it renews as the tab is hidden and
     // shown again too, so neither starts on a lease that is nearly spent.
-    const renew = () => {
-      const now = Date.now();
-      if (heldUntil.current && now > heldUntil.current && !lapsed.current) {
-        lapsed.current = { paths: chosenRef.current, at: now };
-        refetchRef.current?.();
-      }
-      hold(document.hidden ? { ms: HIDDEN_HOLD_MS } : undefined)
-        .unwrap()
-        .then((r) => {
-          heldUntil.current = Date.now() + r.heldMs;
-        })
-        .catch(() => undefined);
-    };
+    const renew = () =>
+      hold(document.hidden ? { ms: HIDDEN_HOLD_MS } : undefined);
     renew();
     const t = window.setInterval(renew, HOLD_RENEW_MS);
     document.addEventListener("visibilitychange", renew);
     return () => {
       window.clearInterval(t);
       document.removeEventListener("visibilitychange", renew);
-      heldUntil.current = 0;
     };
   }, [composing, hold]);
-  // Once a list read after the lapse is in: the ticked files it no longer has were committed while
-  // the tab slept, which the panel would otherwise drop from its ticks without a word.
+};
+
+// A ticked file can leave the uncommitted list without this panel committing it: the auto-commit
+// once its hold is gone (a frozen tab renews nothing; a module restart drops the hold), or a
+// commit made elsewhere. The ticks would then just vanish, so each list read is compared with the
+// one before and the page says so. A commit or discard from the panel clears its ticks first.
+export const useTicksGone = (
+  repoKey: string,
+  draft: CommitDraft,
+  data?: UncommittedResp,
+) => {
+  const toasts = useToastNotifications();
+  const before = React.useRef<{ key: string; paths: Set<string> } | null>(null);
+  const ticked = React.useRef(draft.ticked);
+  ticked.current = draft.ticked;
   React.useEffect(() => {
-    const l = lapsed.current;
-    if (!l || !data || !dataAt || dataAt < l.at) return;
-    lapsed.current = null;
-    const gone = l.paths.filter((p) => !data.changes.some((c) => c.path === p));
+    if (!data) return;
+    const paths = new Set(data.changes.map((c) => c.path));
+    const was = before.current;
+    before.current = { key: repoKey, paths };
+    if (!was || was.key !== repoKey) return;
+    const gone = [...ticked.current].filter(
+      (p) => was.paths.has(p) && !paths.has(p),
+    );
     if (gone.length) {
       toasts.notifyError(
-        `The gateway's auto-commit committed ${gone.length} ticked file(s) while this tab was asleep (its hold ran out): ${gone.join(", ")}`,
+        `${gone.length} ticked file(s) no longer uncommitted, though not committed from this panel (probably the gateway's auto-commit): ${gone.join(", ")}`,
       );
     }
-  }, [data, dataAt, toasts]);
+  }, [data, repoKey, toasts]);
 };
 
 const CommitPanel = ({

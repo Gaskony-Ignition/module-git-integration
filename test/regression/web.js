@@ -2547,9 +2547,13 @@ with zipfile.ZipFile(out, 'w') as z:
       await button('Commit 1', panel()).click();
       const { h, drawn } = await movedOff('.', base);
       const left = cgit('.', `status --porcelain -- ${g2}`);
+      // Committed from the panel: the list read after it does not call the file gone.
+      await panelRow(f).waitFor({ state: 'detached', timeout: 20000 }).catch(() => {});
+      await sleep(2000);
+      const quiet = !(await pg.locator('body').innerText()).includes('no longer uncommitted');
       asGw(`rm -f ${DATA}/${g2}`);
-      return pass(kept && h && parentOf('.', h) === base && filesOf('.', h) === f && metaOf('.', h) === `admin|web config panel ${RUN}` && left === `?? ${g2}` && drawn,
-        `HEAD kept while ticked=${kept} head ${h} files=${h && filesOf('.', h)} meta=${h && metaOf('.', h)} left=${JSON.stringify(left)} drawn=${drawn} ${await toastText()}`);
+      return pass(kept && h && parentOf('.', h) === base && filesOf('.', h) === f && metaOf('.', h) === `admin|web config panel ${RUN}` && left === `?? ${g2}` && drawn && quiet,
+        `HEAD kept while ticked=${kept} head ${h} files=${h && filesOf('.', h)} meta=${h && metaOf('.', h)} left=${JSON.stringify(left)} drawn=${drawn} quiet=${quiet} ${await toastText()}`);
     });
 
     // The ticks and message outlive the panel while a commit is open, and the hold that keeps the
@@ -2621,7 +2625,7 @@ with zipfile.ZipFile(out, 'w') as z:
 
     // A frozen tab (Chrome freezes background tabs) renews nothing: the sweep committed the ticked
     // file under the gateway's name and, back again, the panel dropped the tick without a word.
-    await check('History › commit panel (gateway configuration) with a file ticked, a tab frozen past its hold says when it wakes that the auto-commit committed the ticked file', async () => {
+    await check('History › commit panel (gateway configuration) with a file ticked, a tab frozen past its hold says when it wakes that the ticked file is no longer uncommitted', async () => {
       await waitSettled();
       const f = `config/zz-web-frz-${RUN}.txt`;
       const held = await api('POST', '/commit-hold', { repo: 'config' });
@@ -2648,7 +2652,7 @@ with zipfile.ZipFile(out, 'w') as z:
         await cdp.send('Debugger.disable');
         o.said = !!(await until(async () => {
           const t = await pg.locator('body').innerText().catch(() => '');
-          return t.includes('while this tab was asleep') && t.includes(f);
+          return t.includes('no longer uncommitted, though not committed from this panel') && t.includes(f);
         }, 30000, 500));
       } finally {
         await cdp.send('Debugger.resume').catch(() => {});
@@ -2659,6 +2663,37 @@ with zipfile.ZipFile(out, 'w') as z:
         await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
       }
       return pass(o.renewed && o.paused && o.swept && o.said, `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
+    // A module restart drops the gateway's hold (it is held in memory) and its leftover sweep then
+    // commits the ticked file while the page sees nothing lapse: committed here behind the panel's
+    // back, as that sweep would, the next list read names it.
+    await check('History › commit panel (gateway configuration) with a file ticked, the file committed behind the panel\'s back is named as no longer uncommitted', async () => {
+      await waitSettled();
+      const f = `config/zz-web-bk-${RUN}.txt`;
+      const held = await api('POST', '/commit-hold', { repo: 'config' });
+      if (!ok(held)) throw new Error('commit-hold ' + held.status);
+      asGw(`echo b > ${DATA}/${f}`);
+      const o = {};
+      try {
+        await graph('Gateway repository', head());
+        await panelRow(f).waitFor({ timeout: 30000 });
+        await panelRow(f).locator('input[type="checkbox"]').check();
+        cgit('.', `add -- ${f}`);
+        cgit('.', `commit -q -m "web behind the panel ${RUN}" --only -- ${f}`);
+        o.committed = cgit('.', `status --porcelain -- ${f}`) === '';
+        // The list is read every 15 s.
+        o.said = !!(await until(async () => {
+          const t = await pg.locator('body').innerText().catch(() => '');
+          return t.includes('no longer uncommitted, though not committed from this panel') && t.includes(f);
+        }, 40000, 500));
+        o.row = await panelRow(f).count();
+      } finally {
+        await pg.goto('about:blank');
+        asGw(`rm -f ${DATA}/${f}`);
+        await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
+      }
+      return pass(o.committed && o.said && o.row === 0, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
     await check('History › right-click › Cherry-pick onto the branch… (gateway configuration) applies a side branch\'s commit as the signed-in user', async () => {
