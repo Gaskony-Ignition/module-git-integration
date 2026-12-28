@@ -2826,6 +2826,32 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(o.stashOk && o.stash && o.quiet, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
+    // The page keeps its CSRF token; after the session was renewed without a reload, the gateway
+    // refused every operation with the old one until the page was reloaded.
+    await check('Changes › toolbar Fetch sent with a stale CSRF token asks for the current one and sends again once', async () => {
+      const glob = '**/data/git-config/csrf';
+      const o = { sent: [] };
+      let asked = 0;
+      const onResp = (r) => { if (r.url().endsWith('/data/git-config/config-fetch') && r.request().method() === 'POST') o.sent.push(r.status()); };
+      try {
+        await open();
+        // The first token the page gets is one the gateway does not take, as after a renewal.
+        await pg.route(glob, (r) => (++asked === 1
+          ? r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ token: 'stale-token' }) })
+          : r.continue()));
+        pg.on('response', onResp);
+        await button('Fetch', toolbar()).click();
+        await until(async () => (o.sent.length >= 2 || (o.sent.length === 1 && asked >= 2 && o.sent[0] < 300)) || null, 60000, 500);
+        await sleep(3000);
+        o.asked = asked;
+      } finally {
+        pg.off('response', onResp);
+        await pg.unroute(glob).catch(() => {});
+        await pg.goto('about:blank');
+      }
+      return pass(o.sent.length === 2 && o.sent[0] >= 400 && o.sent[1] === 200 && o.asked === 2, JSON.stringify(o));
+    });
+
     // An operation first asks the gateway for its CSRF token; one that never answered held the
     // operation open for good, and with it the commit panel's check for ticked files that left.
     await check('Changes › toolbar Fetch with the CSRF token request never answering gives up on it within the minute and sends the operation', async () => {

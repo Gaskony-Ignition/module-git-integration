@@ -20,8 +20,8 @@ async function getCsrfToken(): Promise<string | null> {
     const res = await fetch(`${BASE}/csrf`, {
       headers: { Accept: "application/json" },
       credentials: "same-origin",
-      // Asked for inside an operation's request, before its own timeout runs: one that never
-      // answered would keep the operation counted as running for good.
+      // Asked for from prepareHeaders, which the request's own timeout cannot interrupt: one that
+      // never answered would keep the operation counted as running for good.
       signal: AbortSignal.timeout(60_000),
     });
     if (res.ok) {
@@ -55,7 +55,23 @@ const fetchQuery = fetchBaseQuery({
   },
 });
 
-// The page's own operations (every mutation but the hold's renewal, on any tab): how many are
+// The cached token goes stale when the session is renewed without a reload, and every operation
+// was then refused until one. A refusal (401 or 403) asks for the current token and sends once
+// more, only when it differs from the one sent: a refusal for another reason (a permission, the
+// Git policy) keeps its token and is not sent twice.
+const fetchWithToken: typeof fetchQuery = async (args, api, extra) => {
+  const r = await fetchQuery(args, api, extra);
+  const status = r.error?.status;
+  if (status !== 401 && status !== 403) {
+    return r;
+  }
+  const sent = csrfToken;
+  csrfToken = null;
+  const fresh = await getCsrfToken();
+  return fresh && fresh !== sent ? fetchQuery(args, api, extra) : r;
+};
+
+// This browser tab's own operations (every mutation but the hold's renewal): how many are
 // running, and when the last one's reply came, taken before RTK dispatches it, so before the
 // refetch it sets off starts.
 let opsRunning = 0;
@@ -77,12 +93,16 @@ const baseQuery: BaseQueryFn<
       ? { ...r, data: { ...r.data, askedAt } }
       : r;
   }
+  const send =
+    api.type === "mutation" || api.endpoint === "getSecretProviders"
+      ? fetchWithToken
+      : fetchQuery;
   if (api.type !== "mutation" || api.endpoint === "commitHold") {
-    return fetchQuery(args, api, extra);
+    return send(args, api, extra);
   }
   opsRunning += 1;
   try {
-    return await fetchQuery(args, api, extra);
+    return await send(args, api, extra);
   } finally {
     opsRunning -= 1;
     opsSettledAt = Date.now();
