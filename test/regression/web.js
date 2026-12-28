@@ -4212,6 +4212,28 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
         o.reloaded = await reload();
         o.after = await pickerText();
         asGw(`mv ${GIT_ASIDE} ${DATA}/projects/${PADD}/.git`);
+        // While the list is read again (Stash reloads it; Fetch is off with no remote listed), the
+        // label once went bare until the reply came: it keeps what the last list said.
+        const STF = `web-padd-st-${RUN}.txt`;
+        asGw(`echo s > ${DATA}/projects/${PADD}/${STF}`);
+        await panelRow(STF).waitFor({ timeout: 40000 });
+        const isList = (u) => u.pathname.endsWith('/data/git-config/projects');
+        const heldList = [];
+        const holdList = (r) => (r.request().method() === 'GET' ? heldList.push(r) : r.continue());
+        await pg.route(isList, holdList);
+        try {
+          await button('Stash…', pg.locator('.gitcfg-graph-search')).click();
+          await confirm('Stash');
+          o.listHeld = !!(await until(async () => heldList.length > 0, 15000, 100));
+          await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+          o.during = await pickerText();
+        } finally {
+          await pg.unroute(isList, holdList).catch(() => {});
+          for (const r of heldList) await r.continue().catch(() => {});
+        }
+        o.stashed = cgit(`projects/${PADD}`, 'stash list') !== '';
+        if (o.stashed) cgit(`projects/${PADD}`, 'stash drop -q');
+        asGw(`rm -f ${DATA}/projects/${PADD}/${STF}`);
         // Picked again, versioned, then gone from the gateway altogether: not "not versioned",
         // just its name.
         await graph(PADD);
@@ -4227,6 +4249,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       }
       o.back = !!(await until(async () => { const x = await project(PADD); return x && x.versioned; }, 30000, 1000));
       return pass(o.before === PADD && o.reloaded === 'unversioned' && o.after === `${PADD} (not versioned)`
+        && o.listHeld && o.during === `${PADD} (not versioned)` && o.stashed
         && o.before2 === PADD && o.gone && o.reloadedGone === 'absent' && o.goneShows === PADD && o.back, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
