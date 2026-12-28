@@ -2696,6 +2696,40 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(o.committed && o.said && o.row === 0, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
+    // The tick once outlived its file: committed elsewhere and then changed again, the file came
+    // back to the list still ticked, and the panel held the auto-commit off it again unasked.
+    await check('History › commit panel (gateway configuration) a ticked file that leaves the list and comes back is unticked, and the page asks for no hold for it', async () => {
+      await waitSettled();
+      const f = `config/zz-web-rt-${RUN}.txt`;
+      const held = await api('POST', '/commit-hold', { repo: 'config' });
+      if (!ok(held)) throw new Error('commit-hold ' + held.status);
+      asGw(`echo r > ${DATA}/${f}`);
+      const o = {};
+      const holds = [];
+      const onReq = (r) => { if (r.url().endsWith('/data/git-config/commit-hold') && r.method() === 'POST') holds.push(Date.now()); };
+      try {
+        await graph('Gateway repository', head());
+        await panelRow(f).waitFor({ timeout: 30000 });
+        await panelRow(f).locator('input[type="checkbox"]').check();
+        cgit('.', `add -- ${f}`);
+        cgit('.', `commit -q -m "web gone and back ${RUN}" --only -- ${f}`);
+        await panelRow(f).waitFor({ state: 'detached', timeout: 40000 });
+        pg.on('request', onReq);
+        asGw(`echo back > ${DATA}/${f}`);
+        await panelRow(f).waitFor({ timeout: 40000 });
+        o.ticked = await panelRow(f).locator('input[type="checkbox"]').isChecked();
+        // Past a whole 20 s renewal period from its return.
+        await sleep(22000);
+        o.holds = holds.length;
+      } finally {
+        pg.off('request', onReq);
+        await pg.goto('about:blank');
+        asGw(`rm -f ${DATA}/${f}`);
+        await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
+      }
+      return pass(o.ticked === false && o.holds === 0, `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
     // The page's own operations take ticked files off the list too: Stash once set off the
     // "no longer uncommitted" toast, as if someone else had taken them.
     await check('History › commit panel (project) with a file ticked, the page\'s own Stash takes it off the list without calling it gone', async () => {
