@@ -2619,6 +2619,41 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(o.asked === 120000 && o.holdMs > 60000 && o.lapsed, JSON.stringify(o));
     });
 
+    // A frozen tab (Chrome freezes background tabs) renews nothing: the sweep committed the ticked
+    // file under the gateway's name and, back again, the panel dropped the tick without a word.
+    await check('History › commit panel (gateway configuration) with a file ticked, a tab frozen past its hold says when it wakes that the auto-commit committed the ticked file', async () => {
+      await waitSettled();
+      const f = `config/zz-web-frz-${RUN}.txt`;
+      const held = await api('POST', '/commit-hold', { repo: 'config' });
+      if (!ok(held)) throw new Error('commit-hold ' + held.status);
+      asGw(`echo z > ${DATA}/${f}`);
+      const o = {};
+      const cdp = await pg.context().newCDPSession(pg);
+      try {
+        await graph('Gateway repository', head());
+        await panelRow(f).waitFor({ timeout: 30000 });
+        const renewed = pg.waitForResponse((r) => r.url().endsWith('/data/git-config/commit-hold') && r.request().method() === 'POST',
+          { timeout: 10000 }).then(() => true, () => false);
+        await panelRow(f).locator('input[type="checkbox"]').check();
+        o.renewed = await renewed;
+        await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+        // The page's 45 s hold and the one above run out, and a sweep commits the file.
+        o.swept = !!(await until(async () => cgit('.', `status --porcelain -- ${f}`) === '' && cgit('.', `log -1 --format=%H -- ${f}`) !== '', 120000, 2000));
+        await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+        o.said = !!(await until(async () => {
+          const t = await pg.locator('body').innerText().catch(() => '');
+          return t.includes('while this tab was asleep') && t.includes(f);
+        }, 30000, 500));
+      } finally {
+        await cdp.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
+        await cdp.detach().catch(() => {});
+        await pg.goto('about:blank');
+        asGw(`rm -f ${DATA}/${f}`);
+        await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
+      }
+      return pass(o.renewed && o.swept && o.said, `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
     await check('History › right-click › Cherry-pick onto the branch… (gateway configuration) applies a side branch\'s commit as the signed-in user', async () => {
       await waitSettled();
       const base = head();

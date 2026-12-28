@@ -1031,16 +1031,23 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
   const [dropping, setDropping] = React.useState<Stash | null>(null);
   const [stashAct] = useStashActionMutation();
   // Designers edit the project meanwhile, so the list is asked for again every 15 s.
-  const { data: uncommitted } = useGetUncommittedQuery(
-    { project, config },
-    { pollingInterval: 15000 },
-  );
+  const {
+    data: uncommitted,
+    fulfilledTimeStamp: uncommittedAt,
+    refetch: refetchUncommitted,
+  } = useGetUncommittedQuery({ project, config }, { pollingInterval: 15000 });
   // The commit being written, held here so opening a commit (which puts the detail in the panel's
   // place) does not throw it away; the panel also stays while a message is typed, even when a
   // poll finds the changes committed elsewhere.
   const draft = useCommitDraft();
   const drafting = !!draft.message.trim();
-  useCommitHold(!!config, draft, uncommitted);
+  useCommitHold(
+    !!config,
+    draft,
+    uncommitted,
+    uncommittedAt,
+    refetchUncommitted,
+  );
   const menuBack = React.useRef<HTMLElement | null>(null);
   const closeMenu = React.useCallback(() => {
     setMenu(null);

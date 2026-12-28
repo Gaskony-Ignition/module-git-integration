@@ -66,27 +66,67 @@ export const useCommitHold = (
   config: boolean,
   draft: CommitDraft,
   data?: UncommittedResp,
+  dataAt?: number,
+  refetch?: () => unknown,
 ) => {
   const { data: status } = useGetStatusQuery();
   const refused = status?.policy?.refused?.DESIGNER_COMMIT;
   const [hold] = useCommitHoldMutation();
-  const chosen = (data?.changes ?? []).some((c) => draft.ticked.has(c.path));
-  const composing = config && !refused && (chosen || !!draft.message.trim());
+  const toasts = useToastNotifications();
+  const chosenPaths = (data?.changes ?? [])
+    .filter((c) => draft.ticked.has(c.path))
+    .map((c) => c.path);
+  const chosenRef = React.useRef(chosenPaths);
+  chosenRef.current = chosenPaths;
+  const refetchRef = React.useRef(refetch);
+  refetchRef.current = refetch;
+  const composing =
+    config && !refused && (chosenPaths.length > 0 || !!draft.message.trim());
+  // When the gateway's hold runs out, as the reply to the last renewal said.
+  const heldUntil = React.useRef(0);
+  // The ticked files when a renewal came after the hold had run out: a frozen tab (Chrome freezes
+  // background tabs) sends none, and the sweep then commits them under the gateway's name.
+  const lapsed = React.useRef<{ paths: string[]; at: number } | null>(null);
   React.useEffect(() => {
     if (!composing) return undefined;
     // A hidden tab's timers can run once a minute (Chrome, after 5 minutes hidden), so while it is
     // hidden each renewal asks for the gateway's longer hold; it renews as the tab is hidden and
     // shown again too, so neither starts on a lease that is nearly spent.
-    const renew = () =>
-      hold(document.hidden ? { ms: HIDDEN_HOLD_MS } : undefined);
+    const renew = () => {
+      const now = Date.now();
+      if (heldUntil.current && now > heldUntil.current && !lapsed.current) {
+        lapsed.current = { paths: chosenRef.current, at: now };
+        refetchRef.current?.();
+      }
+      hold(document.hidden ? { ms: HIDDEN_HOLD_MS } : undefined)
+        .unwrap()
+        .then((r) => {
+          heldUntil.current = Date.now() + r.heldMs;
+        })
+        .catch(() => undefined);
+    };
     renew();
     const t = window.setInterval(renew, HOLD_RENEW_MS);
     document.addEventListener("visibilitychange", renew);
     return () => {
       window.clearInterval(t);
       document.removeEventListener("visibilitychange", renew);
+      heldUntil.current = 0;
     };
   }, [composing, hold]);
+  // Once a list read after the lapse is in: the ticked files it no longer has were committed while
+  // the tab slept, which the panel would otherwise drop from its ticks without a word.
+  React.useEffect(() => {
+    const l = lapsed.current;
+    if (!l || !data || !dataAt || dataAt < l.at) return;
+    lapsed.current = null;
+    const gone = l.paths.filter((p) => !data.changes.some((c) => c.path === p));
+    if (gone.length) {
+      toasts.notifyError(
+        `The gateway's auto-commit committed ${gone.length} ticked file(s) while this tab was asleep (its hold ran out): ${gone.join(", ")}`,
+      );
+    }
+  }, [data, dataAt, toasts]);
 };
 
 const CommitPanel = ({
