@@ -1309,7 +1309,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
      * Holds the config auto-commit while someone composes a commit in the commit panel on Changes,
      * or its sweep commits everything dirty under them, the ticked file and the rest alike. The
      * page renews it every 20 s while a file is ticked or a message typed; 45 s outlasts one missed
-     * renewal, and once the page stops the auto-commit resumes within a minute. Config only: in
+     * renewal, and once the page stops the auto-commit resumes within a minute, or within about two
+     * and a quarter after a hidden tab's last {@link #HIDDEN_HOLD_MS} hold and a sweep. Config only: in
      * Combined the auto-commit leaves projects/ alone, so a project's panel never needs it.
      */
     static final long COMMIT_HOLD_MS = 45_000;
