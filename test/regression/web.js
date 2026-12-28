@@ -1212,6 +1212,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
     await check('Header › Rename local master to main (offered when the automatic rename failed)', async () => {
       await inSync();
       await waitSettled();
+      // No page polling the remote while master is set up: each read renames master on sight, and
+      // one between the rename and the lock below once put main back before the page could offer it.
+      await pg.goto('about:blank');
       onlyBranch('.', 'main');
       cgit('.', 'branch -m main master');
       // A stale lock on the new name, so the gateway's own rename on the page's first read fails.
