@@ -1333,12 +1333,10 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 throw new IllegalArgumentException("Only the gateway configuration repository is auto-committed.");
             }
             PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
-            long ms = holdFor(body != null && body.has("ms") && body.get("ms").isJsonPrimitive()
-                    ? body.get("ms").getAsLong() : 0);
-            ConfigAutoCommitter.hold(ms);
+            ConfigAutoCommitter.hold(holdFor(body != null && body.has("ms") && body.get("ms").isJsonPrimitive()
+                    ? body.get("ms").getAsLong() : 0));
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
-            o.addProperty("heldMs", ms);
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);

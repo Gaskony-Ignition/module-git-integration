@@ -703,6 +703,8 @@ async function sep1() {
     // Held before the write, so neither a sweep nor an auto-commit already pending can take the file.
     const t0 = gwMs();
     const h = await api('POST', '/commit-hold', { repo: 'config' });
+    // The hold the request set, as the gateway reports it: the normal 45 s.
+    const startMs = (await api('GET', '/remote')).json.holdMs;
     asGw(`echo hold > ${DATA}/${rel}`);
     // Two sweeps and their 2 s quiet period, with the hold still on: 32 s of the 45 s by the gateway's clock.
     await until(async () => (await api('GET', '/remote')).json.holdMs <= 13000, 40000, 1000);
@@ -710,8 +712,8 @@ async function sep1() {
     const at = await until(async () => +(cgit('.', `log -1 --diff-filter=A --format=%ct -- ${rel}`) || 0) * 1000, 60000, 1000);
     const by = at ? cgit('.', `log -1 --diff-filter=A --format=%an -- ${rel}`) : '';
     // %ct drops the milliseconds, so a commit at the hold's end can read up to 1 s before it.
-    return pass(refused(notProject) && ok(h) && h.json.heldMs === 45000 && held && at && at >= t0 + 44000 && at - t0 <= 70000 && by !== 'admin',
-      `project hold ${notProject.status}; hold ${h.status} ${h.text.slice(0, 100)}; uncommitted after 32 s=${held}; committed ${at ? (at - t0) / 1000 + ' s after the hold' : 'never'} by ${by}`);
+    return pass(refused(notProject) && ok(h) && startMs > 40000 && startMs <= 45000 && held && at && at >= t0 + 44000 && at - t0 <= 70000 && by !== 'admin',
+      `project hold ${notProject.status}; hold ${h.status} ${h.text.slice(0, 100)} ${startMs} ms; uncommitted after 32 s=${held}; committed ${at ? (at - t0) / 1000 + ' s after the hold' : 'never'} by ${by}`);
   });
   await check('commit routes refuse: a dirty tree, a merge commit, a conflict (undone, tree clean, HEAD kept), bad names and paths', async () => {
     const R = 'projects/Example_B';
