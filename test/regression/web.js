@@ -2587,6 +2587,37 @@ with zipfile.ZipFile(out, 'w') as z:
         && o.commit.meta === `admin|web config held ${RUN}` && o.left === `?? ${g2}` && o.drawn, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
+    // A hidden tab's timers run once a minute (Chrome, after 5 minutes hidden) and the 45 s hold
+    // they renew lapsed in between: hidden, the page asks for the gateway's longer hold, at once.
+    await check('History › commit panel (gateway configuration) with a file ticked, the tab being hidden asks the gateway at once for its longer hold', async () => {
+      await waitSettled();
+      const f = `config/zz-web-hid-${RUN}.txt`;
+      const held = await api('POST', '/commit-hold', { repo: 'config' });
+      if (!ok(held)) throw new Error('commit-hold ' + held.status);
+      asGw(`echo h > ${DATA}/${f}`);
+      const o = {};
+      try {
+        await graph('Gateway repository', head());
+        await panelRow(f).waitFor({ timeout: 30000 });
+        await panelRow(f).locator('input[type="checkbox"]').check();
+        const asked = pg.waitForRequest((r) => r.url().endsWith('/data/git-config/commit-hold') && r.method() === 'POST'
+          && JSON.parse(r.postData() || '{}').ms > 0, { timeout: 5000 }).then((r) => JSON.parse(r.postData()).ms, () => null);
+        await pg.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        o.asked = await asked;
+        o.holdMs = await until(async () => { const m = (await api('GET', '/remote')).json.holdMs; return m > 60000 ? m : null; }, 5000, 500);
+      } finally {
+        await pg.goto('about:blank');
+        asGw(`rm -f ${DATA}/${f}`);
+        // The longer hold outlasts this check: the checks after it need the auto-commit back.
+        o.lapsed = !!(await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 150000, 1000));
+      }
+      return pass(o.asked === 120000 && o.holdMs > 60000 && o.lapsed, JSON.stringify(o));
+    });
+
     await check('History › right-click › Cherry-pick onto the branch… (gateway configuration) applies a side branch\'s commit as the signed-in user', async () => {
       await waitSettled();
       const base = head();

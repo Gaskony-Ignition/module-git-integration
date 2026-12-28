@@ -805,12 +805,16 @@ export const gitConfigApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ["uncommitted", "branches", "history", "events"],
     }),
-    // Keeps the config auto-commit off while the commit panel has a tick or a message.
-    commitHold: builder.mutation<{ ok: boolean; heldMs: number }, void>({
-      query: () => ({
+    // Keeps the config auto-commit off while the commit panel has a tick or a message; `ms` asks
+    // for a longer hold (a hidden tab), which the gateway caps.
+    commitHold: builder.mutation<
+      { ok: boolean; heldMs: number },
+      { ms?: number } | void
+    >({
+      query: (arg) => ({
         url: `${BASE}/commit-hold`,
         method: "POST",
-        body: { repo: "config" },
+        body: { repo: "config", ...(arg && arg.ms ? { ms: arg.ms } : {}) },
       }),
     }),
     revertCommit: builder.mutation<

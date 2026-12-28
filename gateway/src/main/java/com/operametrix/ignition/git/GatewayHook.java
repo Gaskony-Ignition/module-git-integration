@@ -1308,11 +1308,22 @@ public class GatewayHook extends AbstractGatewayModuleHook {
     /**
      * Holds the config auto-commit while someone composes a commit in the commit panel on Changes,
      * or its sweep commits everything dirty under them, the ticked file and the rest alike. The
-     * panel renews it every 20 s while a file is ticked or a message typed; 45 s outlasts one missed
-     * renewal, and once the panel stops the auto-commit resumes within a minute. Config only: in
+     * page renews it every 20 s while a file is ticked or a message typed; 45 s outlasts one missed
+     * renewal, and once the page stops the auto-commit resumes within a minute. Config only: in
      * Combined the auto-commit leaves projects/ alone, so a project's panel never needs it.
      */
     static final long COMMIT_HOLD_MS = 45_000;
+    /**
+     * The longest hold a page may ask for ({@code "ms"}), which a hidden tab does: Chrome runs its
+     * timers only once a minute after 5 minutes hidden, so a renewal can come 60 s after the last.
+     * 120 s outlasts that minute with a margin and a 15 s sweep.
+     */
+    static final long HIDDEN_HOLD_MS = 120_000;
+
+    /** The hold a request gets: what it asks for, kept between the normal hold and the longest. */
+    static long holdFor(long asked) {
+        return Math.min(HIDDEN_HOLD_MS, Math.max(COMMIT_HOLD_MS, asked));
+    }
 
     private Object handleCommitHold(RequestContext req, HttpServletResponse resp) {
         try {
@@ -1321,10 +1332,12 @@ public class GatewayHook extends AbstractGatewayModuleHook {
                 throw new IllegalArgumentException("Only the gateway configuration repository is auto-committed.");
             }
             PolicyGate.check(PolicyGate.Action.DESIGNER_COMMIT);
-            ConfigAutoCommitter.hold(COMMIT_HOLD_MS);
+            long ms = holdFor(body != null && body.has("ms") && body.get("ms").isJsonPrimitive()
+                    ? body.get("ms").getAsLong() : 0);
+            ConfigAutoCommitter.hold(ms);
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
-            o.addProperty("heldMs", COMMIT_HOLD_MS);
+            o.addProperty("heldMs", ms);
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);

@@ -45,6 +45,8 @@ export const ShortList = ({
 // How often the panel renews the gateway's 45 s hold on the config auto-commit: one renewal can be
 // missed before the hold lapses.
 const HOLD_RENEW_MS = 20000;
+// The hold a hidden tab asks for, longer than its timers' once-a-minute run (the gateway's longest).
+const HIDDEN_HOLD_MS = 120000;
 
 // Ticks whole resources (or files) of the picked repository to commit, a message, Amend. The
 // gateway commits only the ticked ones, with --only, as the signed-in user.
@@ -72,9 +74,18 @@ export const useCommitHold = (
   const composing = config && !refused && (chosen || !!draft.message.trim());
   React.useEffect(() => {
     if (!composing) return undefined;
-    hold();
-    const t = window.setInterval(() => hold(), HOLD_RENEW_MS);
-    return () => window.clearInterval(t);
+    // A hidden tab's timers can run once a minute (Chrome, after 5 minutes hidden), so while it is
+    // hidden each renewal asks for the gateway's longer hold; it renews as the tab is hidden and
+    // shown again too, so neither starts on a lease that is nearly spent.
+    const renew = () =>
+      hold(document.hidden ? { ms: HIDDEN_HOLD_MS } : undefined);
+    renew();
+    const t = window.setInterval(renew, HOLD_RENEW_MS);
+    document.addEventListener("visibilitychange", renew);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", renew);
+    };
   }, [composing, hold]);
 };
 
