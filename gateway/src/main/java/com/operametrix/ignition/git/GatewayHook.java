@@ -1117,26 +1117,31 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             RepoLocator.Repo repo = readRepo(req);
             JsonObject o = new JsonObject();
             JsonArray arr = new JsonArray();
-            try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
-                for (PageCommit.Change c : PageCommit.changes(git, repo)) {
-                    JsonObject co = new JsonObject();
-                    co.addProperty("path", c.path());
-                    co.addProperty("kind", c.kind());
-                    JsonArray files = new JsonArray();
-                    c.files().forEach(files::add);
-                    co.add("files", files);
-                    arr.add(co);
-                }
-                org.eclipse.jgit.lib.Repository r = git.getRepository();
-                org.eclipse.jgit.lib.ObjectId head = r.resolve("HEAD");
-                if (head != null) {
-                    try (org.eclipse.jgit.revwalk.RevWalk w = new org.eclipse.jgit.revwalk.RevWalk(r)) {
-                        org.eclipse.jgit.revwalk.RevCommit c = w.parseCommit(head);
-                        JsonObject h = new JsonObject();
-                        h.addProperty("sha", c.name());
-                        h.addProperty("message", c.getFullMessage());
-                        h.addProperty("pushed", PageCommit.pushedIn(r));
-                        o.add("head", h);
+            // Read under the writers' lock: a Designer branch switch stashes, checks out and applies
+            // the stash under it, and a read between those steps listed the changes as gone.
+            Object lock = req.getParameter("project") == null ? DataDirGitManager.lock() : GitManager.lockFor(repo);
+            synchronized (lock) {
+                try (org.eclipse.jgit.api.Git git = GitManager.getGit(repo.root())) {
+                    for (PageCommit.Change c : PageCommit.changes(git, repo)) {
+                        JsonObject co = new JsonObject();
+                        co.addProperty("path", c.path());
+                        co.addProperty("kind", c.kind());
+                        JsonArray files = new JsonArray();
+                        c.files().forEach(files::add);
+                        co.add("files", files);
+                        arr.add(co);
+                    }
+                    org.eclipse.jgit.lib.Repository r = git.getRepository();
+                    org.eclipse.jgit.lib.ObjectId head = r.resolve("HEAD");
+                    if (head != null) {
+                        try (org.eclipse.jgit.revwalk.RevWalk w = new org.eclipse.jgit.revwalk.RevWalk(r)) {
+                            org.eclipse.jgit.revwalk.RevCommit c = w.parseCommit(head);
+                            JsonObject h = new JsonObject();
+                            h.addProperty("sha", c.name());
+                            h.addProperty("message", c.getFullMessage());
+                            h.addProperty("pushed", PageCommit.pushedIn(r));
+                            o.add("head", h);
+                        }
                     }
                 }
             }
