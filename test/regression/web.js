@@ -2636,22 +2636,29 @@ with zipfile.ZipFile(out, 'w') as z:
           { timeout: 10000 }).then(() => true, () => false);
         await panelRow(f).locator('input[type="checkbox"]').check();
         o.renewed = await renewed;
-        await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+        // Frozen as the debugger pauses it: headless Chromium does not freeze a page it shows
+        // (Page.setWebLifecycleState left its timers running), and paused, it runs none either.
+        await cdp.send('Debugger.enable');
+        const paused = new Promise((r) => { cdp.once('Debugger.paused', () => r(true)); setTimeout(() => r(false), 25000); });
+        await cdp.send('Debugger.pause');
+        o.paused = await paused;
         // The page's 45 s hold and the one above run out, and a sweep commits the file.
         o.swept = !!(await until(async () => cgit('.', `status --porcelain -- ${f}`) === '' && cgit('.', `log -1 --format=%H -- ${f}`) !== '', 120000, 2000));
-        await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+        await cdp.send('Debugger.resume');
+        await cdp.send('Debugger.disable');
         o.said = !!(await until(async () => {
           const t = await pg.locator('body').innerText().catch(() => '');
           return t.includes('while this tab was asleep') && t.includes(f);
         }, 30000, 500));
       } finally {
-        await cdp.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
+        await cdp.send('Debugger.resume').catch(() => {});
+        await cdp.send('Debugger.disable').catch(() => {});
         await cdp.detach().catch(() => {});
         await pg.goto('about:blank');
         asGw(`rm -f ${DATA}/${f}`);
         await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
       }
-      return pass(o.renewed && o.swept && o.said, `${JSON.stringify(o)} ${await toastText()}`);
+      return pass(o.renewed && o.paused && o.swept && o.said, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
     await check('History › right-click › Cherry-pick onto the branch… (gateway configuration) applies a side branch\'s commit as the signed-in user', async () => {
