@@ -2826,6 +2826,31 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(o.stashOk && o.stash && o.quiet, `${JSON.stringify(o)} ${await toastText()}`);
     });
 
+    // An operation first asks the gateway for its CSRF token; one that never answered held the
+    // operation open for good, and with it the commit panel's check for ticked files that left.
+    await check('Changes › toolbar Fetch with the CSRF token request never answering gives up on it within the minute and sends the operation', async () => {
+      const glob = '**/data/git-config/csrf';
+      const o = {};
+      let sentAt = 0;
+      const onReq = (q) => { if (q.url().endsWith('/data/git-config/config-fetch') && q.method() === 'POST') sentAt = Date.now(); };
+      try {
+        await open();
+        // Never answered: the handler neither continues nor fulfils.
+        await pg.route(glob, () => {});
+        pg.on('request', onReq);
+        const t0 = Date.now();
+        await button('Fetch', toolbar()).click();
+        o.sent = !!(await until(async () => sentAt || null, 90000, 500));
+        o.afterMs = sentAt ? sentAt - t0 : null;
+      } finally {
+        pg.off('request', onReq);
+        await pg.unroute(glob).catch(() => {});
+        await pg.goto('about:blank');
+      }
+      // Sent once the token request is given up at 60 s, without a token (the gateway refuses it).
+      return pass(o.sent && o.afterMs >= 55000, JSON.stringify(o));
+    });
+
     await check('History › right-click › Cherry-pick onto the branch… (gateway configuration) applies a side branch\'s commit as the signed-in user', async () => {
       await waitSettled();
       const base = head();

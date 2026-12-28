@@ -20,6 +20,9 @@ async function getCsrfToken(): Promise<string | null> {
     const res = await fetch(`${BASE}/csrf`, {
       headers: { Accept: "application/json" },
       credentials: "same-origin",
+      // Asked for inside an operation's request, before its own timeout runs: one that never
+      // answered would keep the operation counted as running for good.
+      signal: AbortSignal.timeout(60_000),
     });
     if (res.ok) {
       const json = await res.json();
@@ -36,7 +39,8 @@ const fetchQuery = fetchBaseQuery({
   // A request that never answers would otherwise keep its operation running for good (and the
   // commit panel's check for ticked files that left the list off). The gateway gives up on a
   // remote silent for 60 s but not on a long transfer that keeps moving, so this is set well past
-  // any fetch, pull or push a page would sit through: 30 minutes.
+  // any fetch, pull or push a page would sit through: 30 minutes. It only stops the page waiting:
+  // the gateway carries the operation on, and the page shows a timeout error and counts it ended.
   timeout: 1_800_000,
   prepareHeaders: async (headers, { type, endpoint }) => {
     headers.set("Accept", "application/json");
