@@ -1,5 +1,5 @@
 import React from "react";
-import { useSelector } from "react-redux";
+import { pageOps } from "../../api";
 import { Button, Modal, useToastNotifications } from "../../webui";
 import {
   RepoArg,
@@ -90,52 +90,19 @@ export const useCommitHold = (
   }, [composing, hold]);
 };
 
-type MutationEntry = {
-  status?: string;
-  endpointName?: string;
-  startedTimeStamp?: number;
-  fulfilledTimeStamp?: number;
-};
-
-// The last moment one of the page's own operations (commit, discard, stash, reset, undo, …) was
-// running, from the API's mutation state. The hold's renewal changes nothing in the list.
-const usePageBusy = () => {
-  const mutations = useSelector(
-    (s: { gitConfigApi?: { mutations?: Record<string, MutationEntry> } }) =>
-      s.gitConfigApi?.mutations,
-  );
-  let pending = false;
-  let ended = 0;
-  for (const m of Object.values(mutations ?? {})) {
-    if (!m || m.endpointName === "commitHold") continue;
-    if (m.status === "pending") pending = true;
-    else ended = Math.max(ended, m.fulfilledTimeStamp ?? 0);
-  }
-  const last = React.useRef(0);
-  const was = React.useRef(false);
-  // A refused one leaves no end time: it ended when it was last seen running.
-  if (pending || was.current) last.current = Math.max(last.current, Date.now());
-  was.current = pending;
-  last.current = Math.max(last.current, ended);
-  return { pending, last: last.current };
-};
-
 // A ticked file can leave the uncommitted list without the page doing it: the gateway's
 // auto-commit once its hold is gone (a frozen tab renews nothing; a module restart drops the
 // hold), or a commit made elsewhere. The ticks would then just vanish, so each list read is
-// compared with the one before and the page says so. A list read while one of the page's own
-// operations ran, or the first one after, only becomes the new baseline. Ticks are kept to what
-// the list has, so a file that comes back is not silently ticked again.
+// compared with the one before and the page says so. Only a read against a baseline whose
+// request started after the page's last operation settled is compared: reads before that (the
+// one during an operation, the refetch it sets off) only become the baseline. Ticks are kept to
+// what the list has, so a file that comes back is not silently ticked again.
 export const useTicksGone = (
   repoKey: string,
   draft: CommitDraft,
   data?: UncommittedResp,
-  startedAt?: number,
 ) => {
   const toasts = useToastNotifications();
-  const busy = usePageBusy();
-  const busyRef = React.useRef(busy);
-  busyRef.current = busy;
   const before = React.useRef<{
     key: string;
     paths: Set<string>;
@@ -143,21 +110,18 @@ export const useTicksGone = (
   } | null>(null);
   const ticked = React.useRef(draft.ticked);
   ticked.current = draft.ticked;
-  // When the request for the list just read started (read with the list, not on its own: a new
-  // request starting must not move the baseline).
-  const started = React.useRef(startedAt);
-  started.current = startedAt;
   const { setTicked } = draft;
   React.useEffect(() => {
     if (!data) return;
     const paths = new Set(data.changes.map((c) => c.path));
     const was = before.current;
-    before.current = { key: repoKey, paths, at: started.current ?? Date.now() };
+    // When this list's own request started: a list without it is never a baseline compared.
+    before.current = { key: repoKey, paths, at: data.askedAt ?? -1 };
     if (!was || was.key !== repoKey) return;
     const kept = [...ticked.current].filter((p) => paths.has(p));
     if (kept.length !== ticked.current.size) setTicked(new Set(kept));
-    const { pending, last } = busyRef.current;
-    if (pending || last >= was.at) return;
+    const ops = pageOps();
+    if (ops.running > 0 || ops.settledAt > was.at) return;
     const gone = [...ticked.current].filter(
       (p) => was.paths.has(p) && !paths.has(p),
     );

@@ -139,6 +139,8 @@ export interface UncommittedResp {
   changes: UncommittedChange[];
   // HEAD, for an amend; pushed names the remote branch that already has it.
   head?: { sha: string; message: string; pushed?: string | null };
+  // Set by the page (api/index.ts): when this list was asked for.
+  askedAt?: number;
 }
 export type ResetMode = "soft" | "mixed" | "hard";
 // What "Reset <branch> to here" would do: the commits leaving the branch, the files a hard reset
