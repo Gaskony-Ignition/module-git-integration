@@ -3,7 +3,6 @@ package com.operametrix.ignition.git;
 import com.operametrix.ignition.git.automation.GitAudit;
 import com.operametrix.ignition.git.automation.GitEvent;
 import com.operametrix.ignition.git.automation.ReleaseReceiver;
-import com.operametrix.ignition.git.automation.RunnerAuth;
 import com.operametrix.ignition.git.automation.RunnerTrigger;
 import com.operametrix.ignition.git.automation.GitEvents;
 import com.operametrix.ignition.git.automation.SyncScheduler;

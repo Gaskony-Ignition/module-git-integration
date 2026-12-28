@@ -3561,7 +3561,6 @@ with zipfile.ZipFile(out, 'w') as z:
       cgit(RA, `checkout -q -- ${ST}/f.txt`);
       await api('POST', '/stash-drop', { project: PA, sha: s });
       const c = /^Commits are off/;
-      const re = /^Reset, discard and undo are off/;
       return pass(ok(r1) && off1.stash && c.test(off1.stashWhy || '') && off1.pop && c.test(off1.popWhy || '')
         && /^Apply:true:Commits are off/.test(items1[0]) && /^Pop:true:Commits are off/.test(items1[1]) && /^Drop…:false:/.test(items1[2])
         && ok(r2) && /^Apply:false:/.test(items2[0]) && /^Drop…:true:Reset, discard and undo are off/.test(items2[2]) && kept,
