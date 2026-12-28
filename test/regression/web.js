@@ -2987,6 +2987,57 @@ with zipfile.ZipFile(out, 'w') as z:
       `${JSON.stringify(o)} ${await toastText()}`);
     });
 
+    // The focus a resolve leaves for the list once waited for it whatever the user did meanwhile:
+    // with the list slow or failing, it took focus from the text being typed when the list came.
+    await check('History › Conflicts (project) › with the conflicts list failing after a resolve, the user goes on to the other file and types: focus stays in the text when the list arrives', async () => {
+      const T = `${RUN}j`;
+      const { TWO, ours, name } = await twoFileConflict(T);
+      const isList = (u) => u.pathname.endsWith('/data/git-config/conflicts');
+      const failList = (r) => (r.request().method() === 'GET'
+        ? r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: `web list refused ${RUN}` }) }) : r.continue());
+      const o = {};
+      try {
+        await graph(PA, ours);
+        o.listed = (await pullToResolve(button('Pull', toolbar()))).listed;
+        await openConflict(UG);
+        const files = cview().getByRole('group', { name: 'Files in conflict' });
+        await files.getByRole('button', { name, exact: true }).click();
+        await button('Edit merged…', cview()).click();
+        await cview().getByLabel('Merged result').fill(`merged two ${T}\n`);
+        await pg.route(isList, failList);
+        try {
+          const failed = pg.waitForResponse((r) => isList(new URL(r.url())) && r.status() === 500, { timeout: 30000 }).then(() => true, () => false);
+          await pg.keyboard.press('Tab');
+          await pg.keyboard.press('Enter');
+          o.listFailed = await failed;
+          o.resolved = !!(await until(async () => cgit(RA, `ls-files -u -- ${TWO}`) === '', 15000, 500));
+          // The list still shows both files: the user opens the other one and types.
+          await files.getByRole('button', { name: 'code.py', exact: true }).click();
+          await button('Edit merged…', cview()).click();
+          const text = cview().getByLabel('Merged result');
+          await text.click();
+          // The click puts the caret where it lands, in the middle of the text: type at its end.
+          await pg.keyboard.press('Control+End');
+          await pg.keyboard.type(`typing ${T}`);
+          o.typing = await text.evaluate((e) => e === document.activeElement);
+        } finally {
+          await pg.unroute(isList, failList).catch(() => {});
+        }
+        // The next poll brings the list without the resolved file.
+        o.arrived = !!(await until(async () => (await files.count()) === 0, 40000, 200));
+        await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+        o.stillTyping = await pg.evaluate(() => document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName || 'none');
+        const typed = await cview().getByLabel('Merged result').inputValue().catch(() => '');
+        o.text = typed.endsWith(`typing ${T}`);
+        if (!o.text) o.typed = typed.slice(-80);
+      } finally {
+        await pg.unroute(isList, failList).catch(() => {});
+        await dropTwo(TWO);
+      }
+      return pass(o.listed && o.listFailed && o.resolved && o.typing && o.arrived && o.stillTyping === 'Merged result' && o.text,
+        `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
     // A conflict file that could not be read once showed Loading for ever.
     await check('History › Conflicts (project) › a conflict file that cannot be read says so with the gateway\'s words and a Try again, which then shows its sides', async () => {
       const T = `${RUN}g`;

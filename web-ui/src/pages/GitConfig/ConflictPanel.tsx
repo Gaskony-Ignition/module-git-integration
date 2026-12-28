@@ -232,6 +232,12 @@ export const ConflictView = ({
     }
     setAfter(null);
     const view = viewRef.current;
+    // Only focus that was lost: by the time a slow (or failed and re-polled) list arrives the user
+    // may be typing somewhere, and taking focus from there would send their next key to a button.
+    const at = document.activeElement as HTMLButtonElement | null;
+    if (at && at !== document.body && !(view?.contains(at) && at.disabled)) {
+      return;
+    }
     const first = () =>
       view?.querySelector<HTMLElement>("button:not([disabled])");
     if (after.done) {
@@ -266,8 +272,21 @@ export const ConflictView = ({
       });
   };
   const off = commitRefused || isLoading;
+  // A click or focus in the view once the resolve is over is the user moving on: drop the focus
+  // still waiting for the list.
+  const moveOn = () => {
+    if (after && !isLoading) {
+      setAfter(null);
+    }
+  };
   return (
-    <div className="gitcfg-conflict-view" aria-label="Conflict" ref={viewRef}>
+    <div
+      className="gitcfg-conflict-view"
+      aria-label="Conflict"
+      ref={viewRef}
+      onMouseDownCapture={moveOn}
+      onFocusCapture={moveOn}
+    >
       <div className="gitcfg-conflict-head">
         <strong>{group.path}</strong>
         {group.files.length > 1 ? (
