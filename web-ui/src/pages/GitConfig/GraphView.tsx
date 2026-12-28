@@ -2542,7 +2542,8 @@ const GraphView = ({
   onRepo: (repo: string) => void;
   mode: Mode;
 }) => {
-  const { data: projects } = useGetProjectsQuery();
+  const { data: projects, isFetching: projectsFetching } =
+    useGetProjectsQuery();
   const versioned = (projects?.projects ?? []).filter((p) => p.versioned);
   const project = repo === CONFIG_REPO ? undefined : repo;
   // A pick remounts RepoGraph (keyed by repository) and the picker inside it, so focus would fall
@@ -2565,7 +2566,20 @@ const GraphView = ({
           // A project a drawer opened before the list has it (still loading, or not versioned)
           // is listed too: a value with no option draws a blank picker.
           ...(project && !versioned.some((p) => p.name === project)
-            ? [{ label: project, value: project }]
+            ? [
+                {
+                  // Said only when an up-to-date list has it unversioned: a project the list does
+                  // not have (gone, or newer than the list) and a list being reread get no label.
+                  label:
+                    !projectsFetching &&
+                    projects?.projects.some(
+                      (p) => p.name === project && !p.versioned,
+                    )
+                      ? `${project} (not versioned)`
+                      : project,
+                  value: project,
+                },
+              ]
             : []),
         ]}
         onChange={(e: unknown) => {

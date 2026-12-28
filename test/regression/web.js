@@ -4100,6 +4100,49 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
         `${JSON.stringify(p || {}).slice(0, 200)} ${await toastText()}`);
     });
 
+    // A project that stops being versioned while History shows it was still offered as one.
+    await check('History › a project that stops being versioned while picked is shown in the picker as not versioned; one that no longer exists is shown by its name alone', async () => {
+      const picker = () => pg.getByRole('combobox', { name: 'Repository', exact: true });
+      const pickerText = async () => (await picker().innerText().catch(() => '')).trim();
+      // Fetch reloads the projects list: what the reread said of the project ('versioned',
+      // 'unversioned', 'absent'), or null when none came.
+      const reload = async () => {
+        const listed = pg.waitForResponse((r) => /\/data\/git-config\/projects$/.test(r.url()) && r.request().method() === 'GET', { timeout: 30000 })
+          .then(async (r) => { const p = ((await r.json()).projects || []).find((x) => x.name === PADD); return p ? (p.versioned ? 'versioned' : 'unversioned') : 'absent'; },
+            () => null);
+        await button('Fetch', toolbar()).click();
+        const said = await listed;
+        await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+        return said;
+      };
+      const ASIDE = `${DATA}/web-aside-${RUN}`;
+      const GIT_ASIDE = `${DATA}/projects/${PADD}/.git-aside-${RUN}`;
+      const o = {};
+      try {
+        await graph(PADD);
+        o.before = await pickerText();
+        asGw(`mv ${DATA}/projects/${PADD}/.git ${GIT_ASIDE}`);
+        o.reloaded = await reload();
+        o.after = await pickerText();
+        asGw(`mv ${GIT_ASIDE} ${DATA}/projects/${PADD}/.git`);
+        // Picked again, versioned, then gone from the gateway altogether: not "not versioned",
+        // just its name.
+        await graph(PADD);
+        o.before2 = await pickerText();
+        asGw(`mv ${DATA}/projects/${PADD} ${ASIDE}`);
+        await plat('POST', '/scan/projects');
+        o.gone = !!(await until(async () => !(await project(PADD)), 30000, 1000));
+        o.reloadedGone = await reload();
+        o.goneShows = await pickerText();
+      } finally {
+        asGw(`if [ -d ${ASIDE} ]; then mv ${ASIDE} ${DATA}/projects/${PADD}; fi; if [ -d ${GIT_ASIDE} ]; then mv ${GIT_ASIDE} ${DATA}/projects/${PADD}/.git; fi`);
+        await plat('POST', '/scan/projects');
+      }
+      o.back = !!(await until(async () => { const x = await project(PADD); return x && x.versioned; }, 30000, 1000));
+      return pass(o.before === PADD && o.reloaded === 'unversioned' && o.after === `${PADD} (not versioned)`
+        && o.before2 === PADD && o.gone && o.reloadedGone === 'absent' && o.goneShows === PADD && o.back, `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
     // ── Credentials tab, continued ──
     await check('Credentials › Check asks the remote with the stored token', async () => {
       const before = ((await creds()).find((x) => x.id === id.writer && x.type === 'HTTPS').check || {}).checkedAt || 0;
