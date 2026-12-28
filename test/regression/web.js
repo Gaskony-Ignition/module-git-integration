@@ -4292,25 +4292,32 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
         // While the list is read again (Stash reloads it; Fetch is off with no remote listed), the
         // label once went bare until the reply came: it keeps what the last list said.
         const STF = `web-padd-st-${RUN}.txt`;
+        const stashBefore = refAt(`projects/${PADD}`, 'refs/stash');
         asGw(`echo s > ${DATA}/projects/${PADD}/${STF}`);
-        await panelRow(STF).waitFor({ timeout: 40000 });
-        const isList = (u) => u.pathname.endsWith('/data/git-config/projects');
-        const heldList = [];
-        const holdList = (r) => (r.request().method() === 'GET' ? heldList.push(r) : r.continue());
-        await pg.route(isList, holdList);
         try {
-          await button('Stash…', pg.locator('.gitcfg-graph-search')).click();
-          await confirm('Stash');
-          o.listHeld = !!(await until(async () => heldList.length > 0, 15000, 100));
-          await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-          o.during = await pickerText();
+          await panelRow(STF).waitFor({ timeout: 40000 });
+          const isList = (u) => u.pathname.endsWith('/data/git-config/projects');
+          const heldList = [];
+          const holdList = (r) => (r.request().method() === 'GET' ? heldList.push(r) : r.continue());
+          await pg.route(isList, holdList);
+          try {
+            await button('Stash…', pg.locator('.gitcfg-graph-search')).click();
+            await confirm('Stash');
+            o.listHeld = !!(await until(async () => heldList.length > 0, 15000, 100));
+            await pg.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+            o.during = await pickerText();
+          } finally {
+            await pg.unroute(isList, holdList).catch(() => {});
+            for (const r of heldList) await r.continue().catch(() => {});
+          }
+          // This check's own stash: a new top entry, holding the file written above.
+          const top = await until(async () => { const s = refAt(`projects/${PADD}`, 'refs/stash'); return s && s !== stashBefore ? s : null; }, 15000, 500);
+          o.stashed = !!top && cgit(`projects/${PADD}`, `show --name-only --format= ${top}^3`).split('\n').includes(STF);
         } finally {
-          await pg.unroute(isList, holdList).catch(() => {});
-          for (const r of heldList) await r.continue().catch(() => {});
+          const s = refAt(`projects/${PADD}`, 'refs/stash');
+          if (s && s !== stashBefore) cgit(`projects/${PADD}`, 'stash drop -q');
+          asGw(`rm -f ${DATA}/projects/${PADD}/${STF}`);
         }
-        o.stashed = cgit(`projects/${PADD}`, 'stash list') !== '';
-        if (o.stashed) cgit(`projects/${PADD}`, 'stash drop -q');
-        asGw(`rm -f ${DATA}/projects/${PADD}/${STF}`);
         // Picked again, versioned, then gone from the gateway altogether: not "not versioned",
         // just its name.
         await graph(PADD);
