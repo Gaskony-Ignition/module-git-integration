@@ -104,11 +104,11 @@ public final class BranchSwitch {
         }
 
         if (exists) {
-            git.checkout().setName(local).call();
+            GitManager.inTree(git, () -> git.checkout().setName(local).call());
             return new Result(null, "Switched to '" + local + "'.", List.of(), local, false);
         }
-        git.checkout().setCreateBranch(true).setName(local)
-                .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK).setStartPoint(target).call();
+        GitManager.inTree(git, () -> git.checkout().setCreateBranch(true).setName(local)
+                .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK).setStartPoint(target).call());
         return new Result(null, "Switched to '" + local + "' (new, tracking " + target + ").", List.of(),
                 local, true);
     }

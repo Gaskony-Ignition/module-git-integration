@@ -62,4 +62,24 @@ class SyncMergeTest {
         assertThat(git.getRepository().readMergeHeads()).isNull();
         assertThat(git.status().call().getConflicting()).isEmpty();
     }
+
+    /** A delivery's merge writes files before it moves HEAD: a list read must not land between. */
+    @Test
+    void theMergeWaitsForTheTreeLock() throws Exception {
+        git = Git.init().setDirectory(dir.toFile()).call();
+        write("views/V/view.json", "{\"v\":1}");
+        RevCommit base = commit("init");
+        write("views/N/view.json", "{\"n\":1}");
+        RevCommit theirs = commit("theirs");
+        git.reset().setMode(ResetCommand.ResetType.HARD).setRef(base.getName()).call();
+
+        com.operametrix.ignition.git.managers.LockProbe.Outcome<MergeResult> o =
+                com.operametrix.ignition.git.managers.LockProbe.run(
+                        com.operametrix.ignition.git.managers.GitManager.treeLockFor(dir),
+                        () -> SyncScheduler.mergeOrUndo(git, theirs, "Merge"));
+
+        assertThat(o.blocked()).isTrue();
+        assertThat(o.value().getMergeStatus().isSuccessful()).isTrue();
+        assertThat(git.getRepository().resolve("HEAD")).isEqualTo(theirs.getId());
+    }
 }

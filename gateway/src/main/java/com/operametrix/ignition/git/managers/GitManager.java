@@ -133,6 +133,23 @@ public class GitManager {
     private static final java.util.concurrent.ConcurrentHashMap<Path, Object> TREE_LOCKS =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Local git work on the working tree, index or HEAD: never a fetch, pull or push. */
+    @FunctionalInterface
+    public interface TreeStep<T> {
+        T run() throws Exception;
+    }
+
+    /**
+     * Runs a merge, checkout or reset under {@link #treeLockFor} the repository's work tree. Such a
+     * step writes files and the index before it moves HEAD, and a list read in between listed the
+     * files coming in as uncommitted changes. Callers already hold the writers' lock, if any.
+     */
+    public static <T> T inTree(Git git, TreeStep<T> step) throws Exception {
+        synchronized (treeLockFor(git.getRepository().getWorkTree().toPath())) {
+            return step.run();
+        }
+    }
+
     /** One lock per Separate repository, so two Designers on one project take turns. */
     private static final java.util.concurrent.ConcurrentHashMap<Path, Object> REPO_LOCKS =
             new java.util.concurrent.ConcurrentHashMap<>();

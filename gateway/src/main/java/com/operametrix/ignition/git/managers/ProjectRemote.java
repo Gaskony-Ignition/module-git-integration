@@ -193,9 +193,9 @@ public final class ProjectRemote {
                 ProjectScope.restoreReformatted(git, tip);
                 boolean ffOnly = GitPolicyRecord.get().fastForwardOnly();
                 Set<String> untracked = new HashSet<>(git.status().call().getUntracked());
-                MergeResult merge = git.merge().include(tip)
+                MergeResult merge = GitManager.inTree(git, () -> git.merge().include(tip)
                         .setFastForward(ffOnly ? MergeCommand.FastForwardMode.FF_ONLY : MergeCommand.FastForwardMode.FF)
-                        .setMessage(PolicyGate.trailer("Merge " + t.remote() + "/" + upstream)).call();
+                        .setMessage(PolicyGate.trailer("Merge " + t.remote() + "/" + upstream)).call());
                 MergeResult.MergeStatus st = merge.getMergeStatus();
                 if (ffOnly && st == MergeResult.MergeStatus.ABORTED) {
                     throw new Refusal("Not pulled: Pull only fast-forwards (Git policy), and " + branch + " has commits "

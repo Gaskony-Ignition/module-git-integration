@@ -1470,9 +1470,9 @@ public class DataDirGitManager {
                     ConfigAutoCommitter.hold(30_000);
                     try {
                         Set<String> untracked = new HashSet<>(status.getUntracked());
-                        var merge = git.merge().include(tip)
+                        var merge = GitManager.inTree(git, () -> git.merge().include(tip)
                                 .setFastForward(org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF)
-                                .setMessage(PolicyGate.trailer("Merge " + ORIGIN + "/" + src + " into " + current)).call();
+                                .setMessage(PolicyGate.trailer("Merge " + ORIGIN + "/" + src + " into " + current)).call());
                         if (merge.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {
                             List<String> conflicts = new ArrayList<>(merge.getConflicts().keySet());
                             ProjectScope.abortMerge(git, tip, untracked);
@@ -1685,13 +1685,17 @@ public class DataDirGitManager {
                 keep.setNewObjectId(repo.resolve("HEAD"));
                 keep.setForceUpdate(true);
                 keep.update();
-                git.reset().setMode(ResetCommand.ResetType.SOFT).setRef(tip.name()).call();
-                git.add().addFilepattern(".").call();
-                git.add().setUpdate(true).addFilepattern(".").call();
                 String who = user != null ? user : gatewayAuthor();
-                String commit = git.commit()
-                        .setMessage(PolicyGate.trailer("This gateway's config on top of " + ORIGIN + "/" + branch))
-                        .setAuthor(who, "").setCommitter(gatewayAuthor(), "").call().getName();
+                // HEAD moves to the remote tip before the commit puts this gateway's config back on
+                // top: one step for a list read, which in between saw the difference as uncommitted.
+                String commit = GitManager.inTree(git, () -> {
+                    git.reset().setMode(ResetCommand.ResetType.SOFT).setRef(tip.name()).call();
+                    git.add().addFilepattern(".").call();
+                    git.add().setUpdate(true).addFilepattern(".").call();
+                    return git.commit()
+                            .setMessage(PolicyGate.trailer("This gateway's config on top of " + ORIGIN + "/" + branch))
+                            .setAuthor(who, "").setCommitter(gatewayAuthor(), "").call().getName();
+                });
                 org.eclipse.jgit.lib.StoredConfig cfg = repo.getConfig();
                 cfg.setString("branch", repo.getBranch(), "remote", ORIGIN);
                 cfg.setString("branch", repo.getBranch(), "merge", "refs/heads/" + branch);
@@ -1899,24 +1903,27 @@ public class DataDirGitManager {
                     }
 
                     // Point the branch (and HEAD) at the remote tip, then bring the working tree to it.
-                    git.branchCreate().setName(branch).setStartPoint(remoteId.name()).setForce(true).call();
-                    repo.updateRef(Constants.HEAD).link("refs/heads/" + branch);
-                    if (fresh) {
-                        // Fresh repo laid over a restored working tree: config/ exists but is untracked,
-                        // so a hard reset would hit checkout conflicts. Stage the remote tree (MIXED)
-                        // then overwrite the tracked files via a path-checkout. clean() runs WITHOUT
-                        // setCleanDirectories(true): a directory clean deletes untracked dirs wholesale,
-                        // taking gitignored runtime data nested inside them with it (e.g. the tag value
-                        // store config/ignition/tags/valueStore.idb) — JGit does not spare it.
-                        git.reset().setMode(ResetCommand.ResetType.MIXED).setRef(remoteId.name()).call();
-                        git.checkout().setStartPoint(remoteId.name()).setAllPaths(true).call();
-                        git.clean().call();
-                    } else {
-                        // Existing repo (fast-forward): a hard reset moves tracked files (add/modify/
-                        // delete) to the remote tip and leaves untracked/ignored runtime data — the tag
-                        // value store, db, keystore — untouched. No clean needed.
-                        git.reset().setMode(ResetCommand.ResetType.HARD).setRef(remoteId.name()).call();
-                    }
+                    GitManager.inTree(git, () -> {
+                        git.branchCreate().setName(branch).setStartPoint(remoteId.name()).setForce(true).call();
+                        repo.updateRef(Constants.HEAD).link("refs/heads/" + branch);
+                        if (fresh) {
+                            // Fresh repo laid over a restored working tree: config/ exists but is untracked,
+                            // so a hard reset would hit checkout conflicts. Stage the remote tree (MIXED)
+                            // then overwrite the tracked files via a path-checkout. clean() runs WITHOUT
+                            // setCleanDirectories(true): a directory clean deletes untracked dirs wholesale,
+                            // taking gitignored runtime data nested inside them with it (e.g. the tag value
+                            // store config/ignition/tags/valueStore.idb) — JGit does not spare it.
+                            git.reset().setMode(ResetCommand.ResetType.MIXED).setRef(remoteId.name()).call();
+                            git.checkout().setStartPoint(remoteId.name()).setAllPaths(true).call();
+                            git.clean().call();
+                        } else {
+                            // Existing repo (fast-forward): a hard reset moves tracked files (add/modify/
+                            // delete) to the remote tip and leaves untracked/ignored runtime data — the tag
+                            // value store, db, keystore — untouched. No clean needed.
+                            git.reset().setMode(ResetCommand.ResetType.HARD).setRef(remoteId.name()).call();
+                        }
+                        return null;
+                    });
 
                     applyConfigToRunningGateway();
                     if (GitManager.combined()) {
@@ -2216,10 +2223,12 @@ public class DataDirGitManager {
                     // Hold the auto-committer first: it must not commit the rescan's own events, or
                     // a local commit lands on top of the tip just applied.
                     ConfigAutoCommitter.hold(30_000);
-                    git.branchCreate().setName(localName).setStartPoint(tip.name()).setForce(true).call();
-                    repo.updateRef(Constants.HEAD).link("refs/heads/" + localName);
-                    ProjectScope.setUpstream(repo, ORIGIN, branch);
-                    git.reset().setMode(ResetCommand.ResetType.HARD).setRef(tip.name()).call();
+                    GitManager.inTree(git, () -> {
+                        git.branchCreate().setName(localName).setStartPoint(tip.name()).setForce(true).call();
+                        repo.updateRef(Constants.HEAD).link("refs/heads/" + localName);
+                        ProjectScope.setUpstream(repo, ORIGIN, branch);
+                        return git.reset().setMode(ResetCommand.ResetType.HARD).setRef(tip.name()).call();
+                    });
                     // Combined: a project that exists only on this gateway is not the branch's to
                     // delete; it stays, and the Logs tab says so.
                     List<String> kept = ProjectScope.removeUntracked(repo, GitManager.combined());
@@ -2461,9 +2470,9 @@ public class DataDirGitManager {
                     if (delivery && !branch.equals(repo.getBranch())) {
                         switchedFrom = repo.getBranch();
                         boolean exists = repo.findRef("refs/heads/" + branch) != null;
-                        git.checkout().setName(branch).setCreateBranch(!exists)
+                        GitManager.inTree(git, () -> git.checkout().setName(branch).setCreateBranch(!exists)
                                 .setUpstreamMode(org.eclipse.jgit.api.CreateBranchCommand.SetupUpstreamMode.TRACK)
-                                .setStartPoint(exists ? null : ORIGIN + "/" + branch).call();
+                                .setStartPoint(exists ? null : ORIGIN + "/" + branch).call());
                     }
                     ObjectId local = repo.resolve(Constants.HEAD);
                     if (!tip.equals(local)) {
@@ -2489,7 +2498,8 @@ public class DataDirGitManager {
                             }
                         }
                         Set<String> untracked = new HashSet<>(git.status().call().getUntracked());
-                        var merge = git.merge().include(tip).setMessage(PolicyGate.trailer("Merge " + ORIGIN + "/" + branch)).call();
+                        var merge = GitManager.inTree(git, () -> git.merge().include(tip)
+                                .setMessage(PolicyGate.trailer("Merge " + ORIGIN + "/" + branch)).call());
                         if (!merge.getMergeStatus().isSuccessful()) {
                             // A merge that failed outright wrote nothing; only a conflict left files to undo.
                             if (merge.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {

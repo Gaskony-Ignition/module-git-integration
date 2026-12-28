@@ -359,10 +359,10 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                     // when the policy says so or the host protects the branch.
                     boolean ffOnly = com.operametrix.ignition.git.records.GitPolicyRecord.get().fastForwardOnly()
                             || com.operametrix.ignition.git.managers.BranchProtection.isProtected(target);
-                    MergeResult merge = git.merge().include(tip)
+                    MergeResult merge = GitManager.inTree(git, () -> git.merge().include(tip)
                             .setFastForward(ffOnly ? org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF_ONLY
                                     : org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF)
-                            .setMessage(PolicyGate.trailer("Merge " + remoteName + "/" + target)).call();
+                            .setMessage(PolicyGate.trailer("Merge " + remoteName + "/" + target)).call());
                     if (ffOnly && merge.getMergeStatus() == MergeResult.MergeStatus.ABORTED) {
                         throw new RuntimeException("Not pulled: Pull only fast-forwards here (Git policy, or '" + target
                                 + "' is protected), and this repository has commits " + remoteName + "/" + target
@@ -1804,19 +1804,21 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     private void setupGitFromRemoteRepo(String projectName, String remoteName, String defaultBranch,
                                         Git git) throws Exception {
         try {
-            CheckoutCommand checkout = git.checkout()
-                    .setName(defaultBranch)
-                    .setCreateBranch(true)
-                    .setForced(true)
-                    .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK)
-                    .setStartPoint(remoteName + "/" + defaultBranch);
-            checkout.call();
+            GitManager.inTree(git, () -> {
+                CheckoutCommand checkout = git.checkout()
+                        .setName(defaultBranch)
+                        .setCreateBranch(true)
+                        .setForced(true)
+                        .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK)
+                        .setStartPoint(remoteName + "/" + defaultBranch);
+                checkout.call();
 
-            // Without cleanDirectories this is `git clean -f`, which leaves a whole
-            // untracked folder alone: a view the remote deleted survived a clone
-            // and showed as Added on the pulling gateway.
-            git.clean().setForce(true).setCleanDirectories(true).call();
-            git.reset().setMode(ResetCommand.ResetType.HARD).call();
+                // Without cleanDirectories this is `git clean -f`, which leaves a whole
+                // untracked folder alone: a view the remote deleted survived a clone
+                // and showed as Added on the pulling gateway.
+                git.clean().setForce(true).setCleanDirectories(true).call();
+                return git.reset().setMode(ResetCommand.ResetType.HARD).call();
+            });
 
             GitProjectManager.importProject(projectName);
 

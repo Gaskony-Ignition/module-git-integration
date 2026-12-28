@@ -167,7 +167,7 @@ public final class PageReset {
             changed.addAll(ProjectScope.changedBetween(r, before, target));
             changed.addAll(dirty);
         }
-        git.reset().setMode(mode.type()).setRef(target.name()).call();
+        GitManager.inTree(git, () -> git.reset().setMode(mode.type()).setRef(target.name()).call());
         prune(r, System.currentTimeMillis());
         return new Result(before, r.resolve(Constants.HEAD), backup, new ArrayList<>(changed));
     }

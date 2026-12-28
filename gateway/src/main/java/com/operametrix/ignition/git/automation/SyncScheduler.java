@@ -185,12 +185,14 @@ public final class SyncScheduler {
      * an edit a Designer saved since the clean-tree check. A merge that failed outright wrote nothing.
      */
     static MergeResult mergeOrUndo(Git git, ObjectId tracked, String message) throws Exception {
-        Set<String> untracked = new java.util.HashSet<>(git.status().call().getUntracked());
-        MergeResult merge = git.merge().include(tracked).setMessage(message).call();
-        if (merge.getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {
-            ProjectScope.abortMerge(git, tracked, untracked);
-        }
-        return merge;
+        return GitManager.inTree(git, () -> {
+            Set<String> untracked = new java.util.HashSet<>(git.status().call().getUntracked());
+            MergeResult merge = git.merge().include(tracked).setMessage(message).call();
+            if (merge.getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {
+                ProjectScope.abortMerge(git, tracked, untracked);
+            }
+            return merge;
+        });
     }
 
     /** The refusal (also logged) when the project has real uncommitted changes, else null. */
@@ -407,12 +409,12 @@ public final class SyncScheduler {
     private static void checkout(Git git, Repository repo, String branch, String remoteName)
             throws Exception {
         boolean exists = repo.findRef("refs/heads/" + branch) != null;
-        git.checkout()
+        GitManager.inTree(git, () -> git.checkout()
                 .setName(branch)
                 .setCreateBranch(!exists)
                 .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK)
                 .setStartPoint(exists ? null : remoteName + "/" + branch)
-                .call();
+                .call());
     }
 
     /**
@@ -444,12 +446,14 @@ public final class SyncScheduler {
         }
         // Clean first so the checkout cannot trip over an edit, then move the branch itself —
         // reset, not merge, so a rollback lands and local commits never block it.
-        git.reset().setMode(ResetCommand.ResetType.HARD).call();
-        git.clean().setCleanDirectories(true).call();
-        if (switched) {
-            checkout(git, repo, branch, remoteName);
-        }
-        git.reset().setMode(ResetCommand.ResetType.HARD).setRef(tracked.getName()).call();
+        GitManager.inTree(git, () -> {
+            git.reset().setMode(ResetCommand.ResetType.HARD).call();
+            git.clean().setCleanDirectories(true).call();
+            if (switched) {
+                checkout(git, repo, branch, remoteName);
+            }
+            return git.reset().setMode(ResetCommand.ResetType.HARD).setRef(tracked.getName()).call();
+        });
 
         String propsNote = ProjectProps.settle(props, keptProps,
                 GitRunnerRecord.get().keepsProjectProperties(project), "branch", project, warning);

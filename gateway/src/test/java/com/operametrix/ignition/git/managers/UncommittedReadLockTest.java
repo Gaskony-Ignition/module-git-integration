@@ -1,6 +1,7 @@
 package com.operametrix.ignition.git.managers;
 
 import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.revwalk.RevCommit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -8,16 +9,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The commit panel's list read and a Designer branch switch take turns on the tree lock, so a read
- * never lands between the switch's stash, checkout and apply. The repository's writers' lock
- * ({@link GitManager#lockFor}), which some writers hold across network work, does not hold the read.
+ * The commit panel's list read and the local working-tree steps of a branch switch, a page reset
+ * and the like take turns on the tree lock, so a read never lands between a step writing files and
+ * moving HEAD. The writers' locks, which some writers hold across network work, do not hold the
+ * read: neither a Separate repository's nor the gateway repository's ({@code DataDirGitManager.lock}).
  */
 class UncommittedReadLockTest {
 
@@ -26,13 +25,16 @@ class UncommittedReadLockTest {
 
     Git git;
     RepoLocator.Repo repo;
+    RevCommit base;
 
     @BeforeEach
     void setUp() throws Exception {
         git = Git.init().setDirectory(tmp.toFile()).setInitialBranch("main").call();
+        Files.createDirectories(tmp.resolve("config"));
         Files.writeString(tmp.resolve("a.txt"), "a\n");
+        Files.writeString(tmp.resolve("config/c.txt"), "c\n");
         git.add().addFilepattern(".").call();
-        git.commit().setMessage("base").setAuthor("t", "t@example.com").setCommitter("t", "t@example.com").call();
+        base = git.commit().setMessage("base").setAuthor("t", "t@example.com").setCommitter("t", "t@example.com").call();
         git.branchCreate().setName("other").call();
         repo = new RepoLocator.Repo(tmp, "");
     }
@@ -42,83 +44,69 @@ class UncommittedReadLockTest {
         git.close();
     }
 
-    /** Runs {@code work} on another thread while this test holds {@code lock}; it must wait for it. */
-    private <T> T waitsFor(Object lock, java.util.concurrent.Callable<T> work) throws Exception {
-        CountDownLatch held = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        Thread holder = new Thread(() -> {
-            synchronized (lock) {
-                held.countDown();
-                try {
-                    release.await(10, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        });
-        holder.start();
-        assertThat(held.await(5, TimeUnit.SECONDS)).isTrue();
-        CompletableFuture<T> f = CompletableFuture.supplyAsync(() -> {
-            try {
-                return work.call();
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        });
-        Thread.sleep(300);
-        boolean waited = !f.isDone();
-        release.countDown();
-        holder.join(5000);
-        T out = f.get(10, TimeUnit.SECONDS);
-        assertThat(waited).as("ran while the lock was held").isTrue();
-        return out;
+    private Object tree() {
+        return GitManager.treeLockFor(tmp);
     }
 
     @Test
     void theListReadWaitsForTheTreeLock() throws Exception {
         Files.writeString(tmp.resolve("b.txt"), "b\n");
-        PageCommit.Listing l = waitsFor(GitManager.treeLockFor(tmp), () -> PageCommit.uncommitted(repo));
-        assertThat(l.changes()).extracting(PageCommit.Change::path).containsExactly("b.txt");
-        assertThat(l.head()).isNotNull();
+        LockProbe.Outcome<PageCommit.Listing> o = LockProbe.run(tree(), () -> PageCommit.uncommitted(repo));
+        assertThat(o.blocked()).as("waited for the tree lock").isTrue();
+        assertThat(o.value().changes()).extracting(PageCommit.Change::path).containsExactly("b.txt");
+        assertThat(o.value().head()).isNotNull();
     }
 
     @Test
-    void aBranchSwitchWaitsForTheTreeLock() throws Exception {
-        boolean switched = waitsFor(GitManager.treeLockFor(tmp), () -> GitManager.checkoutBranch(tmp, "other"));
-        assertThat(switched).isTrue();
+    void theListReadDoesNotWaitForASeparateRepositorysWritersLock() throws Exception {
+        Files.writeString(tmp.resolve("b.txt"), "b\n");
+        assertThat(repo.scoped()).isFalse();
+        LockProbe.Outcome<PageCommit.Listing> o = LockProbe.run(GitManager.lockFor(repo),
+                () -> PageCommit.uncommitted(repo));
+        assertThat(o.blocked()).isFalse();
+        assertThat(o.finishedWhileHeld()).isTrue();
+        assertThat(o.value().changes()).extracting(PageCommit.Change::path).containsExactly("b.txt");
+    }
+
+    @Test
+    void theListReadDoesNotWaitForTheGatewayRepositorysLock() throws Exception {
+        Files.writeString(tmp.resolve("config/d.txt"), "d\n");
+        RepoLocator.Repo scoped = new RepoLocator.Repo(tmp, "config/");
+        assertThat(scoped.scoped()).isTrue();
+        assertThat(GitManager.lockFor(scoped)).isSameAs(DataDirGitManager.lock());
+        LockProbe.Outcome<PageCommit.Listing> o = LockProbe.run(DataDirGitManager.lock(),
+                () -> PageCommit.uncommitted(scoped));
+        assertThat(o.blocked()).isFalse();
+        assertThat(o.finishedWhileHeld()).isTrue();
+        assertThat(o.value().changes()).extracting(PageCommit.Change::path).containsExactly("d.txt");
+    }
+
+    @Test
+    void aDesignerBranchSwitchWaitsForTheTreeLock() throws Exception {
+        LockProbe.Outcome<Boolean> o = LockProbe.run(tree(), () -> GitManager.checkoutBranch(tmp, "other"));
+        assertThat(o.blocked()).isTrue();
+        assertThat(o.value()).isTrue();
         assertThat(git.getRepository().getBranch()).isEqualTo("other");
     }
 
     @Test
-    void theListReadDoesNotWaitForTheWritersLock() throws Exception {
-        Files.writeString(tmp.resolve("b.txt"), "b\n");
-        Object writers = GitManager.lockFor(repo);
-        CountDownLatch held = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        Thread holder = new Thread(() -> {
-            synchronized (writers) {
-                held.countDown();
-                try {
-                    release.await(10, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        });
-        holder.start();
-        try {
-            assertThat(held.await(5, TimeUnit.SECONDS)).isTrue();
-            PageCommit.Listing l = CompletableFuture.supplyAsync(() -> {
-                try {
-                    return PageCommit.uncommitted(repo);
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            }).get(5, TimeUnit.SECONDS);
-            assertThat(l.changes()).extracting(PageCommit.Change::path).containsExactly("b.txt");
-        } finally {
-            release.countDown();
-            holder.join(5000);
-        }
+    void thePagesBranchSwitchWaitsForTheTreeLock() throws Exception {
+        LockProbe.Outcome<BranchSwitch.Result> o = LockProbe.run(tree(),
+                () -> BranchSwitch.switchTo(git, "other", null, "", false, BranchSwitchTest.DIRTY, null));
+        assertThat(o.blocked()).isTrue();
+        assertThat(o.value().ok()).isTrue();
+        assertThat(git.getRepository().getBranch()).isEqualTo("other");
+    }
+
+    @Test
+    void aPageResetWaitsForTheTreeLock() throws Exception {
+        Files.writeString(tmp.resolve("a.txt"), "a2\n");
+        git.add().addFilepattern(".").call();
+        git.commit().setMessage("second").setAuthor("t", "t@example.com").setCommitter("t", "t@example.com").call();
+        LockProbe.Outcome<PageReset.Result> o = LockProbe.run(tree(),
+                () -> PageReset.reset(git, repo, false, base.name(), PageReset.Mode.HARD, "t"));
+        assertThat(o.blocked()).isTrue();
+        assertThat(git.getRepository().resolve("HEAD")).isEqualTo(base.getId());
+        assertThat(Files.readString(tmp.resolve("a.txt"))).isEqualTo("a\n");
     }
 }
