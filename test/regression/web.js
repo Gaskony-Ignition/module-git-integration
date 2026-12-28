@@ -2852,6 +2852,32 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(o.sent.length === 2 && o.sent[0] >= 400 && o.sent[1] === 200 && o.asked === 2, JSON.stringify(o));
     });
 
+    // A refusal for another reason (a permission, the Git policy) keeps its token: asking again
+    // gets the same one, and the operation must not be sent a second time.
+    await check('Changes › toolbar Fetch refused with 403 while the CSRF token stays the same is sent once', async () => {
+      const csrf = '**/data/git-config/csrf';
+      const op = '**/data/git-config/config-fetch';
+      const o = { sent: 0, asked: 0 };
+      try {
+        await open();
+        await pg.route(csrf, (r) => { o.asked++; return r.continue(); });
+        await pg.route(op, (r) => {
+          if (r.request().method() !== 'POST') { return r.continue(); }
+          o.sent++;
+          return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'refused by the test' }) });
+        });
+        await button('Fetch', toolbar()).click();
+        // The refusal asks for the token again; a second send would follow straight after that.
+        await until(async () => (o.asked >= 2 || null), 60000, 250);
+        await sleep(5000);
+      } finally {
+        await pg.unroute(op).catch(() => {});
+        await pg.unroute(csrf).catch(() => {});
+        await pg.goto('about:blank');
+      }
+      return pass(o.sent === 1 && o.asked === 2, JSON.stringify(o));
+    });
+
     // An operation first asks the gateway for its CSRF token; one that never answered held the
     // operation open for good, and with it the commit panel's check for ticked files that left.
     await check('Changes › toolbar Fetch with the CSRF token request never answering gives up on it within the minute and sends the operation', async () => {

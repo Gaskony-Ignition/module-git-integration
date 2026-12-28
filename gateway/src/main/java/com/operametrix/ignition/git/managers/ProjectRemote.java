@@ -192,23 +192,33 @@ public final class ProjectRemote {
                 }
                 ProjectScope.restoreReformatted(git, tip);
                 boolean ffOnly = GitPolicyRecord.get().fastForwardOnly();
-                Set<String> untracked = new HashSet<>(git.status().call().getUntracked());
-                MergeResult merge = GitManager.inTree(git, () -> git.merge().include(tip)
-                        .setFastForward(ffOnly ? MergeCommand.FastForwardMode.FF_ONLY : MergeCommand.FastForwardMode.FF)
-                        .setMessage(PolicyGate.trailer("Merge " + t.remote() + "/" + upstream)).call());
+                List<String> files = new ArrayList<>();
+                // The conflict list and the undo happen under the same tree lock as the merge, so a list
+                // read never sees the conflicted files of a merge that is then undone.
+                MergeResult merge = GitManager.inTree(git, () -> {
+                    Set<String> untracked = new HashSet<>(git.status().call().getUntracked());
+                    MergeResult m = git.merge().include(tip)
+                            .setFastForward(ffOnly ? MergeCommand.FastForwardMode.FF_ONLY : MergeCommand.FastForwardMode.FF)
+                            .setMessage(PolicyGate.trailer("Merge " + t.remote() + "/" + upstream)).call();
+                    if (m.getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {
+                        files.addAll(git.status().call().getConflicting());
+                        if (!keepConflicts) {
+                            ProjectScope.abortMerge(git, tip, untracked);
+                        }
+                    }
+                    return m;
+                });
                 MergeResult.MergeStatus st = merge.getMergeStatus();
                 if (ffOnly && st == MergeResult.MergeStatus.ABORTED) {
                     throw new Refusal("Not pulled: Pull only fast-forwards (Git policy), and " + branch + " has commits "
                             + t.remote() + "/" + upstream + " does not. Push them first.");
                 }
                 if (st == MergeResult.MergeStatus.CONFLICTING) {
-                    List<String> files = new ArrayList<>(git.status().call().getConflicting());
                     files.sort(null);
                     if (keepConflicts) {
                         return new Pulled(false, branch, before.getName(), "The merge of " + t.remote() + "/" + upstream
                                 + " stopped on " + files.size() + " conflict(s); resolve them on the Changes tab.", files);
                     }
-                    ProjectScope.abortMerge(git, tip, untracked);
                     throw new Refusal("Not pulled: the merge conflicts in " + String.join(", ", files)
                             + ". Nothing was changed.", files);
                 }

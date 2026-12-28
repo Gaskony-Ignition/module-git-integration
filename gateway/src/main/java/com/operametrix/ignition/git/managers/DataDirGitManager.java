@@ -1470,12 +1470,19 @@ public class DataDirGitManager {
                     ConfigAutoCommitter.hold(30_000);
                     try {
                         Set<String> untracked = new HashSet<>(status.getUntracked());
-                        var merge = GitManager.inTree(git, () -> git.merge().include(tip)
-                                .setFastForward(org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF)
-                                .setMessage(PolicyGate.trailer("Merge " + ORIGIN + "/" + src + " into " + current)).call());
+                        // Undone under the same tree lock as the merge: a list read never sees its conflicts.
+                        var merge = GitManager.inTree(git, () -> {
+                            var m = git.merge().include(tip)
+                                    .setFastForward(org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF)
+                                    .setMessage(PolicyGate.trailer("Merge " + ORIGIN + "/" + src + " into " + current))
+                                    .call();
+                            if (m.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {
+                                ProjectScope.abortMerge(git, tip, untracked);
+                            }
+                            return m;
+                        });
                         if (merge.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {
                             List<String> conflicts = new ArrayList<>(merge.getConflicts().keySet());
-                            ProjectScope.abortMerge(git, tip, untracked);
                             java.util.Collections.sort(conflicts);
                             return new UpdateResult("conflict", "", conflicts, "Merging " + label
                                     + " conflicts in " + conflicts.size() + " file(s); nothing was changed."
@@ -2497,20 +2504,30 @@ public class DataDirGitManager {
                                         + " makes this branch the same as the remote, discarding them.");
                             }
                         }
-                        Set<String> untracked = new HashSet<>(git.status().call().getUntracked());
-                        var merge = GitManager.inTree(git, () -> git.merge().include(tip)
-                                .setMessage(PolicyGate.trailer("Merge " + ORIGIN + "/" + branch)).call());
-                        if (!merge.getMergeStatus().isSuccessful()) {
+                        List<String> conflicts = new ArrayList<>();
+                        boolean keepOpen = keepConflicts && !delivery;
+                        // The conflict list and the undo happen under the same tree lock as the merge, so a
+                        // list read never sees the conflicted files of a merge that is then undone.
+                        var merge = GitManager.inTree(git, () -> {
+                            Set<String> untracked = new HashSet<>(git.status().call().getUntracked());
+                            var m = git.merge().include(tip)
+                                    .setMessage(PolicyGate.trailer("Merge " + ORIGIN + "/" + branch)).call();
                             // A merge that failed outright wrote nothing; only a conflict left files to undo.
+                            if (m.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {
+                                conflicts.addAll(new java.util.TreeSet<>(git.status().call().getConflicting()));
+                                if (!keepOpen) {
+                                    ProjectScope.abortMerge(git, tip, untracked);
+                                }
+                            }
+                            return m;
+                        });
+                        if (!merge.getMergeStatus().isSuccessful()) {
                             if (merge.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {
-                                List<String> conflicts = new ArrayList<>(new java.util.TreeSet<>(
-                                        git.status().call().getConflicting()));
-                                if (keepConflicts && !delivery) {
+                                if (keepOpen) {
                                     return new PullResult(false, "", conflicts, "The merge of " + ORIGIN + "/" + branch
                                             + " stopped on " + conflicts.size()
                                             + " conflict(s); resolve them on the Changes tab.", false, true);
                                 }
-                                ProjectScope.abortMerge(git, tip, untracked);
                                 if (switchedFrom == null) {
                                     throw new Refusal("Not pulled: the merge conflicts in " + String.join(", ", conflicts)
                                             + ". Nothing was changed.", conflicts);

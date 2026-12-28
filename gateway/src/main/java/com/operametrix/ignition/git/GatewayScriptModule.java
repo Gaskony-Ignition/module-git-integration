@@ -369,6 +369,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                                 + " does not. Push them first, or use Match remote on the Versioning page.");
                     }
                     if (merge.getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {
+                        // Left open for the Designer to resolve, so a list read rightly shows these files.
                         List<String> files = new ArrayList<>();
                         for (String f : git.status().call().getConflicting()) {
                             files.add(repo.toProjectPath(f));

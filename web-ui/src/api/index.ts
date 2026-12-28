@@ -65,8 +65,12 @@ const fetchWithToken: typeof fetchQuery = async (args, api, extra) => {
   if (status !== 401 && status !== 403) {
     return r;
   }
-  const sent = csrfToken;
-  csrfToken = null;
+  // The token this request carried, not the cache: another request's retry may already have
+  // replaced the cache while this one was out, and that newer token is kept and used.
+  const sent = r.meta?.request.headers.get("X-CSRF-Token") ?? null;
+  if (csrfToken === sent) {
+    csrfToken = null;
+  }
   const fresh = await getCsrfToken();
   return fresh && fresh !== sent ? fetchQuery(args, api, extra) : r;
 };
