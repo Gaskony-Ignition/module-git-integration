@@ -188,6 +188,9 @@ public class GitBaseAction {
         new SwingWorker<Void, Void>() {
             // Asked here, not on the EDT, like the pull itself.
             private boolean noRemote = false;
+            // A pull on a repository with no commit yet replaces the project's files with the
+            // remote's, kept first in a -link backup, which is named once the pull is done.
+            private String linkBackup;
 
             @Override
             protected Void doInBackground() throws Exception {
@@ -196,7 +199,9 @@ public class GitBaseAction {
                     return null;
                 }
                 progress.setStatus("Pulling from " + remoteName + "...");
+                List<String> before = linkBackupsQuietly(projectName);
                 rpc.pull(projectName, userName, remoteName, importTags, importTheme, importImages);
+                linkBackup = newLinkBackup(before, linkBackupsQuietly(projectName));
                 return null;
             }
 
@@ -218,6 +223,7 @@ public class GitBaseAction {
                     progress.setStatus("Syncing project to Designer...");
                     pullProjectFromGateway();
                     progress.complete();
+                    showLinkBackup(linkBackup);
                     if (leftBranch != null) {
                         SwingUtilities.invokeLater(() -> offerDeleteLeftBranch(leftBranch));
                     }
@@ -264,7 +270,6 @@ public class GitBaseAction {
         progress.setVisible(true);
     }
 
-    /** The gateway's note that a switch kept the branch's saved changes in the stash, unapplied. */
     /**
      * Whether an RPC failed because the gateway answered with a type this Designer's copy of the
      * module does not expect (a {@link ClassCastException} where the answer is read): the gateway
@@ -289,6 +294,7 @@ public class GitBaseAction {
                 title, JOptionPane.WARNING_MESSAGE);
     }
 
+    /** The gateway's note that a switch kept the branch's saved changes in the stash, unapplied. */
     private static void showStashNote(String note) {
         if (note != null && !note.isBlank()) {
             JOptionPane.showMessageDialog(context.getFrame(), wrap(note, 90), "Switch branch",

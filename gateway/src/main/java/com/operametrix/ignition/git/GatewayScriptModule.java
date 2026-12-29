@@ -1354,6 +1354,12 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     }
 
     @Override
+    protected List<String> linkBackupsImpl(String projectName) throws Exception {
+        projectName = project(projectName);
+        return ProjectLink.backups(GitManager.repoFor(projectName).root());
+    }
+
+    @Override
     protected String undoDiscardImpl(String projectName, String undoId) throws Exception {
         projectName = project(projectName);
         String who = caller(null);
@@ -1798,23 +1804,14 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
                                         Git git) throws Exception {
         try {
             // The writers' lock, as every tree step: a Designer pull or the sync timer on the same
-            // repository waits for the first checkout.
+            // repository waits for the first checkout. The project's files are replaced by the
+            // remote's, so they are kept first in a -link backup (ProjectLink).
             synchronized (GitManager.lockFor(GitManager.repoFor(projectName))) {
-                GitManager.inTree(git, () -> {
-                    CheckoutCommand checkout = git.checkout()
-                            .setName(defaultBranch)
-                            .setCreateBranch(true)
-                            .setForced(true)
-                            .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK)
-                            .setStartPoint(remoteName + "/" + defaultBranch);
-                    checkout.call();
-
-                    // Without cleanDirectories this is `git clean -f`, which leaves a whole
-                    // untracked folder alone: a view the remote deleted survived a clone
-                    // and showed as Added on the pulling gateway.
-                    git.clean().setForce(true).setCleanDirectories(true).call();
-                    return git.reset().setMode(ResetCommand.ResetType.HARD).call();
-                });
+                String backup = ProjectLink.checkoutOver(git, remoteName, defaultBranch);
+                if (backup != null) {
+                    logger.info("Project '" + projectName + "' now has " + remoteName + "/" + defaultBranch
+                            + "'s files; its own, as they were, are kept in " + backup + " for 7 days.");
+                }
             }
 
             GitProjectManager.importProject(projectName);

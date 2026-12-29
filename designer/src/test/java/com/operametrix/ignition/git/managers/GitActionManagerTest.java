@@ -106,6 +106,45 @@ class GitActionManagerTest {
         verify(commitPanel).setCommitMessage("");
     }
 
+    // ---------------------------------------------------------------- link to a remote
+
+    /** The wizard warns that a remote with commits replaces the project's files; Cancel links nothing. */
+    @Test
+    void linkToARemoteWarnsFirstAndCancelLinksNothing() throws Exception {
+        fx.confirm.set(javax.swing.JOptionPane.CANCEL_OPTION);
+        boolean[] linked = {false};
+        boolean[] cancelled = {false};
+        Edt.run(() -> GitActionManager.linkToRemote(PROJECT, USER, "https://git.example/r.git", 0, 7,
+                () -> linked[0] = true, () -> cancelled[0] = true));
+        Edt.flush();
+        verify(fx.rpc, never()).initializeProject(anyString(), anyString(), anyString(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
+        assertThat(cancelled[0]).isTrue();
+        assertThat(linked[0]).isFalse();
+        assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showConfirmDialog",
+                GitActionManager.LINK_WARNING));
+        assertThat(GitActionManager.LINK_WARNING).contains("this project's files are replaced by the remote's")
+                .contains("refs/gitcfg/backup/<time>-link, for 7 days");
+    }
+
+    /** Linked after the warning: the project is loaded and the -link backup the gateway made is named. */
+    @Test
+    void linkToARemoteNamesTheBackupTheProjectsFilesAreKeptIn() throws Exception {
+        fx.confirm.set(javax.swing.JOptionPane.OK_OPTION);
+        String ref = "refs/gitcfg/backup/20261229T060000Z-link";
+        doReturn(List.of(), List.of(ref)).when(fx.rpc).linkBackups(PROJECT);
+        boolean[] linked = {false};
+        Edt.run(() -> GitActionManager.linkToRemote(PROJECT, USER, "https://git.example/r.git", 0, 7,
+                () -> linked[0] = true, () -> { }));
+        Edt.await("the backup named", () -> !fx.dialogsSaying(ref).isEmpty());
+        verify(fx.rpc).initializeProject(PROJECT, "https://git.example/r.git", USER, 0, 7);
+        verify(fx.frame).updateProject();
+        verify(hook).reinitializeAfterSetup();
+        assertThat(linked[0]).isTrue();
+        assertThat(fx.dialogs.get(0).method()).isEqualTo("showConfirmDialog");
+        assertThat(fx.dialogsSaying(ref).get(0).message()).contains("Its own files, as they were, are kept in");
+    }
+
     // ---------------------------------------------------------------- discard
 
     @Test

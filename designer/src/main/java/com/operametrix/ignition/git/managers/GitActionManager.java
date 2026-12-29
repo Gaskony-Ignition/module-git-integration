@@ -619,6 +619,94 @@ public class GitActionManager {
         }
     }
 
+    /** Said before a link to a remote, which replaces the project's files when the remote has commits. */
+    static final String LINK_WARNING = "If this remote already has commits, this project's files are replaced by"
+            + " the remote's:\nevery resource the project has now, saved or not committed, is overwritten or"
+            + " removed.\nThey are kept first in a backup, refs/gitcfg/backup/<time>-link, for 7 days.\n\n"
+            + "Link the project to this remote?";
+
+    /**
+     * The wizard's link to a remote: warns first that the project's files are replaced when the
+     * remote has commits, then links off the EDT, loads the project from the gateway and names the
+     * {@code -link} backup the gateway kept them in. {@code onLinked} closes the wizard;
+     * {@code onCancelled} gives it back after a cancel or a failure.
+     */
+    static void linkToRemote(String projectName, String userName, String repoUri, long sshKeyId,
+                             long httpsCredentialId, Runnable onLinked, Runnable onCancelled) {
+        if (JOptionPane.showConfirmDialog(context.getFrame(), LINK_WARNING, "Link to a remote",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) {
+            onCancelled.run();
+            return;
+        }
+        InitProgressDialog progress = new InitProgressDialog(context.getFrame(), "Cloning Repository");
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                progress.setStatus("Connecting to remote and cloning repository...");
+                List<String> before = linkBackupsQuietly(projectName);
+                rpc.initializeProject(projectName, repoUri, userName, sshKeyId, httpsCredentialId);
+                return newLinkBackup(before, linkBackupsQuietly(projectName));
+            }
+
+            @Override
+            protected void done() {
+                String backup;
+                try {
+                    backup = get();
+                } catch (Exception e) {
+                    progress.complete();
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    logger.error("Error initializing repository", cause);
+                    ErrorUtil.showError("Failed to initialize repository: " + cause.getMessage(), cause);
+                    onCancelled.run();
+                    return;
+                }
+                progress.setStatus("Syncing project to Designer...");
+                pullProjectFromGateway();
+                progress.setStatus("Complete");
+                progress.complete();
+                onLinked.run();
+                if (DesignerHook.instance != null) {
+                    DesignerHook.instance.reinitializeAfterSetup();
+                }
+                showLinkBackup(backup);
+            }
+        }.execute();
+        progress.setVisible(true);
+    }
+
+    /** The project's -link backups, or none when the gateway cannot say (an older module, say). */
+    public static List<String> linkBackupsQuietly(String projectName) {
+        try {
+            List<String> b = rpc.linkBackups(projectName);
+            return b == null ? List.of() : b;
+        } catch (Exception e) {
+            logger.debug("Could not read the project's -link backups", e);
+            return List.of();
+        }
+    }
+
+    /** The newest backup in {@code after} that was not in {@code before}, else null. */
+    public static String newLinkBackup(List<String> before, List<String> after) {
+        for (String b : after) {
+            if (!before.contains(b)) {
+                return b;
+            }
+        }
+        return null;
+    }
+
+    /** Names the backup the project's own files were kept in when the remote's replaced them. */
+    public static void showLinkBackup(String backup) {
+        if (backup == null) {
+            return;
+        }
+        JOptionPane.showMessageDialog(context.getFrame(), "The project now has the remote's files. Its own"
+                        + " files, as they were, are kept in\n" + backup + "\nfor 7 days: on the Versioning page's"
+                        + " History tab, or with git show " + backup + ":<path>.",
+                "Project files replaced", JOptionPane.INFORMATION_MESSAGE);
+    }
+
     public static void showInitRepoPopup(String projectName, String userName) {
         if (initRepoPopup != null) {
             // Credentials may have been added or removed since the wizard was last open.
@@ -636,36 +724,10 @@ public class GitActionManager {
                 @Override
                 public void onInitialize(String repoUri, long sshKeyId, long httpsCredentialId) {
                     setEnabled(false);
-                    InitProgressDialog progress = new InitProgressDialog(context.getFrame(), "Cloning Repository");
-                    new SwingWorker<Void, Void>() {
-                        @Override
-                        protected Void doInBackground() throws Exception {
-                            progress.setStatus("Connecting to remote and cloning repository...");
-                            rpc.initializeProject(projectName, repoUri, userName, sshKeyId, httpsCredentialId);
-                            return null;
-                        }
-
-                        @Override
-                        protected void done() {
-                            try {
-                                get();
-                                progress.setStatus("Syncing project to Designer...");
-                                pullProjectFromGateway();
-                                progress.setStatus("Complete");
-                                progress.complete();
-                                dispose();
-                                initRepoPopup = null;
-                                DesignerHook.instance.reinitializeAfterSetup();
-                            } catch (Exception e) {
-                                progress.complete();
-                                Throwable cause = e.getCause() != null ? e.getCause() : e;
-                                logger.error("Error initializing repository", cause);
-                                ErrorUtil.showError("Failed to initialize repository: " + cause.getMessage(), cause);
-                                setEnabled(true);
-                            }
-                        }
-                    }.execute();
-                    progress.setVisible(true);
+                    linkToRemote(projectName, userName, repoUri, sshKeyId, httpsCredentialId, () -> {
+                        dispose();
+                        initRepoPopup = null;
+                    }, () -> setEnabled(true));
                 }
 
                 @Override

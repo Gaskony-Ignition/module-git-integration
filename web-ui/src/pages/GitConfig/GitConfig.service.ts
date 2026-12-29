@@ -1204,7 +1204,8 @@ export const gitConfigApi = baseApi.injectEndpoints({
       providesTags: ["projects"],
     }),
     initProject: builder.mutation<
-      unknown,
+      // backup: the -link ref the project's own files were kept in when the remote's replaced them.
+      { ok: boolean; backup?: string },
       {
         project: string;
         url?: string;

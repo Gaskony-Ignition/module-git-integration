@@ -66,11 +66,11 @@ class UpdateFromRemoteRecheckTest {
     }
 
     /**
-     * The recheck reads the whole status, which a list read must not wait behind: it runs before the
-     * tree lock is taken, so a refusal comes back while a list read holds that lock.
+     * The recheck runs inside the tree lock, immediately before the reset: a file Ignition saves
+     * while the move waits for that lock is caught, the reset is refused and the save stays.
      */
     @Test
-    void theRecheckRunsBeforeTheTreeLock() throws Exception {
+    void aFileSavedWhileTheTreeLockIsAwaitedIsRefusedNotLost() throws Exception {
         Path origin = dir.resolve("origin");
         Path data = dir.resolve("data");
         String file = "config/resources/core/a/config.json";
@@ -86,16 +86,21 @@ class UpdateFromRemoteRecheckTest {
                 ObjectId tip = o.commit().setMessage("two").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
                 git.fetch().setRemote("origin")
                         .setRefSpecs(new RefSpec("+refs/heads/main:refs/remotes/origin/main")).call();
-                Files.writeString(data.resolve(file), "{\"saved\":1}");
+                ObjectId before = git.getRepository().resolve("HEAD");
 
+                // Nothing is uncommitted when the move starts; Ignition saves while it waits for the lock.
                 LockProbe.Outcome<Throwable> o2 = LockProbe.run(GitManager.treeLockFor(data),
                         () -> org.assertj.core.api.Assertions.catchThrowable(
-                                () -> DataDirGitManager.moveToRemote(git, "main", tip, false)));
+                                () -> DataDirGitManager.moveToRemote(git, "main", tip, false)),
+                        () -> Files.writeString(data.resolve(file), "{\"saved\":1}"));
 
-                assertThat(o2.blocked()).as("the recheck waited on the tree lock").isFalse();
-                assertThat(o2.finishedWhileHeld()).isTrue();
-                assertThat(o2.value()).hasMessageContaining("Update from remote would discard 1 uncommitted change(s)");
-                assertThat(Files.readString(data.resolve(file))).isEqualTo("{\"saved\":1}");
+                assertThat(o2.blocked()).as("the move waited on the tree lock").isTrue();
+                assertThat(Files.readString(data.resolve(file))).as("the file saved while the lock was awaited")
+                        .isEqualTo("{\"saved\":1}");
+                assertThat(git.getRepository().resolve("HEAD")).isEqualTo(before);
+                assertThat(o2.value()).as("the reset is refused").isNotNull()
+                        .hasMessageContaining("Update from remote would discard 1 uncommitted change(s)")
+                        .hasMessageContaining(file);
             }
         }
     }

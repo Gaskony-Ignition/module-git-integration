@@ -1809,6 +1809,24 @@ rm -rf ${eqo} ${eqm}`);
       return pass(off.every(Boolean) && /No remote is set for this project/.test(note), `disabled ${JSON.stringify(off)} note "${note}"`);
     });
 
+    await check('Projects › Edit › a repository URL on an unversioned project warns that a remote with commits replaces its files, kept in a -link backup', async () => {
+      await open('Projects');
+      await button('Edit', row(PA)).click();
+      const d = drawer();
+      await d.getByLabel('Put this project under version control').check();
+      const note = () => d.getByRole('note').filter({ hasText: 'already has commits' });
+      const before = await note().count();
+      await d.getByLabel('Repository URL — empty for a local-only repository').fill(`${SRV.dev}/example-a.git`);
+      const text = await note().innerText().catch(() => '');
+      await d.getByLabel('Repository URL — empty for a local-only repository').fill('');
+      const after = await note().count();
+      await cancelDrawer();
+      const p = await project(PA);
+      return pass(before === 0 && after === 0 && text.includes(`${PA}'s files are replaced by the remote's`)
+        && text.includes('refs/gitcfg/backup/<time>-link, for 7 days') && p && !p.versioned,
+      `before=${before} after=${after} note="${text}" versioned=${p && p.versioned}`);
+    });
+
     await check('Projects › Edit › version a project with a remote and credential', async () => {
       const n = logLines().length;
       await open('Projects');

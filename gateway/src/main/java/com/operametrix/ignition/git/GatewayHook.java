@@ -4251,6 +4251,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             // leave a linked project with Delivery Off. Checked first, so a bad value inits nothing.
             String delivery = body.has("delivery") ? checkDelivery(body) : null;
             boolean ok;
+            // A remote with commits replaces the project's files; the backup made first is named back.
+            java.nio.file.Path folder = GitManager.getProjectFolderPath(SafePaths.projectName(project.trim()));
+            List<String> before = com.operametrix.ignition.git.managers.ProjectLink.backups(folder);
             if (url == null || url.isBlank()) {
                 ok = scriptModule.initializeLocalProject(project, actor);
             } else {
@@ -4271,6 +4274,12 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
             JsonObject o = new JsonObject();
             o.addProperty("ok", ok);
+            for (String b : com.operametrix.ignition.git.managers.ProjectLink.backups(folder)) {
+                if (!before.contains(b)) {
+                    o.addProperty("backup", b);
+                    break;
+                }
+            }
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);

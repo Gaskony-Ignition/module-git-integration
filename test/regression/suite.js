@@ -568,11 +568,30 @@ async function sep1() {
     return pass(!offer && b === 'main' && logged, `offer=${offer} now=${b} logged=${logged}`);
   });
 
+  let linkReply = null;
   await check('link Example_A to its remote (Separate)', async () => {
+    // A file only this gateway has: the remote's files replace the project's, so it goes from disk.
+    asGw(`mkdir -p ${DATA}/projects/Example_A/link-only && printf 'kept by the link\\n' > ${DATA}/projects/Example_A/link-only/data.txt`);
     const r = await api('POST', '/project-init', { project: 'Example_A', url: `${SRV.dev}/example-a.git`, httpsCredentialId: credId.writer, branch: 'main' });
+    linkReply = r;
     const p = await project('Example_A');
     // credentialId: the drawer shows the credential the project was linked with.
     return pass(ok(r) && p && p.versioned && p.branch === 'main' && p.remoteUrl && p.credentialId === credId.writer, `${r.status} ${r.text.slice(0, 200)} ${JSON.stringify(p || {}).slice(0, 200)}`);
+  });
+  await check('link to a remote with commits: the project\'s own files are kept in the -link backup the reply names, and one is recovered from it', async () => {
+    const backup = linkReply && linkReply.json && linkReply.json.backup;
+    const onGw = (rel) => asGw(`test -f ${DATA}/${rel} && echo yes || echo no`) === 'yes';
+    const gone = !onGw('projects/Example_A/link-only/data.txt');
+    const kept = backup ? cgit('projects/Example_A', `show ${backup}:link-only/data.txt`) : '';
+    // Recovered as the docs say: checked out from the backup into the project.
+    if (backup) cgit('projects/Example_A', `checkout ${backup} -- link-only/data.txt`);
+    const back = onGw('projects/Example_A/link-only/data.txt');
+    if (back) {
+      cgit('projects/Example_A', 'reset -q -- link-only');
+      asGw(`rm -rf ${DATA}/projects/Example_A/link-only`);
+    }
+    return pass(/^refs\/gitcfg\/backup\/\d{8}T\d{6}Z-link$/.test(backup || '') && gone && kept.trim() === 'kept by the link' && back,
+      `backup=${backup} gone=${gone} kept="${kept}" recovered=${back} ${linkReply ? linkReply.text.slice(0, 200) : ''}`);
   });
   await check('init Example_B locally, starts on main', async () => {
     const r = await api('POST', '/project-init', { project: 'Example_B' });

@@ -141,6 +141,11 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     }
 
     @Override
+    public List<String> linkBackups(String projectName) throws Exception {
+        return linkBackupsImpl(projectName);
+    }
+
+    @Override
     public boolean revertCommit(String projectName, String userName, String commitHash) throws Exception {
         return revertCommitImpl(projectName, userName, commitHash);
     }
@@ -277,6 +282,7 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     protected abstract List<String> getCommitFileDiffImpl(String projectName, String commitHash, String filePath);
     protected abstract List<String> discardChangesImpl(String projectName, List<String> paths) throws Exception;
     protected abstract String undoDiscardImpl(String projectName, String undoId) throws Exception;
+    protected abstract List<String> linkBackupsImpl(String projectName) throws Exception;
     protected abstract boolean revertCommitImpl(String projectName, String userName, String commitHash) throws Exception;
     protected abstract boolean initializeLocalProjectImpl(String projectName, String ignitionUser) throws Exception;
     protected abstract boolean hasRemoteRepositoryImpl(String projectName);

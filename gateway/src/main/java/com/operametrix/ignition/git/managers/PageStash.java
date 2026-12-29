@@ -334,6 +334,14 @@ public final class PageStash {
         return new ArrayList<>(out);
     }
 
+    /** The untracked files a stash holds (its third parent), none when it holds none. */
+    static List<String> untracked(Repository r, RevCommit c) throws IOException {
+        try (RevWalk w = new RevWalk(r)) {
+            RevCommit s = w.parseCommit(c);
+            return s.getParentCount() > 2 ? paths(r, w.parseCommit(s.getParent(2)).getTree()) : List.of();
+        }
+    }
+
     private static List<String> diff(Repository r, ObjectId a, ObjectId b) throws IOException {
         List<String> out = new ArrayList<>();
         try (TreeWalk tw = new TreeWalk(r)) {

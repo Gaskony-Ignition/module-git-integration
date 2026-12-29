@@ -22,6 +22,18 @@ public final class LockProbe {
     }
 
     public static <T> Outcome<T> run(Object lock, Callable<T> work) throws Exception {
+        return run(lock, work, () -> {
+        });
+    }
+
+    /** Something done once the work is seen waiting for the monitor, before the monitor is released. */
+    @FunctionalInterface
+    public interface WhileBlocked {
+        void run() throws Exception;
+    }
+
+    /** As {@link #run(Object, Callable)}, running {@code whileBlocked} once the work is seen blocked on it. */
+    public static <T> Outcome<T> run(Object lock, Callable<T> work, WhileBlocked whileBlocked) throws Exception {
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         Thread holder = new Thread(() -> {
@@ -59,9 +71,20 @@ public final class LockProbe {
             Thread.sleep(5);
         }
         boolean finishedWhileHeld = !worker.isAlive();
+        Exception during = null;
+        if (blocked) {
+            try {
+                whileBlocked.run();
+            } catch (Exception e) {
+                during = e;
+            }
+        }
         release.countDown();
         holder.join(10_000);
         worker.join(20_000);
+        if (during != null) {
+            throw during;
+        }
         if (failed.get() != null) {
             throw failed.get();
         }

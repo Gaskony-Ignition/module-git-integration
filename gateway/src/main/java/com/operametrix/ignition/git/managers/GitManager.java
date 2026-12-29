@@ -926,10 +926,7 @@ public class GitManager {
                     String note = "Your uncommitted changes saved for " + branchName + " were not applied: "
                             + e.getMessage() + "\nThey are kept in the repository's stash as \"" + targetMessage
                             + "\" (" + stash.getName().substring(0, 7) + "). "
-                            + (PageStash.conflicts(r, stash, r.resolve(Constants.HEAD))
-                                    ? conflictRoute(git, stash, branchName)
-                                    : "Once the files it names are committed or discarded, apply it from the"
-                                            + " Versioning page's History tab: the stash in the sidebar › Actions › Apply.");
+                            + stashRoute(git, stash, branchName);
                     logger.warn(note);
                     return note;
                 }
@@ -941,12 +938,67 @@ public class GitManager {
         return "";
     }
 
+    private static final String APPLY_FROM_HISTORY =
+            "apply it from the Versioning page's History tab: the stash in the sidebar › Actions › Apply.";
+
     /**
-     * What to do with a stash that conflicts with the branch it was saved for: it applies cleanly
-     * onto the commit it was saved on, so a branch made there takes it. Said only while that commit
-     * is still on a branch, where History shows it.
+     * What to do with a stash {@link #applyStash} refused, by why it was refused:
+     * <ul>
+     *   <li>it conflicts with the branch, or holds an untracked file the branch now has committed:
+     *   refused here every time, so the route is a branch at the commit it was saved on;</li>
+     *   <li>one of its files has a change saved since the checkout: discard that change (committing
+     *   it makes the stash conflict), or keep it and take the branch route;</li>
+     *   <li>one of its untracked files exists again, uncommitted: discard that file.</li>
+     * </ul>
      */
-    private static String conflictRoute(Git git, RevCommit stash, String branchName) throws Exception {
+    static String stashRoute(Git git, RevCommit stash, String branchName) throws Exception {
+        Repository r = git.getRepository();
+        ObjectId head = r.resolve(Constants.HEAD);
+        if (PageStash.conflicts(r, stash, head)) {
+            return branchRoute(git, stash, "It conflicts with " + branchName
+                    + " as it is now, so applying it here is refused every time.", branchName);
+        }
+        List<String> files = PageStash.files(r, stash);
+        List<String> busy = new ArrayList<>();
+        for (String f : IgnitionReformat.realChanges(r, git.status().call())) {
+            if (files.contains(f)) {
+                busy.add(f);
+            }
+        }
+        if (!busy.isEmpty()) {
+            String route = branchRoute(git, stash, "", branchName);
+            return "Discard the uncommitted change(s) to the files it names (first: " + busy.get(0)
+                    + "), then " + APPLY_FROM_HISTORY + " Committing them instead makes the stash conflict with "
+                    + branchName + "." + (route.startsWith("It ") ? "" : " To keep them, use a branch instead:"
+                    + route);
+        }
+        Path work = r.getWorkTree().toPath();
+        for (String f : PageStash.untracked(r, stash)) {
+            if (!Files.exists(work.resolve(f), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                continue;
+            }
+            if (head != null && tracked(r, head, f)) {
+                return branchRoute(git, stash, "It holds the untracked file " + f + ", which " + branchName
+                        + " now has committed, so applying it here is refused every time.", branchName);
+            }
+            return "Once " + f + " is discarded, " + APPLY_FROM_HISTORY;
+        }
+        return "Once the files it names are discarded, " + APPLY_FROM_HISTORY;
+    }
+
+    private static boolean tracked(Repository r, ObjectId head, String path) throws IOException {
+        try (RevWalk w = new RevWalk(r); TreeWalk t = TreeWalk.forPath(r, path, w.parseCommit(head).getTree())) {
+            return t != null;
+        }
+    }
+
+    /**
+     * {@code why}, then the route through a branch at the commit the stash was saved on, where it
+     * applies cleanly. Said only while that commit is still on a branch, where History shows it; a
+     * blank {@code why} returns the route alone (starting with a space), or the dead end (starting
+     * "It ") when that commit is on no branch.
+     */
+    private static String branchRoute(Git git, RevCommit stash, String why, String branchName) throws Exception {
         Repository r = git.getRepository();
         RevCommit base = stash.getParent(0);
         String at = base.getName().substring(0, 7);
@@ -962,12 +1014,12 @@ public class GitManager {
             }
         }
         if (!shown) {
-            return "It conflicts with " + branchName + " as it is now, and the commit it was saved on (" + at
-                    + ") is no longer on any branch, so it cannot be applied from here; it stays in the stash,"
-                    + " listed in the Versioning page's History tab sidebar.";
+            String dead = "the commit it was saved on (" + at + ") is no longer on any branch, so it cannot be"
+                    + " applied from here; it stays in the stash, listed in the Versioning page's History tab sidebar.";
+            return why.isBlank() ? "It cannot go onto a branch either: " + dead
+                    : why.substring(0, why.length() - 1) + ", and " + dead;
         }
-        return "It conflicts with " + branchName + " as it is now, so applying it here is refused every time."
-                + " It applies cleanly onto the commit it was saved on: on the Versioning page's History tab,"
+        return (why.isBlank() ? "" : why) + " It applies cleanly onto the commit it was saved on: on the Versioning page's History tab,"
                 + " pick commit " + at + ", Actions › Create branch here…, switch this project to that branch,"
                 + " then apply the stash from the sidebar (Actions › Apply). Commit it there and merge it into "
                 + branchName + ".";

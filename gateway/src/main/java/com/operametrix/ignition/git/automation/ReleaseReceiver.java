@@ -50,9 +50,13 @@ import java.util.stream.Stream;
  * </ul>
  *
  * <p>A release is authoritative: uncommitted edits on the gateway are overwritten, as with any
- * deployment, and kept first under {@code refs/gitcfg/backup/<time>-release} for seven days. The
- * old folder is renamed aside and put back on any failure, so a failed install changes nothing.
- * The upload is streamed to {@code var/git-release}, outside {@code projects/}, so a
+ * deployment, and kept first under {@code refs/gitcfg/backup/<time>-release} for seven days (the
+ * ref is logged). Where the repository cannot hold what is overwritten — no repository, no commit
+ * yet, gitignored files, or a file saved during the swap — the old folder itself is kept for seven
+ * days under {@code var/git-release/kept/}. The old folder is renamed aside and put back on any
+ * failure of the swap, so a failed swap changes nothing. Once the swap is done the release is
+ * installed: a failure recording (Combined) or loading it answers an error that says the release
+ * is in and names the backup and kept folder. The upload is streamed to {@code var/git-release}, outside {@code projects/}, so a
  * scan never sees a half-written project, then moved into place on the same filesystem.
  */
 public final class ReleaseReceiver {
@@ -147,49 +151,7 @@ public final class ReleaseReceiver {
             deleteRecursively(staged.resolve(".git"));
 
             boolean keep = GitRunnerRecord.get().keepsProjectProperties(project);
-            Installed installed = replace(project, staged, work, keep);
-            String propsNote = installed.propsNote();
-            boolean keptGit = Files.isDirectory(GitManager.getProjectFolderPath(project).resolve(".git"));
-            // Combined: the release is recorded in the gateway repository, limited to this project.
-            String committed = GitManager.combined()
-                    ? com.operametrix.ignition.git.managers.DataDirGitManager.commitProjectFolder(project,
-                            "Release " + (version.isEmpty() ? project : project + " " + version))
-                    : null;
-
-            GitProjectManager.importProject(project);
-            try {
-                GatewayHook.getContext().getProjectManager().requestScan();
-            } catch (Exception e) {
-                logger.warn("Project scan request after installing a release failed.", e);
-            }
-
-            String label = version.isEmpty() ? project : project + " " + version;
-            logger.info("Runner installed release {} ({} files).", label, files);
-            GitEvents.fire(GitEvent.of(GitEvent.RELEASE)
-                    .project(project)
-                    .user("runner")
-                    .message("Installed " + label + " (" + files + " files)"
-                            + (propsNote == null ? "" : "; " + propsNote)
-                            + (installed.backup() == null ? ""
-                                    : "; uncommitted changes kept in " + installed.backup()))
-                    .success());
-            GitAudit.record(GitAudit.DELIVERY, "runner", project, null, committed,
-                    "Runner — release " + (version.isEmpty() ? "(no version)" : version) + ", " + files + " file(s)");
-
-            JsonObject o = new JsonObject();
-            o.addProperty("ok", true);
-            o.addProperty("project", project);
-            o.addProperty("version", version);
-            o.addProperty("files", files);
-            o.addProperty("keptRepository", keptGit);
-            o.addProperty("keptProjectProperties", ProjectProps.KEPT.equals(propsNote));
-            if (committed != null) {
-                o.addProperty("commit", committed);
-            }
-            if (installed.backup() != null) {
-                o.addProperty("backup", installed.backup());
-            }
-            return o.toString();
+            return install(project, version, staged, work, files, keep, resp);
         } catch (Refused r) {
             resp.setStatus(r.status);
             GitEvents.fire(GitEvent.of(GitEvent.RELEASE).project(project).user("runner")
@@ -207,16 +169,111 @@ public final class ReleaseReceiver {
         }
     }
 
-    /** What {@link #replace} did: the project-properties note and the backup ref, either may be null. */
-    record Installed(String propsNote, String backup) {
+    /**
+     * Swaps the release in ({@link #replace}), then records it (Combined) and loads it. A failure in
+     * the swap puts the old project back; a failure after it leaves the release installed, and the
+     * answer says so and names the backup and the kept folder, if any.
+     */
+    static String install(String project, String version, Path staged, Path work, int files, boolean keep,
+                          HttpServletResponse resp) throws Exception {
+        Installed installed = replace(project, staged, work, keep);
+        String propsNote = installed.propsNote();
+        String label = version.isEmpty() ? project : project + " " + version;
+        String committed;
+        try {
+            // Combined: the release is recorded in the gateway repository, limited to this project.
+            committed = GitManager.combined()
+                    ? com.operametrix.ignition.git.managers.DataDirGitManager.commitProjectFolder(project,
+                            "Release " + label)
+                    : null;
+            GitProjectManager.importProject(project);
+        } catch (Exception e) {
+            String message = "The release " + label + " is installed in the project folder, but recording or"
+                    + " loading it failed: " + GitEvents.reason(e) + kept(installed);
+            logger.warn("{}", message, e);
+            resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            GitEvents.fire(GitEvent.of(GitEvent.RELEASE).project(project).user("runner").failure(message));
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", false);
+            o.addProperty("error", message);
+            o.addProperty("installed", true);
+            if (installed.backup() != null) {
+                o.addProperty("backup", installed.backup());
+            }
+            if (installed.kept() != null) {
+                o.addProperty("keptFolder", installed.kept());
+            }
+            return o.toString();
+        }
+        try {
+            GatewayHook.getContext().getProjectManager().requestScan();
+        } catch (Exception e) {
+            logger.warn("Project scan request after installing a release failed.", e);
+        }
+        boolean keptGit = Files.isDirectory(GitManager.getProjectFolderPath(project).resolve(".git"));
+
+        logger.info("Runner installed release {} ({} files).", label, files);
+        GitEvents.fire(GitEvent.of(GitEvent.RELEASE)
+                .project(project)
+                .user("runner")
+                .message("Installed " + label + " (" + files + " files)"
+                        + (propsNote == null ? "" : "; " + propsNote) + kept(installed))
+                .success());
+        GitAudit.record(GitAudit.DELIVERY, "runner", project, null, committed,
+                "Runner — release " + (version.isEmpty() ? "(no version)" : version) + ", " + files + " file(s)");
+
+        JsonObject o = new JsonObject();
+        o.addProperty("ok", true);
+        o.addProperty("project", project);
+        o.addProperty("version", version);
+        o.addProperty("files", files);
+        o.addProperty("keptRepository", keptGit);
+        o.addProperty("keptProjectProperties", ProjectProps.KEPT.equals(propsNote));
+        if (committed != null) {
+            o.addProperty("commit", committed);
+        }
+        if (installed.backup() != null) {
+            o.addProperty("backup", installed.backup());
+        }
+        if (installed.kept() != null) {
+            o.addProperty("keptFolder", installed.kept());
+        }
+        return o.toString();
     }
+
+    /** "; uncommitted changes kept in …; the replaced folder kept at …", for what applies. */
+    private static String kept(Installed installed) {
+        return (installed.backup() == null ? "" : "; uncommitted changes kept in " + installed.backup())
+                + (installed.kept() == null ? ""
+                        : "; the replaced project folder is kept for 7 days at " + installed.kept());
+    }
+
+    /**
+     * What {@link #replace} did: the project-properties note, the backup ref and the folder the old
+     * project was kept in; each may be null.
+     */
+    record Installed(String propsNote, String backup, String kept) {
+    }
+
+    /** Where replaced project folders are kept, beside the staging folders; each named {@code <UTC time>-<project>}. */
+    static final String KEPT = "kept";
+
+    /** How long a kept project folder stays, as the backup refs. */
+    static final long KEEP_MS = 7L * 24 * 60 * 60 * 1000;
+
+    static final java.time.format.DateTimeFormatter STAMP =
+            java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(java.time.ZoneOffset.UTC);
+
+    /** Where {@link #replace} renames the old folder once the release is in and nothing in it needs keeping. */
+    private static final String REPLACED = "replaced";
 
     /** Where {@link #replace} puts the old project folder inside the staging folder. */
     static final String OLD = "old";
 
     /**
-     * Test seam: called after each step of the swap ({@code old-moved}, {@code release-moved},
-     * {@code git-moved}), so a test can land a save or a {@code .git} in between.
+     * Test seam: called after each step of the swap ({@code backed-up}, {@code old-moved},
+     * {@code release-moved}, {@code git-moved}) and before a rollback moves the old folder back
+     * ({@code rolling-back}), so a test can land a save or a {@code .git} in between.
      */
     static volatile java.util.function.Consumer<String> swapStep = step -> {
     };
@@ -231,7 +288,8 @@ public final class ReleaseReceiver {
      * repository), as Sync — replace keeps its own. The old folder is then renamed into
      * {@code work}, never deleted file by file, the staged one renamed in, and {@code .git} moved
      * across. Any failure puts the old folder back as it was; a save that landed in a folder
-     * recreated in between is kept in it.
+     * recreated in between is kept in it. Once the release is in, the old folder is dropped with
+     * {@code work}, or kept seven days ({@link #keep}) when the backup does not hold all of it.
      */
     static Installed replace(String project, Path staged, Path work, boolean keep) throws Exception {
         Path target = GitManager.getProjectFolderPath(project);
@@ -241,11 +299,13 @@ public final class ReleaseReceiver {
                 if (!Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
                     throw new IOException("project folder " + target + " is missing");
                 }
-                String backup = backup(repo);
+                Before before = backup(repo, project);
+                swapStep.accept("backed-up");
                 Path old = work.resolve(OLD);
                 boolean hadGit = Files.isDirectory(target.resolve(".git"), LinkOption.NOFOLLOW_LINKS);
                 Files.move(target, old);
                 boolean gitMoved = false;
+                String note;
                 try {
                     swapStep.accept("old-moved");
                     Files.move(staged, target);
@@ -256,77 +316,204 @@ public final class ReleaseReceiver {
                     }
                     swapStep.accept("git-moved");
                     Path oldProps = old.resolve(GLOBAL_PROPS);
-                    String note = ProjectProps.settle(target.resolve(GLOBAL_PROPS),
+                    note = ProjectProps.settle(target.resolve(GLOBAL_PROPS),
                             Files.isRegularFile(oldProps) ? Files.readAllBytes(oldProps) : null, keep, "release",
                             project, GitEvent.of(GitEvent.RELEASE).project(project).user("runner"));
-                    return new Installed(note, backup);
                 } catch (Exception | Error e) {
                     try {
                         rollBack(target, old, staged, work, gitMoved);
                     } catch (Exception r) {
                         e.addSuppressed(r);
-                        logger.error("Could not put project '{}' back after a failed release; the old folder,"
-                                + " with its repository, is {}.", project, old, r);
+                        logger.error("Could not put project '{}' back after a failed release; the old folder"
+                                + " is {}, which is kept.", project, old, r);
                     }
                     throw e;
                 }
+                // The release is in. The old folder goes unless something in it is not in the backup.
+                String why = before.keepReason() != null ? before.keepReason() : savedSince(repo, before, old);
+                String kept = null;
+                if (why != null) {
+                    kept = keep(project, old, work, why);
+                } else {
+                    Files.move(old, work.resolve(REPLACED));
+                }
+                return new Installed(note, before.ref(), kept);
             }
         }
     }
 
     /**
-     * Keeps the project's uncommitted changes, as they are on disk, in a {@code release} backup on
-     * top of HEAD, and returns its ref; null when there is no repository, no commit or nothing
-     * uncommitted. Ignition's own reformatting and the per-gateway project properties do not count.
+     * What {@link #backup} found: the backup ref (null when nothing was uncommitted), the commit
+     * the old folder's files are in (the backup, else HEAD; null with no commit), and why the old
+     * folder must be kept as well, when the repository cannot hold all of it.
      */
-    private static String backup(RepoLocator.Repo repo) throws Exception {
+    record Before(String ref, ObjectId reference, String keepReason) {
+    }
+
+    /**
+     * Keeps the project's uncommitted changes, as they are on disk, in a {@code release} backup on
+     * top of HEAD, logging its ref. Ignition's own reformatting and the per-gateway project
+     * properties do not count. With no repository, no commit or a gitignored file in the project,
+     * the repository cannot hold what the release overwrites, and the answer says so.
+     */
+    private static Before backup(RepoLocator.Repo repo, String project) throws Exception {
         if (!Files.isDirectory(repo.root().resolve(".git"))) {
-            return null;
+            return new Before(null, null, "the project has no repository");
         }
         try (Git git = GitManager.getGit(repo.root())) {
             Repository r = git.getRepository();
             ObjectId head = r.resolve(Constants.HEAD);
             if (head == null) {
-                return null;
+                return new Before(null, null, "the project's repository has no commit yet");
             }
             StatusCommand sc = git.status();
             if (repo.scoped()) {
                 sc.addPath(repo.pathspec());
             }
+            org.eclipse.jgit.api.Status status = sc.call();
             List<String> changed = new ArrayList<>();
-            for (String p : IgnitionReformat.realChanges(r, sc.call())) {
+            for (String p : IgnitionReformat.realChanges(r, status)) {
                 if (repo.contains(p) && !p.equals(repo.prefix() + GLOBAL_PROPS)) {
                     changed.add(p);
                 }
             }
+            String ignored = null;
+            for (String p : status.getIgnoredNotInIndex()) {
+                if (repo.contains(p) && !p.equals(repo.prefix() + GLOBAL_PROPS)) {
+                    ignored = p;
+                    break;
+                }
+            }
+            String why = ignored == null ? null : "the project has gitignored files (first: " + ignored + ")";
             if (changed.isEmpty()) {
-                return null;
+                return new Before(null, head, why);
             }
             String ref = PageReset.writeBackup(r, head, changed, "release", "runner");
             PageReset.prune(r, System.currentTimeMillis());
-            return ref;
+            logger.info("Release of '{}': its {} uncommitted change(s) are kept in {}.", project, changed.size(), ref);
+            return new Before(ref, r.resolve(ref), why);
         }
+    }
+
+    /**
+     * Why the old folder holds something the backup does not: a file saved between the backup's
+     * status read and the rename, which differs from (or is missing in) the commit the backup left
+     * it in. Null when every file is there, or when there is no commit to compare with (then
+     * {@link Before#keepReason} already keeps the folder).
+     */
+    private static String savedSince(RepoLocator.Repo repo, Before before, Path old) {
+        if (before.reference() == null) {
+            return null;
+        }
+        try (Git git = GitManager.getGit(repo.root()); Stream<Path> walk = Files.walk(old)) {
+            Repository r = git.getRepository();
+            try (org.eclipse.jgit.revwalk.RevWalk w = new org.eclipse.jgit.revwalk.RevWalk(r)) {
+                org.eclipse.jgit.revwalk.RevTree tree = w.parseCommit(before.reference()).getTree();
+                for (Path p : walk.filter(f -> Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)).sorted().toList()) {
+                    String rel = old.relativize(p).toString().replace('\\', '/');
+                    if (rel.equals(".git") || rel.startsWith(".git/") || rel.equals(GLOBAL_PROPS)) {
+                        continue;
+                    }
+                    String path = repo.prefix() + rel;
+                    try (org.eclipse.jgit.treewalk.TreeWalk t = org.eclipse.jgit.treewalk.TreeWalk.forPath(r, path, tree)) {
+                        if (t == null || !IgnitionReformat.sameContent(path, r.open(t.getObjectId(0)).getBytes(),
+                                Files.readAllBytes(p))) {
+                            return "a file was saved while the release was being installed (first: " + rel + ")";
+                        }
+                    }
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            return "the old folder could not be compared with the backup (" + e + ")";
+        }
+    }
+
+    /**
+     * Moves the old folder to {@code var/git-release/kept/<UTC time>-<project>}, where it stays seven
+     * days, and returns that path; older kept folders are pruned. Left in {@code work} if the move
+     * fails, which then is not removed.
+     */
+    private static String keep(String project, Path old, Path work, String why) {
+        Path root = work.getParent().resolve(KEPT);
+        try {
+            Files.createDirectories(root);
+            pruneKept(root, System.currentTimeMillis());
+            String stamp = STAMP.format(java.time.Instant.now());
+            Path dest = root.resolve(stamp + "-" + project);
+            for (int i = 2; Files.exists(dest, LinkOption.NOFOLLOW_LINKS); i++) {
+                dest = root.resolve(stamp + "-" + project + "-" + i);
+            }
+            Files.move(old, dest);
+            logger.warn("Release of '{}': {}, so the replaced project folder is kept for 7 days at {}.",
+                    project, why, dest);
+            return dest.toString();
+        } catch (IOException e) {
+            logger.error("Release of '{}': {}, but the replaced project folder could not be moved to {}; it stays at {}.",
+                    project, why, root, old, e);
+            return old.toString();
+        }
+    }
+
+    /** Deletes the kept project folders whose name says they are older than seven days; answers their names. */
+    static List<String> pruneKept(Path root, long now) throws IOException {
+        List<String> gone = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            return gone;
+        }
+        try (Stream<Path> list = Files.list(root)) {
+            for (Path p : list.toList()) {
+                String name = p.getFileName().toString();
+                long when;
+                try {
+                    when = java.time.Instant.from(STAMP.parse(name.substring(0, Math.min(name.length(), 16))))
+                            .toEpochMilli();
+                } catch (RuntimeException e) {
+                    continue;
+                }
+                if (now - when > KEEP_MS) {
+                    deleteRecursively(p);
+                    gone.add(name);
+                }
+            }
+        }
+        return gone;
     }
 
     /**
      * Puts the old folder back at {@code target}: its {@code .git} first if it was moved across,
      * then whatever is at {@code target} aside, then the old folder in. What was set aside is the
      * release when it had been moved in (dropped with {@code work}), or else a folder something
-     * recreated in the gap, whose files are saves and are copied over the restored project.
+     * recreated in the gap, whose files are saves and are copied over the restored project. A
+     * folder recreated again while this runs is set aside once more and the move retried once.
      */
     private static void rollBack(Path target, Path old, Path staged, Path work, boolean gitMoved)
             throws IOException {
         if (gitMoved) {
             Files.move(target.resolve(".git"), old.resolve(".git"));
         }
-        Path aside = null;
-        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            aside = work.resolve("set-aside");
-            Files.move(target, aside);
+        List<Path> saves = new ArrayList<>();
+        for (int attempt = 1; ; attempt++) {
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                Path aside = work.resolve(attempt == 1 ? "set-aside" : "set-aside-" + attempt);
+                Files.move(target, aside);
+                // The first is the release if it was moved in; a folder set aside on the retry is always saves.
+                if (attempt > 1 || Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) {
+                    saves.add(aside);
+                }
+            }
+            swapStep.accept("rolling-back");
+            try {
+                Files.move(old, target);
+                break;
+            } catch (java.nio.file.FileAlreadyExistsException e) {
+                if (attempt >= 2) {
+                    throw e;
+                }
+            }
         }
-        Files.move(old, target);
-        if (aside != null && Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) {
-            copyOver(aside, target);
+        for (Path s : saves) {
+            copyOver(s, target);
         }
     }
 
@@ -349,16 +536,19 @@ public final class ReleaseReceiver {
     }
 
     /**
-     * Removes the staging folder, unless it holds the project's only repository (a rollback that
-     * could not put the old folder back): then it stays, and the log names it.
+     * Removes the staging folder, unless the old project folder is still in it (a rollback that
+     * could not put it back, or a kept folder that could not be moved): then it stays, with or
+     * without a {@code .git}, and the log names it.
      */
     static void discardWork(Path work) {
         if (work == null) {
             return;
         }
-        if (Files.exists(work.resolve(OLD).resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
-            logger.error("Release staging folder {} holds the project's repository; it is kept. Move {} back"
-                    + " to the project folder.", work, work.resolve(OLD).resolve(".git"));
+        Path old = work.resolve(OLD);
+        if (Files.exists(old, LinkOption.NOFOLLOW_LINKS)) {
+            logger.error("Release staging folder {} still holds the project's old folder {}"
+                    + (Files.exists(old.resolve(".git"), LinkOption.NOFOLLOW_LINKS) ? ", with its repository" : "")
+                    + "; it is kept. If the project folder is not as it was, move {} back to it.", work, old, old);
             return;
         }
         try {

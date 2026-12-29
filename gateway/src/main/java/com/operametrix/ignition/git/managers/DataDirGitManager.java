@@ -1843,17 +1843,19 @@ public class DataDirGitManager {
 
     /**
      * Update from remote's move of the branch (and HEAD) and the working tree to {@code remoteId},
-     * under the tree lock. An existing repository is checked again for uncommitted changes first,
-     * just before the tree lock: a file saved during the fetch would otherwise go with the hard
-     * reset. The check reads the whole status, and a list read waits on the tree lock, so it runs
-     * outside it; the lock does not stop an Ignition save either way.
+     * under the tree lock. An existing repository is checked again for uncommitted changes inside
+     * that lock, immediately before the hard reset: a file saved during the fetch, or while this
+     * waited for the lock, would otherwise go with the reset. The lock does not stop an Ignition
+     * save, so the check is as close to the reset as it can be.
      */
     static void moveToRemote(Git git, String branch, ObjectId remoteId, boolean fresh) throws Exception {
         Repository repo = git.getRepository();
-        if (!fresh) {
-            refuseUncommittedForReset(git);
-        }
         GitManager.inTree(git, () -> {
+            // Under the tree lock and immediately before the reset: a save made while this waited
+            // for the lock is caught here instead of being lost to the reset.
+            if (!fresh) {
+                refuseUncommittedForReset(git);
+            }
             git.branchCreate().setName(branch).setStartPoint(remoteId.name()).setForce(true).call();
             repo.updateRef(Constants.HEAD).link("refs/heads/" + branch);
             if (fresh) {

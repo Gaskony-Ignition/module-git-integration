@@ -241,6 +241,7 @@ class ReleaseSwapTest {
         assertThat(work.resolve(ReleaseReceiver.OLD).resolve(".git/HEAD")).hasContent("ref: refs/heads/main");
         Files.delete(work.resolve(ReleaseReceiver.OLD).resolve(".git/HEAD"));
         Files.delete(work.resolve(ReleaseReceiver.OLD).resolve(".git"));
+        Files.delete(work.resolve(ReleaseReceiver.OLD));
         ReleaseReceiver.discardWork(work);
         assertThat(work).doesNotExist();
     }
@@ -287,5 +288,214 @@ class ReleaseSwapTest {
         // Only the project's own work: config's pending edit is not the release's to keep.
         assertThat(blob(git, done.backup(), "config/c.json")).isEqualTo("{\"c\":1}");
         assertThat(data.resolve("config/c.json")).hasContent("{\"c\":2}");
+    }
+
+    /** A project with no repository (or a Combined one) has no .git to recognise the old folder by. */
+    void projectWithNoRepository() throws Exception {
+        write(project.resolve("project.json"), "{\"title\":\"old\"}");
+        write(project.resolve("views/A/view.json"), "{\"a\":1}");
+    }
+
+    /** Saves {@code rel} in the project folder, recreating it if it is gone. */
+    void save(String rel, String text) {
+        try {
+            write(project.resolve(rel), text);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    Path keptRoot() {
+        return data.resolve("var/git-release").resolve(ReleaseReceiver.KEPT);
+    }
+
+    /** Every file under the kept folders, by path relative to its kept folder, with its content. */
+    java.util.Map<String, String> keptFiles() throws Exception {
+        java.util.Map<String, String> out = new java.util.TreeMap<>();
+        if (!Files.isDirectory(keptRoot())) {
+            return out;
+        }
+        try (java.util.stream.Stream<Path> walk = Files.walk(keptRoot())) {
+            for (Path p : walk.filter(Files::isRegularFile).toList()) {
+                Path rel = keptRoot().relativize(p);
+                out.put(rel.subpath(1, rel.getNameCount()).toString().replace('\\', '/'), Files.readString(p));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A save in the swap gap and another while the rollback runs, with no .git: the second folder is
+     * set aside too and the move retried, so the old project and both saves are in the project folder.
+     */
+    @Test
+    void aSaveDuringTheRollbackIsSetAsideAndTheMoveRetriedWithNoRepository() throws Exception {
+        projectWithNoRepository();
+        int[] rolls = {0};
+        ReleaseReceiver.swapStep = step -> {
+            if (step.equals("old-moved")) {
+                save("views/S1/view.json", "{\"s\":1}");
+            } else if (step.equals("rolling-back") && rolls[0]++ == 0) {
+                save("views/S2/view.json", "{\"s\":2}");
+            }
+        };
+
+        Throwable failed = org.assertj.core.api.Assertions.catchThrowable(this::release);
+
+        assertThat(project.resolve("project.json")).hasContent("{\"title\":\"old\"}");
+        assertThat(project.resolve("views/A/view.json")).hasContent("{\"a\":1}");
+        assertThat(project.resolve("views/S1/view.json")).hasContent("{\"s\":1}");
+        assertThat(project.resolve("views/S2/view.json")).hasContent("{\"s\":2}");
+        assertThat(project.resolve("views/R/view.json")).doesNotExist();
+        assertThat(failed).isInstanceOf(java.nio.file.FileAlreadyExistsException.class);
+        assertThat(failed.getSuppressed()).as("the rollback itself succeeded").isEmpty();
+        assertThat(work).doesNotExist();
+    }
+
+    /**
+     * With no .git, a rollback that cannot put the old folder back (a save recreates the project
+     * folder on every try) leaves it in the staging folder, which is then kept, not deleted.
+     */
+    @Test
+    void whenTheRollbackFailsTheStagingFolderKeepsTheOldFolderWithNoRepository() throws Exception {
+        projectWithNoRepository();
+        ReleaseReceiver.swapStep = step -> {
+            if (step.equals("old-moved") || step.equals("rolling-back")) {
+                save("views/S/view.json", "{\"s\":1}");
+            }
+        };
+
+        Throwable failed = org.assertj.core.api.Assertions.catchThrowable(this::release);
+
+        Path old = work.resolve(ReleaseReceiver.OLD);
+        assertThat(old.resolve("project.json")).as("the old project, in the staging folder")
+                .hasContent("{\"title\":\"old\"}");
+        assertThat(old.resolve("views/A/view.json")).hasContent("{\"a\":1}");
+        assertThat(failed).isNotNull();
+        assertThat(failed.getSuppressed()).hasSize(1);
+    }
+
+    /**
+     * A file saved after the backup read the status and before the rename is not in the backup:
+     * the replaced folder is kept, with it.
+     */
+    @Test
+    void aFileSavedBetweenTheBackupAndTheRenameIsKeptWithTheReplacedFolder() throws Exception {
+        separateProjectWithAnEdit();
+        ReleaseReceiver.swapStep = step -> {
+            if (step.equals("backed-up")) {
+                save("views/C/view.json", "{\"c\":1}");
+            }
+        };
+
+        ReleaseReceiver.Installed done = release();
+
+        assertThat(keptFiles()).containsEntry("views/C/view.json", "{\"c\":1}")
+                .containsEntry("views/A/view.json", "{\"a\":2}");
+        assertThat(project.resolve("views/R/view.json")).hasContent("{\"r\":1}");
+        assertThat(done.kept()).isNotNull().startsWith(keptRoot().toString()).endsWith("-P");
+        assertThat(done.backup()).endsWith("-release");
+        assertThat(work).doesNotExist();
+    }
+
+    /** With no repository nothing can be backed up: the replaced folder is kept for seven days. */
+    @Test
+    void withNoRepositoryTheReplacedFolderIsKept() throws Exception {
+        projectWithNoRepository();
+
+        ReleaseReceiver.Installed done = release();
+
+        assertThat(keptFiles()).containsEntry("project.json", "{\"title\":\"old\"}")
+                .containsEntry("views/A/view.json", "{\"a\":1}");
+        assertThat(project.resolve("views/R/view.json")).hasContent("{\"r\":1}");
+        assertThat(done.kept()).isNotNull().endsWith("-P");
+        assertThat(done.backup()).isNull();
+        assertThat(work).doesNotExist();
+    }
+
+    @Test
+    void withNoCommitYetTheReplacedFolderIsKept() throws Exception {
+        git = Git.init().setDirectory(project.toFile()).setInitialBranch("main").call();
+        projectWithNoRepository();
+
+        ReleaseReceiver.Installed done = release();
+
+        assertThat(keptFiles()).containsEntry("project.json", "{\"title\":\"old\"}")
+                .containsEntry("views/A/view.json", "{\"a\":1}");
+        assertThat(project.resolve(".git")).isDirectory();
+        assertThat(done.kept()).isNotNull();
+    }
+
+    @Test
+    void aGitignoredFileIsKeptWithTheReplacedFolder() throws Exception {
+        separateProjectWithAnEdit();
+        write(project.resolve(".gitignore"), "*.log\n");
+        git.add().addFilepattern(".gitignore").call();
+        git.commit().setMessage("ignore").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+        write(project.resolve("logs/run.log"), "ran");
+
+        ReleaseReceiver.Installed done = release();
+
+        assertThat(keptFiles()).containsEntry("logs/run.log", "ran");
+        assertThat(project.resolve("logs/run.log")).doesNotExist();
+        assertThat(done.kept()).isNotNull();
+    }
+
+    @Test
+    void keptFoldersOlderThanSevenDaysArePruned() throws Exception {
+        String stale = "20200101T000000Z-P";
+        String recent = ReleaseReceiver.STAMP.format(java.time.Instant.now().minusSeconds(3600)) + "-Q";
+        write(keptRoot().resolve(stale).resolve("project.json"), "{}");
+        write(keptRoot().resolve(recent).resolve("project.json"), "{}");
+        projectWithNoRepository();
+
+        release();
+
+        assertThat(keptRoot().resolve(stale)).doesNotExist();
+        assertThat(keptRoot().resolve(recent).resolve("project.json")).exists();
+        assertThat(keptFiles()).containsEntry("views/A/view.json", "{\"a\":1}");
+    }
+
+    /**
+     * Loading the release fails after the swap (here the project manager is not there): the
+     * release stays installed, and the answer is an error that says so and names the backup.
+     */
+    @Test
+    void aFailureAfterTheSwapAnswersThatTheReleaseIsInAndNamesTheBackup() throws Exception {
+        separateProjectWithAnEdit();
+        int[] status = {0};
+        jakarta.servlet.http.HttpServletResponse resp = (jakarta.servlet.http.HttpServletResponse)
+                Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] {jakarta.servlet.http.HttpServletResponse.class}, (proxy, m, args) -> {
+                            if (m.getName().equals("setStatus")) {
+                                status[0] = (Integer) args[0];
+                            }
+                            return null;
+                        });
+        String[] body = {null};
+
+        Throwable thrown;
+        try {
+            thrown = org.assertj.core.api.Assertions.catchThrowable(
+                    () -> body[0] = ReleaseReceiver.install("P", "1.0", staged, work, 2, true, resp));
+        } finally {
+            ReleaseReceiver.discardWork(work);
+        }
+
+        assertThat(project.resolve("views/R/view.json")).as("the release is installed").hasContent("{\"r\":1}");
+        git.close();
+        git = Git.open(project.toFile());
+        List<Ref> kept = backups(git);
+        assertThat(kept).hasSize(1);
+        assertThat(blob(git, kept.get(0).getName(), "views/A/view.json")).isEqualTo("{\"a\":2}");
+        assertThat(thrown).as("install answers the failure instead of throwing").isNull();
+        com.inductiveautomation.ignition.common.gson.JsonObject o =
+                com.inductiveautomation.ignition.common.gson.JsonParser.parseString(body[0]).getAsJsonObject();
+        assertThat(o.get("ok").getAsBoolean()).isFalse();
+        assertThat(o.get("installed").getAsBoolean()).isTrue();
+        assertThat(o.get("backup").getAsString()).isEqualTo(kept.get(0).getName());
+        assertThat(o.get("error").getAsString()).contains("The release P 1.0 is installed")
+                .contains("uncommitted changes kept in " + kept.get(0).getName());
+        assertThat(status[0]).isEqualTo(500);
     }
 }

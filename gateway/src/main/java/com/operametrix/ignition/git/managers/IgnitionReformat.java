@@ -66,6 +66,22 @@ public final class IgnitionReformat {
         return out;
     }
 
+    /** Whether two versions of {@code path} hold the same thing: equal bytes, or a {@code .json} only Ignition rewrote. */
+    public static boolean sameContent(String path, byte[] a, byte[] b) {
+        if (java.util.Arrays.equals(a, b)) {
+            return true;
+        }
+        if (!path.endsWith(".json")) {
+            return false;
+        }
+        try {
+            return normalise(JsonParser.parseString(new String(a, StandardCharsets.UTF_8)))
+                    .equals(normalise(JsonParser.parseString(new String(b, StandardCharsets.UTF_8))));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static boolean sameContent(Repository repo, ObjectId headTree, String path) {
         try (RevWalk walk = new RevWalk(repo);
              TreeWalk tw = TreeWalk.forPath(repo, path, walk.parseTree(headTree))) {

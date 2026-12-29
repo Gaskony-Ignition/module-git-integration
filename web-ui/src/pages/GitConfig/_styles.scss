@@ -432,6 +432,9 @@ span.gitcfg-help {
 .gitcfg-dirty {
   color: var(--warning-dark);
 }
+.gitcfg-hint.is-caution {
+  color: var(--warning-dark);
+}
 .gitcfg-off {
   color: var(--neutral-60);
 }

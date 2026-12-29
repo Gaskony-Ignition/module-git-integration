@@ -309,7 +309,8 @@ public final class PageReset {
 
     /**
      * A commit with {@code base} as parent and its tree with each of {@code paths} as it is on disk
-     * now (removed when it is not on disk), under {@code refs/gitcfg/backup/<UTC time>-<kind>}.
+     * now (removed when it is not on disk), under {@code refs/gitcfg/backup/<UTC time>-<kind>}. A
+     * null {@code base} (a repository with no commit yet) makes a root commit of {@code paths} alone.
      */
     public static String writeBackup(Repository r, ObjectId base, List<String> paths, String kind, String who)
             throws IOException {
@@ -317,7 +318,7 @@ public final class PageReset {
         ObjectId commitId;
         try (ObjectInserter ins = r.newObjectInserter(); org.eclipse.jgit.lib.ObjectReader reader = r.newObjectReader();
              RevWalk w = new RevWalk(reader)) {
-            DirCache dc = DirCache.read(reader, w.parseCommit(base).getTree());
+            DirCache dc = base == null ? DirCache.newInCore() : DirCache.read(reader, w.parseCommit(base).getTree());
             DirCacheEditor ed = dc.editor();
             for (String p : paths) {
                 Path f = work.resolve(p);
@@ -339,7 +340,9 @@ public final class PageReset {
             PersonIdent me = new PersonIdent(who == null || who.isBlank() ? "gateway" : who, "");
             CommitBuilder cb = new CommitBuilder();
             cb.setTreeId(tree);
-            cb.setParentId(base);
+            if (base != null) {
+                cb.setParentId(base);
+            }
             cb.setAuthor(me);
             cb.setCommitter(me);
             // Said without where it came from: the page and a Designer (a forced branch delete) both write one.

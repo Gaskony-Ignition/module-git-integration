@@ -115,7 +115,13 @@ queries) are versioned in a repository of their own, in the default **Separate**
 
 With a remote that is empty, the project's current files become its first commit and are sent to
 it. With a remote that already has commits, the project takes the remote's version of the
-branch.
+branch: every file the project has is overwritten or removed. The drawer, and the Designer's
+setup wizard before it links, warn about this. The project's files are kept first, every one as it
+was on disk, in a backup ref `refs/gitcfg/backup/<time>-link` for 7 days, and the message after
+the link names it. To get a file back, check it out from that ref in the project's folder:
+`git checkout refs/gitcfg/backup/<time>-link -- <path>` (or `git show <ref>:<path>` to read it).
+A **Pull** on a project whose repository has no commit yet (a link that failed part way) takes
+the same first checkout and keeps the same backup.
 
 In the **Combined** layout (one repository for the whole gateway, chosen under **Configure
 versioning › Layout**) every project is already in the gateway repository, and the drawer says

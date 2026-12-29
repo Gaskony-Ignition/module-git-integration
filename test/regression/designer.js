@@ -665,6 +665,23 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(opened && listed && listed.items.some((i) => i.includes('writer')), `opened=${!!opened} combo=${JSON.stringify(listed)}`);
     });
 
+    await dz('Init Repo › Yes, clone from remote › Initialize warns first that a remote with commits replaces the project\'s files, kept in a -link backup; Cancel links nothing', async () => {
+      if (!find(IR, 'JLabel', '^Repository URL:$').length) {
+        if (!hasWin(IR)) await configure();
+        await press(IR, 'Yes, clone from remote');
+        await typeInto(IR, '^JTextField ', 0, `${SRV.dev}/example-b.git`);
+      }
+      await choose(IR, 0, 'writer');
+      await press(IR, 'Initialize');
+      const shown = await waitWin('^Link to a remote$').then(() => texts('^Link to a remote$').join(' '), () => '');
+      if (shown) await answer('Link to a remote', 'Cancel');
+      await sleep(1500);
+      const still = !!hasWin(IR) && find(IR, 'AbstractButton', '^Initialize$').some((c) => c.enabled);
+      return pass(/this project's files are replaced by the remote's/.test(shown)
+        && /refs\/gitcfg\/backup\/<time>-link, for 7 days/.test(shown) && still && !exists(PC, '.git'),
+      `warning="${shown.slice(0, 200)}" wizardBack=${still} git=${exists(PC, '.git')}`);
+    });
+
     await dz('Init Repo › Yes, clone from remote › Initialize clones it, behind the progress dialog', async () => {
       if (!find(IR, 'JLabel', '^Repository URL:$').length) {
         if (!hasWin(IR)) await configure();
@@ -676,15 +693,22 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       const n = logLines().length;
       probe('seen');
       await press(IR, 'Initialize');
+      // The warning before the link (the check above), answered OK.
+      await answer('Link to a remote', 'OK');
       await waitGone(IR, 60000).catch(() => {});
+      // The project had files, so the backup they were kept in is named; closed as a person would.
+      const named = await waitWin('^Project files replaced$', 30000)
+        .then(() => texts('^Project files replaced$').join(' '), () => '');
+      if (named) await answer('Project files replaced', 'OK');
       // A local clone is over before a poll could catch the dialog, so the probe's record of
       // opened windows says whether it was shown.
       const progress = probe('seen').includes('Cloning Repository');
       const origin = gq(PC, 'remote get-url origin');
       const bar = await waitFor(() => statusText(), 30000, 'branch button').catch(() => null);
       return pass(progress && exists(PC, '.git') && origin === `${SRV.dev}/example-b.git` && headOf(PC) === remoteHead
-        && newLog(n).some((l) => /-dev writer .*example-b.* 200$/.test(l)) && bar === 'main',
-        `progress=${progress} origin=${origin} head=${headOf(PC).slice(0, 7)} remote=${remoteHead.slice(0, 7)} bar=${bar}`);
+        && newLog(n).some((l) => /-dev writer .*example-b.* 200$/.test(l)) && bar === 'main'
+        && /refs\/gitcfg\/backup\/\d{8}T\d{6}Z-link/.test(named),
+        `progress=${progress} origin=${origin} head=${headOf(PC).slice(0, 7)} remote=${remoteHead.slice(0, 7)} bar=${bar} backup="${named.slice(0, 160)}"`);
     });
 
     // ── session 2: an unversioned project (Example_A's copy), set up locally, then every panel ─

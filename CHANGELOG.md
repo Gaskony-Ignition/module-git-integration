@@ -97,22 +97,36 @@ upstream's; everything below is this fork.
 - Designer, Separate layout: a branch switch applies the changes saved for the branch only when they
   neither conflict with it nor touch a file saved since the switch; otherwise it writes nothing (a
   conflict reset the whole project, losing any file saved since the switch). The stash is kept, and
-  the Designer says so, with the stash's name and what to do: when a file was saved since, apply it
-  from the History tab once that file is committed or discarded; when it conflicts, which no retry
-  fixes, make a branch on the History tab at the commit it was saved on, switch to it and apply the
-  stash there.
+  the Designer says so, with the stash's name and what to do: when a file was saved since, discard
+  that change and apply it from the History tab (committing it instead makes the stash conflict), or
+  use a branch as for a conflict; when it conflicts, or holds a file the branch has since committed,
+  which no retry fixes, make a branch on the History tab at the commit it was saved on, switch to it
+  and apply the stash there.
 - Designer: a branch switch or Discard Changes answered by a gateway running another version of the
   module (a Designer left open across an upgrade) reloads the project and asks for a Designer
-  restart, instead of showing a raw type error after the switch or discard was already done.
+  restart, instead of showing a raw type error after the switch or discard was already done. This
+  catch is in the 4.12 Designer: a Designer left open from 4.11 still runs 4.11's code and still
+  shows the raw error after the upgrade. Restart every open Designer after upgrading the module.
+- Linking a project to a remote that already has commits, from the Projects drawer or the
+  Designer's setup wizard, replaced the project's files with the remote's and kept no copy, so a
+  project never versioned before was lost. Every file it has is now kept first in a backup ref
+  (`refs/gitcfg/backup/<time>-link`, 7 days); the drawer and the wizard warn before the link, and
+  name the backup after it. A Pull on a project whose repository has no commit yet does the same.
 - Runner release: uncommitted changes in the project are kept in a backup for 7 days before the
   release overwrites them (`refs/gitcfg/backup/<time>-release`; in Combined in the gateway
   repository), as Sync — replace keeps its own. The old project folder is set aside whole and put
-  back, with its repository, on any failure: a file saved or a repository created during the install
-  no longer leaves a half-deleted project or loses the project's git history. A release waits for a
-  Designer or page commit, pull or switch on that project to finish, and they wait for it.
-- Update from remote checks again for uncommitted changes after its fetch, just before it resets the
-  gateway repository, so a file saved while the fetch ran (in Combined, in any project) is kept and
-  the update is refused, as it is when the change was there before.
+  back, with its repository, if the swap fails: a file saved or a repository created during the
+  install no longer leaves a half-deleted project or loses the project's git history. If it cannot
+  be put back, it is left in its staging folder under `var/git-release`, never deleted. Where a
+  backup cannot hold what a release overwrites (no repository, no commit yet, gitignored files, or a
+  file saved during the swap) the replaced folder is kept for 7 days under `var/git-release/kept/`.
+  A failure after the swap answers that the release is installed and names the backup. A release
+  waits for a Designer or page commit, pull or switch on that project to finish, and they wait for
+  it.
+- Update from remote checks again for uncommitted changes after its fetch, immediately before it
+  resets the gateway repository, so a file saved while the fetch ran or while the update waited to
+  start the reset (in Combined, in any project) is kept and the update is refused, as it is when
+  the change was there before.
 - Designer, Separate layout: Pull puts reformatted files back under the project's lock, and setting a
   project up from a remote takes that lock too, so the sync timer or another pull waits for it.
 - The ignored-changes notice ("resources changed by users are ignored by Git ignore") shows on
