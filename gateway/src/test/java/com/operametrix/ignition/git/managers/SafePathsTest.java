@@ -3,6 +3,7 @@ package com.operametrix.ignition.git.managers;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -75,14 +76,50 @@ class SafePathsTest {
                 .isEqualTo("kept for 7 days at " + backup + ".");
         assertThat(SafePaths.redact("kept for 7 days at\ndata/" + backup, root))
                 .isEqualTo("kept for 7 days at\n" + backup);
-        assertThat(SafePaths.redact("data/" + backup, Path.of("./data"))).isEqualTo(backup);
         for (String below : new String[]{"projects/X/project.json", "config/resources/core/x.json",
                 "git-practice/origin.git", ".git/index.lock", ".gitignore"}) {
             assertThat(SafePaths.redact("Cannot write data/" + below, root)).isEqualTo("Cannot write " + below);
         }
     }
 
-    /** A space can be inside a folder's name, so the word {@code data} after one may be its end. */
+    /** A data folder given as {@code ./data} puts that same form in its paths. */
+    @Test
+    void aDotSlashDataFolderIsTakenOffInBothForms() {
+        Path root = Path.of("./data");
+        assertThat(SafePaths.redact("Cannot open data/var/x", root)).isEqualTo("Cannot open var/x");
+        assertThat(SafePaths.redact("Cannot open " + root.resolve("var/x"), root)).isEqualTo("Cannot open var/x");
+        assertThat(SafePaths.redact("Cannot open ../data/var/x", root)).isEqualTo("Cannot open ../data/var/x");
+    }
+
+    /**
+     * An install path that itself holds {@code " data/config/"}: the full path goes whole. Run in a
+     * JVM of its own, as the working directory is what a relative data folder is resolved against.
+     */
+    @Test
+    void anInstallPathHoldingTheRelativeFormIsStillTakenOffWhole() throws Exception {
+        Path cwd = Files.createDirectories(data.resolve("Plant data/config/ign"));
+        String classes = Path.of(SafePaths.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+                + File.pathSeparator
+                + Path.of(RedactInstallPath.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Process p = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", classes, RedactInstallPath.class.getName())
+                .directory(cwd.toFile()).redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes());
+        assertThat(p.waitFor()).as(out).isZero();
+        assertThat(out.trim()).isEqualTo("Cannot open projects/A/x");
+    }
+
+    static class RedactInstallPath {
+        public static void main(String[] args) {
+            Path root = Path.of("data");
+            System.out.println(SafePaths.redact("Cannot open " + root.toAbsolutePath().resolve("projects/A/x"), root));
+        }
+    }
+
+    /**
+     * A space can be inside a folder's name, so the word {@code data} after one may be its end. Only
+     * before a name the module does not use below the data folder: {@code Plant data/config/x} is cut.
+     */
     @Test
     void aFolderWhoseNameEndsInTheWordDataIsKept() {
         for (String other : new String[]{"Plant data/view.json", "views/Plant data/Overview/view.json"}) {
@@ -93,7 +130,8 @@ class SafePathsTest {
     @Test
     void aNameThatOnlyEndsInTheRelativeDataFolderIsKept() {
         for (String other : new String[]{"metadata/var/x", "my-data/var/x", "x.data/var/y", "/opt/data/var/x",
-                "a\\data\\var\\x", "git@host:data/projects/repo.git", "database/var/x", "no data"}) {
+                "a\\data\\var\\x", "git@host:data/projects/repo.git", "database/var/x", "no data",
+                "Großdata/var/x", "vorrådata/var/x"}) {
             assertThat(SafePaths.redact(other, Path.of("data"))).isEqualTo(other);
         }
     }

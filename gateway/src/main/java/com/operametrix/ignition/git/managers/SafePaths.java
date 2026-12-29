@@ -116,27 +116,32 @@ public final class SafePaths {
             if (root == null) {
                 continue;
             }
-            m = withoutRelative(m, root);
             for (String r : forms(root)) {
                 m = m.replace(r + "/", "").replace(r + "\\", "").replace(r, ".");
             }
+            // Last: it could cut a piece out of the install path, which the full forms then miss.
+            m = withoutRelative(m, root);
         }
         return m;
     }
 
     /**
      * A real gateway's data folder is the relative path {@code data}, so its paths read
-     * {@code data/var/...}. A name that short is also the end of other names, so it goes only where a
-     * path starts; {@code :} is no start, or {@code git@host:data/repo.git} would lose its folder. A
-     * space can be inside a folder's name ({@code Plant data/view.json}), so what follows must also be
-     * a place this module uses below the data folder.
+     * {@code data/var/...} (or {@code ./data/var/...}). A name that short is also the end of other
+     * names, so it goes only where a path starts; {@code :} is no start, or
+     * {@code git@host:data/var/repo.git} would lose its folder. A space can be inside a folder's name,
+     * so what follows must also be a place this module uses below the data folder:
+     * {@code Plant data/view.json} is kept, but {@code Plant data/config/view.json} still becomes
+     * {@code Plant config/view.json}, which reads the same as {@code Cannot open data/config/...}.
      */
     private static String withoutRelative(String m, Path root) {
         String rel = root.normalize().toString();
         if (root.isAbsolute() || rel.isEmpty()) {
             return m;
         }
-        return m.replaceAll("(?<![\\w./\\\\:-])" + Pattern.quote(rel) + "[/\\\\]" + BELOW_DATA, "");
+        // (?U): a name's letters are not only ASCII.
+        return m.replaceAll("(?U)(?<![\\w./\\\\:-])(?:\\.[/\\\\])?" + Pattern.quote(rel) + "[/\\\\]" + BELOW_DATA,
+                "");
     }
 
     private static java.util.Set<String> forms(Path root) {
