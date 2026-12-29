@@ -150,6 +150,18 @@ public final class ProjectRemote {
     }
 
     /**
+     * The pull's merge ({@link GitManager#mergeInTree}): fast-forward only per {@code ffOnly}; a
+     * conflict is listed into {@code files} and, unless {@code keepConflicts}, undone under the tree
+     * lock. Its own method so a test can hand it a {@code Git} that records where status runs.
+     */
+    static MergeResult merge(Git git, ObjectId tip, boolean ffOnly, String message, boolean keepConflicts,
+                             List<String> files) throws Exception {
+        return GitManager.mergeInTree(git, tip,
+                ffOnly ? MergeCommand.FastForwardMode.FF_ONLY : MergeCommand.FastForwardMode.FF,
+                message, keepConflicts, files);
+    }
+
+    /**
      * Merges the remote copy of the checked-out branch: a fast-forward only when the Git policy says
      * so. Refused while anything is uncommitted; a conflict is undone and its files named, unless
      * {@code keepConflicts} (the person chose "Pull and resolve conflicts"), which leaves the merge
@@ -192,8 +204,7 @@ public final class ProjectRemote {
                 ProjectScope.restoreReformatted(git, tip);
                 boolean ffOnly = GitPolicyRecord.get().fastForwardOnly();
                 List<String> files = new ArrayList<>();
-                MergeResult merge = GitManager.mergeInTree(git, tip,
-                        ffOnly ? MergeCommand.FastForwardMode.FF_ONLY : MergeCommand.FastForwardMode.FF,
+                MergeResult merge = merge(git, tip, ffOnly,
                         PolicyGate.trailer("Merge " + t.remote() + "/" + upstream), keepConflicts, files);
                 MergeResult.MergeStatus st = merge.getMergeStatus();
                 if (ffOnly && st == MergeResult.MergeStatus.ABORTED) {

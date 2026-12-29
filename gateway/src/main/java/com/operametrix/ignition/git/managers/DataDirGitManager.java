@@ -1403,6 +1403,18 @@ public class DataDirGitManager {
         return out;
     }
 
+    /**
+     * Update from's merge ({@link GitManager#mergeInTree}): fast-forward when it can, a conflict
+     * undone under the tree lock, leaving {@code untracked} (from the status it already read, under
+     * {@link #lock()}) alone. Its own method so a test can hand it a {@code Git} that records where
+     * status runs.
+     */
+    static org.eclipse.jgit.api.MergeResult updateFromMerge(Git git, ObjectId tip, String message,
+                                                            Set<String> untracked) throws Exception {
+        return GitManager.mergeInTree(git, tip, org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF, message,
+                false, null, untracked);
+    }
+
     /** What "Update from <branch>" did: kind is up-to-date, fast-forward, merge or conflict. */
     public record UpdateResult(String kind, String commit, List<String> files, String message) {}
 
@@ -1469,8 +1481,9 @@ public class DataDirGitManager {
                     boolean ff = walk.isMergedInto(walk.parseCommit(before), walk.parseCommit(tip));
                     ConfigAutoCommitter.hold(30_000);
                     try {
-                        var merge = GitManager.mergeInTree(git, tip, org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF,
-                                PolicyGate.trailer("Merge " + ORIGIN + "/" + src + " into " + current), false, null);
+                        var merge = updateFromMerge(git, tip,
+                                PolicyGate.trailer("Merge " + ORIGIN + "/" + src + " into " + current),
+                                status.getUntracked());
                         if (merge.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {
                             List<String> conflicts = new ArrayList<>(merge.getConflicts().keySet());
                             java.util.Collections.sort(conflicts);
@@ -2390,6 +2403,17 @@ public class DataDirGitManager {
     }
 
     /**
+     * The gateway repository pull's merge ({@link GitManager#mergeInTree}), with the repository's own
+     * fast-forward setting: a conflict is listed into {@code conflicts} and, unless {@code keepOpen},
+     * undone under the tree lock. Its own method so a test can hand it a {@code Git} that records
+     * where status runs.
+     */
+    static org.eclipse.jgit.api.MergeResult pullMerge(Git git, ObjectId tip, String message, boolean keepOpen,
+                                                      List<String> conflicts) throws Exception {
+        return GitManager.mergeInTree(git, tip, null, message, keepOpen, conflicts);
+    }
+
+    /**
      * {@code keepConflicts}: a manual pull the person asked to resolve here; a merge that conflicts
      * stays open (MERGE_HEAD, the conflicted files on disk), nothing is loaded into the gateway, and
      * the auto-commit commits nothing until it is finished or aborted ({@link #midOperation}).
@@ -2496,7 +2520,7 @@ public class DataDirGitManager {
                         }
                         List<String> conflicts = new ArrayList<>();
                         boolean keepOpen = keepConflicts && !delivery;
-                        var merge = GitManager.mergeInTree(git, tip, null,
+                        var merge = pullMerge(git, tip,
                                 PolicyGate.trailer("Merge " + ORIGIN + "/" + branch), keepOpen, conflicts);
                         if (!merge.getMergeStatus().isSuccessful()) {
                             if (merge.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {

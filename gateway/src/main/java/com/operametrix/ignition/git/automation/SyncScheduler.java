@@ -185,15 +185,7 @@ public final class SyncScheduler {
      * an edit a Designer saved since the clean-tree check. A merge that failed outright wrote nothing.
      */
     static MergeResult mergeOrUndo(Git git, ObjectId tracked, String message) throws Exception {
-        return GitManager.inTree(git, () -> {
-            // Under the hold: read before it, a tree step in between could change what is untracked (INTERNALS).
-            Set<String> untracked = new java.util.HashSet<>(git.status().call().getUntracked());
-            MergeResult merge = git.merge().include(tracked).setMessage(message).call();
-            if (merge.getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {
-                ProjectScope.abortMerge(git, tracked, untracked);
-            }
-            return merge;
-        });
+        return GitManager.mergeInTree(git, tracked, null, message, false, null);
     }
 
     /** The refusal (also logged) when the project has real uncommitted changes, else null. */

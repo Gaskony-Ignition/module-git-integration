@@ -2991,7 +2991,10 @@ with zipfile.ZipFile(out, 'w') as z:
       const resent = (l) => l.length >= 2 && l[0].stale && l[0].status === 403 && !l[1].stale && l[1].status === 200;
       // Only requests within 5 s of the hold's refusal: the panel renews its hold every 20 s.
       const holdSoon = o.hold.filter((x) => !x.at || x.at - o.hold[0].at < 5000);
-      return pass(o.askedAfter === 1 && o.fetch.length === 2 && resent(o.fetch) && holdSoon.length === 2 && resent(holdSoon), JSON.stringify(o));
+      // The two refusals must have landed while the first one's /csrf was still held (2 s), or a
+      // second /csrf request would not have been needed even without the sharing.
+      const together = o.fetch.length >= 1 && o.hold.length >= 1 && o.fetch[0].at && o.hold[0].at && Math.abs(o.fetch[0].at - o.hold[0].at) < 2000;
+      return pass(together && o.askedAfter === 1 && o.fetch.length === 2 && resent(o.fetch) && holdSoon.length === 2 && resent(holdSoon), JSON.stringify(o));
     });
 
     // An operation first asks the gateway for its CSRF token; one that never answered held the
