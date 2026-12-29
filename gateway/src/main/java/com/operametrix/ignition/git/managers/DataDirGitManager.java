@@ -1820,6 +1820,60 @@ public class DataDirGitManager {
     }
 
     /**
+     * Refused while an operation is open or a tracked file has a real uncommitted change: the hard
+     * reset of an update from remote would take them, in Combined every project's too.
+     */
+    static void refuseUncommittedForReset(Git git) throws Exception {
+        Repository repo = git.getRepository();
+        String busy = midOperation(repo);
+        if (busy != null) {
+            throw new RuntimeException("Refused: " + busy);
+        }
+        Path work = repo.getWorkTree().toPath();
+        List<String> edits = IgnitionReformat.realChanges(repo, git.status().call()).stream()
+                .filter(p -> !Files.isDirectory(work.resolve(p).resolve(".git"))).sorted().toList();
+        if (!edits.isEmpty()) {
+            throw new RuntimeException("Update from remote would discard " + edits.size()
+                    + " uncommitted change(s); commit or discard them first: "
+                    + String.join(", ", edits.subList(0, Math.min(10, edits.size())))
+                    + (edits.size() > 10 ? ", …" : ""));
+        }
+    }
+
+    /**
+     * Update from remote's move of the branch (and HEAD) and the working tree to {@code remoteId},
+     * under the tree lock. An existing repository is checked again for uncommitted changes first:
+     * a file saved during the fetch would otherwise go with the hard reset.
+     */
+    static void moveToRemote(Git git, String branch, ObjectId remoteId, boolean fresh) throws Exception {
+        Repository repo = git.getRepository();
+        GitManager.inTree(git, () -> {
+            if (!fresh) {
+                refuseUncommittedForReset(git);
+            }
+            git.branchCreate().setName(branch).setStartPoint(remoteId.name()).setForce(true).call();
+            repo.updateRef(Constants.HEAD).link("refs/heads/" + branch);
+            if (fresh) {
+                // Fresh repo laid over a restored working tree: config/ exists but is untracked,
+                // so a hard reset would hit checkout conflicts. Stage the remote tree (MIXED)
+                // then overwrite the tracked files via a path-checkout. clean() runs WITHOUT
+                // setCleanDirectories(true): a directory clean deletes untracked dirs wholesale,
+                // taking gitignored runtime data nested inside them with it (e.g. the tag value
+                // store config/ignition/tags/valueStore.idb) — JGit does not spare it.
+                git.reset().setMode(ResetCommand.ResetType.MIXED).setRef(remoteId.name()).call();
+                git.checkout().setStartPoint(remoteId.name()).setAllPaths(true).call();
+                git.clean().call();
+            } else {
+                // Existing repo (fast-forward): a hard reset moves tracked files (add/modify/
+                // delete) to the remote tip and leaves untracked/ignored runtime data — the tag
+                // value store, db, keystore — untouched. No clean needed.
+                git.reset().setMode(ResetCommand.ResetType.HARD).setRef(remoteId.name()).call();
+            }
+            return null;
+        });
+    }
+
+    /**
      * Bring config up to the configured remote's HEAD and apply it to the running gateway. Handles
      * two entry states:
      * <ul>
@@ -1858,19 +1912,7 @@ public class DataDirGitManager {
                 try (Git git = GitManager.getGit(dataDir())) {
                     Repository repo = git.getRepository();
                     if (!fresh) {
-                        // The hard reset below would take them, in Combined every project's too.
-                        String busy = midOperation(repo);
-                        if (busy != null) {
-                            throw new RuntimeException("Refused: " + busy);
-                        }
-                        List<String> edits = IgnitionReformat.realChanges(repo, git.status().call()).stream()
-                                .filter(p -> !isNestedRepo(p)).sorted().toList();
-                        if (!edits.isEmpty()) {
-                            throw new RuntimeException("Update from remote would discard " + edits.size()
-                                    + " uncommitted change(s); commit or discard them first: "
-                                    + String.join(", ", edits.subList(0, Math.min(10, edits.size())))
-                                    + (edits.size() > 10 ? ", …" : ""));
-                        }
+                        refuseUncommittedForReset(git);
                     }
 
                     FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
@@ -1919,28 +1961,7 @@ public class DataDirGitManager {
                         }
                     }
 
-                    // Point the branch (and HEAD) at the remote tip, then bring the working tree to it.
-                    GitManager.inTree(git, () -> {
-                        git.branchCreate().setName(branch).setStartPoint(remoteId.name()).setForce(true).call();
-                        repo.updateRef(Constants.HEAD).link("refs/heads/" + branch);
-                        if (fresh) {
-                            // Fresh repo laid over a restored working tree: config/ exists but is untracked,
-                            // so a hard reset would hit checkout conflicts. Stage the remote tree (MIXED)
-                            // then overwrite the tracked files via a path-checkout. clean() runs WITHOUT
-                            // setCleanDirectories(true): a directory clean deletes untracked dirs wholesale,
-                            // taking gitignored runtime data nested inside them with it (e.g. the tag value
-                            // store config/ignition/tags/valueStore.idb) — JGit does not spare it.
-                            git.reset().setMode(ResetCommand.ResetType.MIXED).setRef(remoteId.name()).call();
-                            git.checkout().setStartPoint(remoteId.name()).setAllPaths(true).call();
-                            git.clean().call();
-                        } else {
-                            // Existing repo (fast-forward): a hard reset moves tracked files (add/modify/
-                            // delete) to the remote tip and leaves untracked/ignored runtime data — the tag
-                            // value store, db, keystore — untouched. No clean needed.
-                            git.reset().setMode(ResetCommand.ResetType.HARD).setRef(remoteId.name()).call();
-                        }
-                        return null;
-                    });
+                    moveToRemote(git, branch, remoteId, fresh);
 
                     applyConfigToRunningGateway();
                     if (GitManager.combined()) {

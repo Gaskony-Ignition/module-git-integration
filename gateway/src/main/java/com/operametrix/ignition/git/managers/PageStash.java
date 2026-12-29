@@ -161,30 +161,45 @@ public final class PageStash {
             throw new Refusal(name + " also holds " + out + ", which is outside " + where(repo, config)
                     + ", so it cannot be applied from here.");
         }
+        List<String> done = applyOnto(git, e.commit(), e.files(), head, name, repo::toProjectPath);
+        if (pop) {
+            drop(git, e);
+        }
+        return new Applied(e.commit(), done);
+    }
+
+    /**
+     * Writes {@code stashCommit} (git's stash format) onto the working tree at {@code head}: refused,
+     * with nothing written, when one of its {@code files} has an uncommitted change, when it conflicts
+     * with HEAD, or when one of its untracked files exists again. Returns the files written.
+     */
+    static List<String> applyOnto(Git git, RevCommit stashCommit, List<String> files, ObjectId head, String name,
+                                  java.util.function.UnaryOperator<String> show) throws Exception {
+        Repository r = git.getRepository();
         List<String> busy = new ArrayList<>();
         Status s = git.status().call();
         for (String f : IgnitionReformat.realChanges(r, s)) {
-            if (e.files().contains(f)) {
+            if (files.contains(f)) {
                 busy.add(f);
             }
         }
         if (!busy.isEmpty()) {
             throw new Refusal(name + " would overwrite " + busy.size() + " uncommitted change(s) (first: "
-                    + repo.toProjectPath(busy.get(0)) + "). Commit, stash or discard them first.");
+                    + show.apply(busy.get(0)) + "). Commit, stash or discard them first.");
         }
         List<String> written = new ArrayList<>();
         List<String> loose = new ArrayList<>();
         ObjectId result;
         ObjectId untrackedTree = null;
         try (RevWalk w = new RevWalk(r)) {
-            RevCommit stash = w.parseCommit(e.commit());
+            RevCommit stash = w.parseCommit(stashCommit);
             RevCommit h = w.parseCommit(head);
             ResolveMerger m = (ResolveMerger) MergeStrategy.RECURSIVE.newMerger(r, true);
             m.setBase(stash.getParent(0));
             if (!m.merge(h, stash)) {
                 List<String> at = m.getUnmergedPaths();
                 throw new Refusal(name + " conflicts with " + r.getBranch()
-                        + (at.isEmpty() ? "" : " at " + repo.toProjectPath(at.get(0)))
+                        + (at.isEmpty() ? "" : " at " + show.apply(at.get(0)))
                         + ". Nothing was changed; the stash is kept.");
             }
             result = m.getResultTreeId();
@@ -195,7 +210,7 @@ public final class PageStash {
                 Path work = r.getWorkTree().toPath();
                 for (String f : loose) {
                     if (Files.exists(work.resolve(f), LinkOption.NOFOLLOW_LINKS)) {
-                        throw new Refusal(name + " holds the untracked file " + repo.toProjectPath(f)
+                        throw new Refusal(name + " holds the untracked file " + show.apply(f)
                                 + ", which exists again. Nothing was changed; the stash is kept.");
                     }
                 }
@@ -217,10 +232,7 @@ public final class PageStash {
             throw new Refusal(name + " could not be written (" + ex.getMessage() + "). Nothing was changed;"
                     + " the stash is kept.");
         }
-        if (pop) {
-            drop(git, e);
-        }
-        return new Applied(e.commit(), done);
+        return done;
     }
 
     /** Drops the stash entry {@code sha} names. */

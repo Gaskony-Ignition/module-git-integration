@@ -94,7 +94,7 @@ class CombinedSafetyTest {
     void checkoutGoesAheadOverReformattedFiles() throws Exception {
         write(otherProject, "{\n  \"o\": 1\n}");
 
-        assertThat(GitManager.checkoutBranch(repo, "feature")).isTrue();
+        assertThat(GitManager.checkoutBranch(repo, "feature")).isEmpty();
 
         assertThat(git.getRepository().getBranch()).isEqualTo("feature");
         assertThat(git.stashList().call()).isEmpty();

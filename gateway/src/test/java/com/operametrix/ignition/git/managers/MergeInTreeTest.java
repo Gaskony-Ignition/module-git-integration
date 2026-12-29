@@ -55,18 +55,24 @@ class MergeInTreeTest {
         return git.commit().setMessage(msg).setAuthor("t", "t@x").setCommitter("t", "t@x").call();
     }
 
-    /** Ours and theirs both change V and delete D; theirs also adds N. Returns theirs; HEAD is ours. */
+    /**
+     * Ours and theirs both change V (differently) and delete D, and make the same change to S;
+     * theirs also adds N. Returns theirs; HEAD is ours.
+     */
     RevCommit conflicting() throws Exception {
         git = Git.init().setDirectory(dir.toFile()).call();
         write("views/V/view.json", "{\"v\":1}");
         write("views/D/view.json", "{\"d\":1}");
+        write("views/S/view.json", "{\"s\":1}");
         RevCommit base = commit("init");
         write("views/V/view.json", "{\"v\":2}");
         write("views/N/view.json", "{\"n\":1}");
+        write("views/S/view.json", "{\"s\":2}");
         git.rm().addFilepattern("views/D/view.json").call();
         RevCommit theirs = commit("theirs");
         git.reset().setMode(ResetCommand.ResetType.HARD).setRef(base.getName()).call();
         write("views/V/view.json", "{\"v\":3}");
+        write("views/S/view.json", "{\"s\":2}");
         git.rm().addFilepattern("views/D/view.json").call();
         commit("ours");
         return theirs;
@@ -130,6 +136,25 @@ class MergeInTreeTest {
 
         assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
         assertThat(Files.readString(dir.resolve("views/D/view.json"))).isEqualTo("{\"mine\":1}");
+        assertThat(Files.readString(dir.resolve("views/V/view.json"))).isEqualTo("{\"v\":3}");
+        assertThat(dir.resolve("views/N/view.json")).doesNotExist();
+        assertThat(git.getRepository().readMergeHeads()).isNull();
+    }
+
+    /**
+     * Ignition saves S, which both sides changed alike, before the merge; V conflicts: the merge
+     * keeps HEAD's S and never writes it, so the automatic undo leaves the saved bytes.
+     */
+    @Test
+    void theUndoLeavesASavedFileBothSidesChangedAlike() throws Exception {
+        RevCommit theirs = conflicting();
+        write("views/S/view.json", "{\"mine\":1}");
+
+        MergeResult m = GitManager.mergeInTree(probe(), theirs, MergeCommand.FastForwardMode.FF, "Merge",
+                false, new ArrayList<>());
+
+        assertThat(Files.readString(dir.resolve("views/S/view.json"))).isEqualTo("{\"mine\":1}");
+        assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
         assertThat(Files.readString(dir.resolve("views/V/view.json"))).isEqualTo("{\"v\":3}");
         assertThat(dir.resolve("views/N/view.json")).doesNotExist();
         assertThat(git.getRepository().readMergeHeads()).isNull();

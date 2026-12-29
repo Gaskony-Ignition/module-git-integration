@@ -49,7 +49,11 @@ public interface GitScriptInterface {
     List<String> getRemoteBranches(String projectName) throws Exception;
     String getCurrentBranch(String projectName) throws Exception;
     boolean createBranch(String projectName, String branchName) throws Exception;
-    boolean checkoutBranch(String projectName, String branchName) throws Exception;
+    /**
+     * Switch branch. Returns "" when done; otherwise the note to show the user: the switch was made,
+     * but the uncommitted changes saved for the branch were kept in the stash, unapplied.
+     */
+    String checkoutBranch(String projectName, String branchName) throws Exception;
 
     /**
      * Per local branch: name, upstream (null if none), gone, ahead, merged, protectedReason (null,

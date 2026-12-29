@@ -771,12 +771,16 @@ public class GitManager {
 
     private static final String STASH_PREFIX = "auto-stash: ";
 
-    public static boolean checkoutBranch(Path projectFolderPath, String branchName) throws Exception {
+    /** The switch with its per-branch stash: "" when done, else the note that the stash was kept. */
+    public static String checkoutBranch(Path projectFolderPath, String branchName) throws Exception {
         return checkoutBranch(projectFolderPath, branchName, true);
     }
 
-    /** A Designer checkout: per-branch stash in Separate, refused while anything is uncommitted in Combined. */
-    public static boolean checkoutBranch(RepoLocator.Repo repo, String branchName) throws Exception {
+    /**
+     * A Designer checkout: per-branch stash in Separate, refused while anything is uncommitted in
+     * Combined. Returns "" when done, else the note that the branch's stash was kept unapplied.
+     */
+    public static String checkoutBranch(RepoLocator.Repo repo, String branchName) throws Exception {
         if (!repo.scoped()) {
             return checkoutBranch(repo.root(), branchName, true);
         }
@@ -823,7 +827,7 @@ public class GitManager {
                 + (files.size() > 20 ? "\n... and " + (files.size() - 20) + " more" : "");
     }
 
-    private static boolean checkoutBranch(Path projectFolderPath, String branchName, boolean stash)
+    private static String checkoutBranch(Path projectFolderPath, String branchName, boolean stash)
             throws Exception {
         // Stash, checkout and apply as one step for a list read (treeLockFor), which otherwise saw
         // the stashed changes as gone in between.
@@ -832,7 +836,7 @@ public class GitManager {
         }
     }
 
-    private static boolean switchTree(Path projectFolderPath, String branchName, boolean stash)
+    private static String switchTree(Path projectFolderPath, String branchName, boolean stash)
             throws Exception {
         try (Git git = getGit(projectFolderPath)) {
             String currentBranch = git.getRepository().getBranch();
@@ -845,10 +849,7 @@ public class GitManager {
             // If a local branch with this name already exists, just switch to it.
             if (localBranchExists(git, branchName)) {
                 git.checkout().setName(branchName).call();
-                if (stash) {
-                    applyStash(git, branchName);
-                }
-                return true;
+                return stash ? applyStash(git, branchName) : "";
             }
 
             // Otherwise treat branchName as a remote-tracking branch "<remote>/<branch>". The remote
@@ -877,11 +878,7 @@ public class GitManager {
             }
 
             // Apply stashed changes for the target branch if any exist
-            if (stash) {
-                applyStash(git, localName);
-            }
-
-            return true;
+            return stash ? applyStash(git, localName) : "";
         }
     }
 
@@ -909,34 +906,37 @@ public class GitManager {
         }
     }
 
-    static void applyStash(Git git, String branchName) throws Exception {
+    /**
+     * Applies the stash saved for {@code branchName}, as the page's Apply does: merged in memory
+     * first, refused when it conflicts or one of its files has a change saved since the checkout,
+     * and written only once both pass, so nothing on disk is lost either way. Returns "" when it was
+     * applied (or there was none), else the note for the user that it is kept in the stash.
+     */
+    static String applyStash(Git git, String branchName) throws Exception {
         String targetMessage = STASH_PREFIX + branchName;
         Collection<RevCommit> stashes = git.stashList().call();
         int index = 0;
         for (RevCommit stash : stashes) {
             if (stash.getFullMessage().strip().equals(targetMessage)) {
+                Repository r = git.getRepository();
                 try {
-                    git.stashApply().setStashRef("stash@{" + index + "}").call();
-                } catch (org.eclipse.jgit.api.errors.StashApplyFailureException e) {
-                    // Put back only the files the stash holds, which the half-applied stash may have
-                    // written: a hard reset would also take a file Ignition saved since the checkout.
-                    // The stash itself is kept: it is the user's unsaved work.
-                    logger.warn("Uncommitted changes saved for branch '" + branchName + "' conflict with it now;"
-                            + " they are kept in the repository's stash (" + stash.getName().substring(0, 7)
-                            + ") and were not applied.", e);
-                    Repository r = git.getRepository();
-                    List<String> files = new ArrayList<>(ProjectScope.changedBetween(r, stash.getParent(0), stash));
-                    if (stash.getParentCount() > 1) {
-                        files.addAll(ProjectScope.changedBetween(r, stash.getParent(0), stash.getParent(1)));
-                    }
-                    ProjectScope.undo(git, new ArrayList<>(new java.util.TreeSet<>(files)), stash);
-                    return;
+                    PageStash.applyOnto(git, stash, PageStash.files(r, stash), r.resolve(Constants.HEAD),
+                            "The stash \"" + targetMessage + "\"", f -> f);
+                } catch (Refusal e) {
+                    String note = "Your uncommitted changes saved for " + branchName + " were not applied: "
+                            + e.getMessage() + "\nThey are kept in the repository's stash as \"" + targetMessage
+                            + "\" (" + stash.getName().substring(0, 7) + "). Nothing on disk was changed."
+                            + " Apply it from the gateway's Git page once the files it names are committed"
+                            + " or discarded.";
+                    logger.warn(note);
+                    return note;
                 }
                 git.stashDrop().setStashRef(index).call();
-                return;
+                return "";
             }
             index++;
         }
+        return "";
     }
 
     public static List<String> getResourceDiffContent(String projectName, String resourcePath) {

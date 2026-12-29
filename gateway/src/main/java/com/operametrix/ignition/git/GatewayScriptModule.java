@@ -1143,14 +1143,14 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     }
 
     @Override
-    protected boolean checkoutBranchImpl(String projectName, String branchName) throws Exception {
+    protected String checkoutBranchImpl(String projectName, String branchName) throws Exception {
         projectName = project(projectName);
         PolicyGate.check(PolicyGate.Action.BRANCH_SWITCH);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         if (repo.scoped()) {
             requireGatewayWrite("a branch switch");
             org.eclipse.jgit.lib.ObjectId before = headOf(repo.root());
-            boolean result;
+            String result;
             synchronized (GitManager.lockFor(repo)) {
                 ConfigAutoCommitter.hold(30_000);
                 result = GitManager.checkoutBranch(repo, branchName);
@@ -1159,7 +1159,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             auditCheckout(projectName, repo.root(), branchName);
             return result;
         }
-        boolean result;
+        String result;
         // Separate: the project's own lock, which its sync timer and page routes take too.
         synchronized (GitManager.lockFor(repo)) {
             result = GitManager.checkoutBranch(getProjectFolderPath(projectName), branchName);

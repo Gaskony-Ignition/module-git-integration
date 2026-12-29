@@ -69,7 +69,7 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     }
 
     @Override
-    public boolean checkoutBranch(String projectName, String branchName) throws Exception {
+    public String checkoutBranch(String projectName, String branchName) throws Exception {
         return checkoutBranchImpl(projectName, branchName);
     }
 
@@ -262,7 +262,7 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     protected abstract List<String> getRemoteBranchesImpl(String projectName) throws Exception;
     protected abstract String getCurrentBranchImpl(String projectName) throws Exception;
     protected abstract boolean createBranchImpl(String projectName, String branchName) throws Exception;
-    protected abstract boolean checkoutBranchImpl(String projectName, String branchName) throws Exception;
+    protected abstract String checkoutBranchImpl(String projectName, String branchName) throws Exception;
     protected abstract String deleteBranchImpl(String projectName, String branchName, boolean force) throws Exception;
     protected abstract Dataset getLocalBranchInfoImpl(String projectName) throws Exception;
     protected abstract String getRepositoryLayoutImpl();

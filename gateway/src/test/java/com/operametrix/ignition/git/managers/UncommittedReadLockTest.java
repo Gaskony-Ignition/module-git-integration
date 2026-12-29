@@ -83,9 +83,9 @@ class UncommittedReadLockTest {
 
     @Test
     void aDesignerBranchSwitchWaitsForTheTreeLock() throws Exception {
-        LockProbe.Outcome<Boolean> o = LockProbe.run(tree(), () -> GitManager.checkoutBranch(tmp, "other"));
+        LockProbe.Outcome<String> o = LockProbe.run(tree(), () -> GitManager.checkoutBranch(tmp, "other"));
         assertThat(o.blocked()).isTrue();
-        assertThat(o.value()).isTrue();
+        assertThat(o.value()).isEmpty();
         assertThat(git.getRepository().getBranch()).isEqualTo("other");
     }
 

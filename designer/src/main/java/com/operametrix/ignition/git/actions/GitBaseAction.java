@@ -264,6 +264,14 @@ public class GitBaseAction {
         progress.setVisible(true);
     }
 
+    /** The gateway's note that a switch kept the branch's saved changes in the stash, unapplied. */
+    private static void showStashNote(String note) {
+        if (note != null && !note.isBlank()) {
+            JOptionPane.showMessageDialog(context.getFrame(), wrap(note, 90), "Switch branch",
+                    JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
     /**
      * The gateway's plain message, with the original exception under Details when it sent one
      * (after {@link PullText#DETAILS}), instead of a raw JGit exception as the headline.
@@ -340,7 +348,8 @@ public class GitBaseAction {
         try {
             closeAllEditorTabs();
             beginLocalSwitch();
-            offEdt("Switching to " + target, () -> rpc.checkoutBranch(projectName, target));
+            String note = offEdt("Switching to " + target, () -> rpc.checkoutBranch(projectName, target));
+            showStashNote(note);
         } catch (Exception ex) {
             showPlainError(ex.getCause() != null ? ex.getCause() : ex);
             return;
@@ -418,8 +427,9 @@ public class GitBaseAction {
         try {
             closeAllEditorTabs();
             beginLocalSwitch();
-            offEdt("Switching to " + branchName, () -> rpc.checkoutBranch(projectName, branchName));
+            String note = offEdt("Switching to " + branchName, () -> rpc.checkoutBranch(projectName, branchName));
             pullProjectFromGateway();
+            showStashNote(note);
         } catch (Exception ex) {
             ErrorUtil.showError(ex);
         } finally {

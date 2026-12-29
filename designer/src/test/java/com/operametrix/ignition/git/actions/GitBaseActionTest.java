@@ -262,6 +262,24 @@ class GitBaseActionTest {
     }
 
     @Test
+    void checkoutSaysWhenTheBranchsStashWasKeptUnapplied() throws Exception {
+        doReturn("Not applied: kept in the stash as \"auto-stash: dev\" (abc1234).")
+                .when(fx.rpc).checkoutBranch(PROJECT, "dev");
+        Edt.run(() -> GitBaseAction.handleCheckoutAction("dev"));
+        verify(fx.frame).updateProject();
+        assertThat(fx.dialogsSaying("kept in the stash as \"auto-stash: dev\"")).hasSize(1);
+        assertThat(fx.titles).containsExactly("Switch branch");
+    }
+
+    @Test
+    void checkoutThatAppliedItsStashShowsNoDialog() throws Exception {
+        doReturn("").when(fx.rpc).checkoutBranch(PROJECT, "dev");
+        Edt.run(() -> GitBaseAction.handleCheckoutAction("dev"));
+        verify(fx.frame).updateProject();
+        assertThat(fx.dialogs).isEmpty();
+    }
+
+    @Test
     void checkoutRefusedByPolicyKeepsTheTabsAndAsksNothing() throws Exception {
         refuse("BRANCH_SWITCH\toff in deployment mode Prod");
         Edt.run(() -> GitBaseAction.handleCheckoutAction("dev"));

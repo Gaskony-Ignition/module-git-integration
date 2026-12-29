@@ -1,0 +1,93 @@
+package com.operametrix.ignition.git.managers;
+
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.transport.RefSpec;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Update from remote checks for uncommitted changes, fetches, then hard-resets the gateway
+ * repository to the remote tip ({@link DataDirGitManager#moveToRemote}). A file Ignition saves
+ * while the fetch is on the network is caught by the check repeated just before the reset: the
+ * save stays and the branch does not move.
+ */
+class UpdateFromRemoteRecheckTest {
+
+    @TempDir
+    Path dir;
+
+    @Test
+    void aFileSavedDuringTheFetchRefusesTheResetAndStays() throws Exception {
+        Path origin = dir.resolve("origin");
+        Path data = dir.resolve("data");
+        String file = "config/resources/core/a/config.json";
+        try (Git o = Git.init().setDirectory(origin.toFile()).setInitialBranch("main").call()) {
+            Files.createDirectories(origin.resolve(file).getParent());
+            Files.writeString(origin.resolve(file), "{\"a\":1}");
+            o.add().addFilepattern(".").call();
+            o.commit().setMessage("init").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+            try (Git git = Git.cloneRepository().setURI(origin.toUri().toString()).setDirectory(data.toFile())
+                    .call()) {
+                Files.writeString(origin.resolve(file), "{\"a\":2}");
+                o.add().addFilepattern(".").call();
+                o.commit().setMessage("two").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+                ObjectId before = git.getRepository().resolve("HEAD");
+
+                // As updateFromRemote: the check, then the fetch, during which Ignition saves the file.
+                DataDirGitManager.refuseUncommittedForReset(git);
+                git.fetch().setRemote("origin")
+                        .setRefSpecs(new RefSpec("+refs/heads/main:refs/remotes/origin/main"))
+                        .setTransportConfigCallback(t -> {
+                            try {
+                                Files.writeString(data.resolve(file), "{\"saved\":1}");
+                            } catch (java.io.IOException e) {
+                                throw new java.io.UncheckedIOException(e);
+                            }
+                        })
+                        .call();
+                ObjectId remoteId = git.getRepository().resolve("refs/remotes/origin/main");
+
+                Throwable refused = org.assertj.core.api.Assertions.catchThrowable(
+                        () -> DataDirGitManager.moveToRemote(git, "main", remoteId, false));
+
+                assertThat(Files.readString(data.resolve(file))).isEqualTo("{\"saved\":1}");
+                assertThat(git.getRepository().resolve("HEAD")).isEqualTo(before);
+                assertThat(refused).isInstanceOf(RuntimeException.class)
+                        .hasMessageContaining("Update from remote would discard 1 uncommitted change(s)")
+                        .hasMessageContaining(file);
+            }
+        }
+    }
+
+    @Test
+    void withNothingSavedTheResetMovesToTheRemoteTip() throws Exception {
+        Path origin = dir.resolve("origin");
+        Path data = dir.resolve("data");
+        String file = "config/resources/core/a/config.json";
+        try (Git o = Git.init().setDirectory(origin.toFile()).setInitialBranch("main").call()) {
+            Files.createDirectories(origin.resolve(file).getParent());
+            Files.writeString(origin.resolve(file), "{\"a\":1}");
+            o.add().addFilepattern(".").call();
+            o.commit().setMessage("init").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+            try (Git git = Git.cloneRepository().setURI(origin.toUri().toString()).setDirectory(data.toFile())
+                    .call()) {
+                Files.writeString(origin.resolve(file), "{\"a\":2}");
+                o.add().addFilepattern(".").call();
+                ObjectId tip = o.commit().setMessage("two").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+                git.fetch().setRemote("origin")
+                        .setRefSpecs(new RefSpec("+refs/heads/main:refs/remotes/origin/main")).call();
+
+                DataDirGitManager.moveToRemote(git, "main", tip, false);
+
+                assertThat(git.getRepository().resolve("HEAD")).isEqualTo(tip);
+                assertThat(Files.readString(data.resolve(file))).isEqualTo("{\"a\":2}");
+            }
+        }
+    }
+}
