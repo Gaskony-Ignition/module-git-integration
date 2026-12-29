@@ -98,8 +98,9 @@ upstream's; everything below is this fork.
   neither conflict with it nor touch a file saved since the switch; otherwise it writes nothing (a
   conflict reset the whole project, losing any file saved since the switch). The stash is kept, and
   the Designer says so with one message, whatever the reason: the stash's name, and the route that
-  always works, a branch made on the History tab at the commit it was saved on, a switch to it and
-  the stash applied there.
+  works, a branch made on the History tab at the commit it was saved on, a switch to it and the
+  stash popped there; if History does not list the commit, `git stash branch <name> <sha>` run in
+  the project folder does the same (it leaves the stash on the list, so drop it afterwards).
 - Designer: a branch switch or Discard Changes answered by a gateway running another version of the
   module (a Designer left open across an upgrade) reloads the project and asks for a Designer
   restart, instead of showing a raw type error after the switch or discard was already done. This
@@ -112,9 +113,11 @@ upstream's; everything below is this fork.
   a link to a remote with commits or a Pull on a repository with no commit yet replaces anything,
   the whole project folder (its `.git`, gitignored files and uncommitted edits included) is moved or
   copied to `var/git-release/kept/<project>/<UTC time>`, every time, and kept for 7 days. Backups
-  older than that are removed at start-up and before each new one, and by nothing else. Every
-  message after that point, success or failure, names the backup's path; to undo, copy it back.
-  Each release or link keeps one full copy of the project for 7 days, so allow that much disk. The
+  older than that are removed at start-up and before each new one, and by nothing else; one
+  that cannot be deleted is logged and stops nothing. Every message after that point, success or
+  failure, names the backup's path (to undo, copy it back), except when a release's swap fails: the
+  project folder is then moved back as it was, `.git` included, and the message says so and names
+  the backup of whatever was in its place, if anything. Each release or link keeps one full copy of the project for 7 days, so allow that much disk. The
   drawer and the wizard say so before the link and name the backup after it; a release's answer
   carries it as `backup`. A release waits for a Designer or page commit, pull or switch on that
   project to finish, and they wait for it.

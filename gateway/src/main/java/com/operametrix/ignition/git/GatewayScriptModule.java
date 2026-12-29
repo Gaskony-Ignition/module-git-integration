@@ -1794,7 +1794,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         }
     }
 
-    private void setupGitFromRemoteRepo(String projectName, String userName, String remoteName,
+    void setupGitFromRemoteRepo(String projectName, String userName, String remoteName,
                                         String defaultBranch, Git git) throws Exception {
         // The writers' lock, as every tree step: a Designer pull or the sync timer on the same
         // repository waits for the first checkout. The project's files are replaced by the
@@ -1804,21 +1804,24 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             backup = ProjectLink.checkoutOver(git, projectName, remoteName, defaultBranch);
         }
         try {
+            // Loaded before the history is fetched: a network failure then still leaves the gateway
+            // running the files that are on disk.
+            GitProjectManager.importProject(projectName);
+            GitTagManager.importTagManager(projectName);
+            GitThemeManager.importTheme(projectName);
+            GitImageManager.importImages(projectName);
             // Unshallow to pull full commit history for the History panel
             FetchCommand unshallow = git.fetch()
                     .setRemote(remoteName)
                     .setUnshallow(true);
             setAuthentication(unshallow, projectName, userName, remoteName);
             unshallow.call();
-            GitProjectManager.importProject(projectName);
-            GitTagManager.importTagManager(projectName);
-            GitThemeManager.importTheme(projectName);
-            GitImageManager.importImages(projectName);
         } catch (Exception e) {
             logger.error(e.toString(), e);
+            // With DETAILS the page and the Designer show this sentence, not only the cause's.
             throw new RuntimeException("Project '" + projectName + "' now has " + remoteName + "/" + defaultBranch
-                    + "'s files, but fetching its history or loading them failed: " + (e.getMessage() == null ? e.toString() : e.getMessage())
-                    + "; the project folder as it was is kept for 7 days at " + backup, e);
+                    + "'s files, but loading them or fetching its history failed: " + PullGuard.plain(e)
+                    + "; the project folder as it was is kept for 7 days at " + backup + PullGuard.DETAILS + e, e);
         }
         logger.info("Project '" + projectName + "' now has " + remoteName + "/" + defaultBranch
                 + "'s files; the project folder as it was is kept for 7 days at " + backup + ".");

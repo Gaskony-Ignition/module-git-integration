@@ -582,10 +582,11 @@ async function sep1() {
     const backup = (linkReply && linkReply.json && linkReply.json.backup) || '';
     const onGw = (rel) => asGw(`test -f ${DATA}/${rel} && echo yes || echo no`) === 'yes';
     const gone = !onGw('projects/Example_A/link-only/data.txt');
-    const named = backup.startsWith(`${DATA}/var/git-release/kept/Example_A/`) && /\/\d{8}T\d{6}Z$/.test(backup);
-    const kept = named ? asGw(`cat ${backup}/link-only/data.txt`) : '';
+    // Below the data folder: the page never names where the gateway is installed.
+    const named = backup.startsWith('var/git-release/kept/Example_A/') && /\/\d{8}T\d{6}Z$/.test(backup);
+    const kept = named ? asGw(`cat ${DATA}/${backup}/link-only/data.txt`) : '';
     // Recovered as the docs say: copied back from the backup into the project.
-    if (named) asGw(`mkdir -p ${DATA}/projects/Example_A/link-only && cp ${backup}/link-only/data.txt ${DATA}/projects/Example_A/link-only/`);
+    if (named) asGw(`mkdir -p ${DATA}/projects/Example_A/link-only && cp ${DATA}/${backup}/link-only/data.txt ${DATA}/projects/Example_A/link-only/`);
     const back = onGw('projects/Example_A/link-only/data.txt');
     if (back) asGw(`rm -rf ${DATA}/projects/Example_A/link-only`);
     return pass(named && gone && kept.trim() === 'kept by the link' && back,

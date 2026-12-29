@@ -42,8 +42,8 @@ import java.util.stream.Stream;
  *
  * <p>A release is authoritative: uncommitted edits on the gateway are overwritten, as with any
  * deployment. Before anything is replaced, every time, the whole project folder is moved to
- * {@code var/git-release/kept/<project>/<UTC time>} and kept there seven days; every answer after
- * that, success or failure, names it. The upload is streamed to {@code var/git-release}, outside
+ * {@code var/git-release/kept/<project>/<UTC time>} and kept there seven days; a swap that
+ * fails moves it back, and every answer says where it is. The upload is streamed to {@code var/git-release}, outside
  * {@code projects/}, so a scan never sees a half-written project, then moved into place on the same
  * filesystem.
  */
@@ -165,13 +165,20 @@ public final class ReleaseReceiver {
 
     /**
      * Swaps the release in ({@link #replace}), then records it (Combined) and loads it. Every answer
-     * from here on, success or failure, names the backup of the replaced project folder.
+     * from the swap on says where the project folder as it was is: the backup of the replaced folder,
+     * or, after a failed swap, back in place (with the backup of what was in its place, if anything).
      */
     static String install(String project, String version, Path staged, int files, boolean keep,
                           HttpServletResponse resp) throws Exception {
-        Installed installed = replace(project, staged, keep);
-        String propsNote = installed.propsNote();
         String label = version.isEmpty() ? project : project + " " + version;
+        Installed installed;
+        try {
+            installed = replace(project, staged, keep);
+        } catch (SwapFailed e) {
+            return failed(project, "The release " + label + " was not installed: " + e.getMessage(), false,
+                    e.backup == null ? null : e.backup.toString(), e, resp);
+        }
+        String propsNote = installed.propsNote();
         String kept = "; the replaced project folder is kept for 7 days at " + installed.backup();
         String committed;
         try {
@@ -182,17 +189,8 @@ public final class ReleaseReceiver {
                     : null;
             GitProjectManager.importProject(project);
         } catch (Exception e) {
-            String message = "The release " + label + " is installed in the project folder, but recording or"
-                    + " loading it failed: " + GitEvents.reason(e) + kept;
-            logger.warn("{}", message, e);
-            resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            GitEvents.fire(GitEvent.of(GitEvent.RELEASE).project(project).user("runner").failure(message));
-            JsonObject o = new JsonObject();
-            o.addProperty("ok", false);
-            o.addProperty("error", message);
-            o.addProperty("installed", true);
-            o.addProperty("backup", installed.backup());
-            return o.toString();
+            return failed(project, "The release " + label + " is installed in the project folder, but recording or"
+                    + " loading it failed: " + GitEvents.reason(e) + kept, true, installed.backup(), e, resp);
         }
         try {
             GatewayHook.getContext().getProjectManager().requestScan();
@@ -225,13 +223,30 @@ public final class ReleaseReceiver {
         return o.toString();
     }
 
+    /** Answers, logs and records a failure from the swap on, in {@code message}'s own words. */
+    private static String failed(String project, String message, boolean installed, String backup, Exception e,
+                                 HttpServletResponse resp) {
+        logger.warn("{}", message, e);
+        resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        GitEvents.fire(GitEvent.of(GitEvent.RELEASE).project(project).user("runner").failure(message));
+        JsonObject o = new JsonObject();
+        o.addProperty("ok", false);
+        o.addProperty("error", message);
+        o.addProperty("installed", installed);
+        if (backup != null) {
+            o.addProperty("backup", backup);
+        }
+        return o.toString();
+    }
+
     /** What {@link #replace} did: the project-properties note (may be null) and the backup's path. */
     record Installed(String propsNote, String backup) {
     }
 
     /**
-     * Test seam: called once the old folder is in its backup ({@code kept}) and once the release is
-     * in place ({@code release-moved}).
+     * Test seam: called once the old folder is in its backup ({@code kept}), once the release is in
+     * place ({@code release-moved}) and, after a failure, once the target is clear for the old
+     * folder to go back ({@code cleared}).
      */
     static volatile java.util.function.Consumer<String> swapStep = step -> {
     };
@@ -244,7 +259,7 @@ public final class ReleaseReceiver {
      * takes them, so no commit, pull or switch runs during the swap. First, every time, the project
      * folder is moved whole to its backup ({@link ProjectBackup#moveAside}, seven days); then the
      * staged folder is moved in and the backup's {@code .git} and project properties copied into it.
-     * A failure after the backup is answered with its path; nothing is put back automatically.
+     * On a failure after the backup the folder is moved back ({@link #putBack}).
      */
     static Installed replace(String project, Path staged, boolean keep) throws Exception {
         Path target = GitManager.getProjectFolderPath(project);
@@ -267,11 +282,42 @@ public final class ReleaseReceiver {
                             Files.isRegularFile(oldProps) ? Files.readAllBytes(oldProps) : null, keep, "release",
                             project, GitEvent.of(GitEvent.RELEASE).project(project).user("runner"));
                     return new Installed(note, backup.toString());
-                } catch (Exception e) {
-                    throw new IOException(GitEvents.reason(e) + "; the project folder as it was is kept for 7 days at "
-                            + backup + " (copy it back to " + target + " to restore it)", e);
+                } catch (Throwable e) {
+                    throw putBack(project, target, backup, e);
                 }
             }
+        }
+    }
+
+    /**
+     * The swap failed: whatever is at the target is moved to a backup of its own and the project
+     * folder moved back. Two renames; nothing is deleted. Answers what to throw.
+     */
+    private static SwapFailed putBack(String project, Path target, Path backup, Throwable cause) {
+        String failed = GitEvents.reason(cause);
+        try {
+            Path other = Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                    ? ProjectBackup.moveAside(project, target) : null;
+            swapStep.accept("cleared");
+            Files.move(backup, target);
+            return new SwapFailed(failed + "; the project folder was put back as it was"
+                    + (other == null ? "" : ", and what was in its place is kept for 7 days at " + other),
+                    other, cause);
+        } catch (IOException | RuntimeException e) {
+            cause.addSuppressed(e);
+            return new SwapFailed(failed + "; putting the project folder back failed too (" + GitEvents.reason(e)
+                    + "): as it was, it is kept for 7 days at " + backup + " (copy it back to " + target
+                    + " to restore it)", backup, cause);
+        }
+    }
+
+    /** A failed swap: the message says where the project folder is, {@code backup} (may be null) what was kept. */
+    static final class SwapFailed extends IOException {
+        final Path backup;
+
+        SwapFailed(String message, Path backup, Throwable cause) {
+            super(message, cause);
+            this.backup = backup;
         }
     }
 

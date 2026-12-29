@@ -1493,9 +1493,9 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const file = fileOf(PL, STASHED);
       for (const l of left) g(PL, `stash drop -q ${l.split('\t')[0]}`);
       return pass(away && saved.length === 1 && back && shown && left.length === 1 && file === 'moved'
-        && /were not applied: .* conflicts with main/.test(said)
+        && said.includes('saved for main were not applied, so nothing on disk was overwritten')
         && said.includes(`pick commit ${base.slice(0, 7)}, Actions › Create branch here…`)
-        && said.includes('apply the stash from the sidebar (Actions › Apply)')
+        && said.includes('apply the stash from the sidebar (Actions › Pop)')
         && !/committed or discarded|Nothing on disk was changed/.test(said),
       `away=${away} saved=${saved.length} back=${back} note=${shown} stashes left=${left.length} file=${JSON.stringify(file)} said=${said.slice(0, 600)}`);
     });

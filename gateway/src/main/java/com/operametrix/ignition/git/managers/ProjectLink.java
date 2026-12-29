@@ -40,8 +40,9 @@ public final class ProjectLink {
                 git.clean().setForce(true).setCleanDirectories(true).call();
                 git.reset().setMode(ResetCommand.ResetType.HARD).call();
             } catch (Exception e) {
-                throw new RuntimeException((e.getMessage() == null ? e.toString() : e.getMessage())
-                        + "; the project folder as it was is kept for 7 days at " + backup, e);
+                // With DETAILS the page and the Designer show this sentence, not only the cause's.
+                throw new RuntimeException(PullGuard.plain(e) + "; the project folder as it was is kept for 7 days at "
+                        + backup + PullGuard.DETAILS + e, e);
             }
             return backup;
         });

@@ -65,11 +65,14 @@ would put repository-supplied shell beside the project store.
   gitignored files and uncommitted edits included) is moved to
   `var/git-release/kept/<project>/<UTC time>` and kept there for 7 days; backups older than that are
   removed at start-up and before each new backup, and by nothing else. The `.git` and project
-  properties are then copied from the backup into the release. Every answer after that point names
-  the backup as `backup`, success or failure: a failed swap is not put back automatically (copy the
-  backup back to `projects/<project>` to restore it), and if recording the release (Combined) or
-  loading it fails after the swap, the answer is an error (500) with `"installed": true` and
-  `backup`. Each release keeps one full copy of the project for 7 days: allow that much disk. The
+  properties are then copied from the backup into the release. Once the
+  release is in, every answer names the backup as `backup` (to undo, copy it back to
+  `projects/<project>`): a success, and the error (500, `"installed": true`) when recording the
+  release (Combined) or loading it fails. If the swap itself fails, the project folder is moved back
+  as it was, `.git` included, and the error (500, `"installed": false`) says so; `backup` is then
+  the copy of whatever was in its place (the half-installed release, or a file saved meanwhile), and
+  is left out when there was nothing. If the folder cannot be moved back either, the error says so
+  and `backup` is where it is. Each release keeps one full copy of the project for 7 days: allow that much disk. The
   swap waits for the project's other git writers (a Designer or page commit, pull, switch) and they
   for it.
 - **Repo updates.** The workflow calls `RunnerTrigger` (`POST /runner-sync`) and

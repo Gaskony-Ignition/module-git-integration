@@ -3891,7 +3891,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    private String error(HttpServletResponse resp, Exception e) {
+    String error(HttpServletResponse resp, Exception e) {
         if (e instanceof PolicyGate.Refused) {
             // Expected, and already worded for the reader: no stack trace in the gateway log.
             logger.info("Refused by the Git policy: {}", e.getMessage());
@@ -4280,16 +4280,27 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
             JsonObject o = new JsonObject();
             o.addProperty("ok", ok);
-            for (String b : com.operametrix.ignition.git.managers.ProjectBackup.list(name)) {
-                if (!before.contains(b)) {
-                    o.addProperty("backup", b);
-                    break;
-                }
+            String backup = newBackup(before, com.operametrix.ignition.git.managers.ProjectBackup.list(name));
+            if (backup != null) {
+                o.addProperty("backup", backup);
             }
             return o.toString();
         } catch (Exception e) {
             return error(resp, e);
         }
+    }
+
+    /**
+     * The newest folder backup in {@code after} that was not in {@code before}, else null: below the
+     * data folder ({@code var/git-release/kept/…}), as the page never names where the gateway is installed.
+     */
+    static String newBackup(List<String> before, List<String> after) {
+        for (String b : after) {
+            if (!before.contains(b)) {
+                return SafePaths.redact(b, GitManager.getDataFolderPath()).replace('\\', '/');
+            }
+        }
+        return null;
     }
 
     /** Attach or replace a project's remote, with the credential it should authenticate with. */

@@ -1841,6 +1841,10 @@ public class DataDirGitManager {
         }
     }
 
+    /** Test seam: runs between the recheck and the backup of {@link #moveToRemote}. */
+    static volatile Runnable beforeUpdateBackup = () -> {
+    };
+
     /**
      * Update from remote's move of the branch (and HEAD) and the working tree to {@code remoteId},
      * under the tree lock. An existing repository is checked again for uncommitted changes inside
@@ -1849,10 +1853,6 @@ public class DataDirGitManager {
      * files as they are on disk are kept on top of HEAD in {@code refs/gitcfg/backup/<time>-update-from-remote}
      * (seven days), immediately before the reset.
      */
-    /** Test seam: runs between the recheck and the backup of {@link #moveToRemote}. */
-    static volatile Runnable beforeUpdateBackup = () -> {
-    };
-
     static void moveToRemote(Git git, String branch, ObjectId remoteId, boolean fresh) throws Exception {
         Repository repo = git.getRepository();
         GitManager.inTree(git, () -> {

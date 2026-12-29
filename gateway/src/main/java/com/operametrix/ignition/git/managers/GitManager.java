@@ -945,7 +945,10 @@ public class GitManager {
                 + " overwritten. They are kept in the repository's stash as \"" + STASH_PREFIX + branchName + "\" ("
                 + stash.getName().substring(0, 7) + "). To apply them: on the Versioning page's History tab, pick"
                 + " commit " + at + ", Actions › Create branch here…, switch this project to that branch, then apply"
-                + " the stash from the sidebar (Actions › Apply). Commit them there and merge into " + branchName + ".";
+                + " the stash from the sidebar (Actions › Pop). Commit them there and merge into " + branchName
+                + ". If History does not list that commit, run git stash branch <name> "
+                + stash.getName().substring(0, 7) + " in the project folder instead, then drop the"
+                + " stash from the sidebar (Actions › Drop…).";
     }
 
     public static List<String> getResourceDiffContent(String projectName, String resourcePath) {

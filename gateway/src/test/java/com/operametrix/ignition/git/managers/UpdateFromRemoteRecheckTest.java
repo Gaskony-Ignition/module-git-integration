@@ -132,6 +132,61 @@ class UpdateFromRemoteRecheckTest {
     }
 
     /**
+     * A repository just created over a restored gateway (no HEAD, every file untracked): the remote's
+     * files are laid over it, and what it had is kept first in a backup with no parent.
+     */
+    @Test
+    void aFreshRepositoryTakesTheRemotesFilesAndKeepsItsOwnInABackupWithNoParent() throws Exception {
+        Path origin = dir.resolve("origin");
+        Path data = dir.resolve("data");
+        String file = "config/resources/core/a/config.json";
+        String mine = "config/resources/core/mine/config.json";
+        try (Git o = Git.init().setDirectory(origin.toFile()).setInitialBranch("main").call()) {
+            Files.createDirectories(origin.resolve(file).getParent());
+            Files.writeString(origin.resolve(file), "{\"a\":1}");
+            o.add().addFilepattern(".").call();
+            ObjectId tip = o.commit().setMessage("init").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+            for (String f : java.util.List.of(file, mine)) {
+                Files.createDirectories(data.resolve(f).getParent());
+                Files.writeString(data.resolve(f), "{\"restored\":1}");
+            }
+            try (Git git = Git.init().setDirectory(data.toFile()).setInitialBranch("main").call()) {
+                git.remoteAdd().setName("origin")
+                        .setUri(new org.eclipse.jgit.transport.URIish(origin.toUri().toString())).call();
+                git.fetch().setRemote("origin")
+                        .setRefSpecs(new RefSpec("+refs/heads/main:refs/remotes/origin/main")).call();
+                TestDataDir.install(data);
+                try {
+                    DataDirGitManager.moveToRemote(git, "main", tip, true);
+                } finally {
+                    TestDataDir.clear();
+                }
+
+                org.eclipse.jgit.lib.Repository r = git.getRepository();
+                assertThat(r.resolve("HEAD")).isEqualTo(tip);
+                assertThat(r.getBranch()).isEqualTo("main");
+                assertThat(Files.readString(data.resolve(file))).isEqualTo("{\"a\":1}");
+                java.util.List<org.eclipse.jgit.lib.Ref> backups =
+                        r.getRefDatabase().getRefsByPrefix(PageReset.BACKUP_PREFIX);
+                assertThat(backups).hasSize(1);
+                assertThat(backups.get(0).getName()).endsWith("-update-from-remote");
+                try (org.eclipse.jgit.revwalk.RevWalk w = new org.eclipse.jgit.revwalk.RevWalk(r)) {
+                    org.eclipse.jgit.revwalk.RevCommit b = w.parseCommit(backups.get(0).getObjectId());
+                    assertThat(b.getParentCount()).isZero();
+                    for (String f : java.util.List.of(file, mine)) {
+                        try (org.eclipse.jgit.treewalk.TreeWalk t =
+                                     org.eclipse.jgit.treewalk.TreeWalk.forPath(r, f, b.getTree())) {
+                            assertThat(t).as(f + " in the backup").isNotNull();
+                            assertThat(new String(r.open(t.getObjectId(0)).getBytes(),
+                                    java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("{\"restored\":1}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Every update writes a backup inside the tree lock immediately before the reset, on top of the
      * HEAD it leaves: a file saved after the recheck is in it, though the reset overwrites it.
      */

@@ -22,7 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * A runner release ({@link ReleaseReceiver#replace}, {@link ReleaseReceiver#install}) moves the whole
  * project folder to its backup first, every time, then moves the release in and copies the
- * repository and project properties across. Every answer after the backup names it.
+ * repository and project properties across. A failed swap moves the folder back. Every answer says
+ * where the old folder is.
  */
 class ReleaseSwapTest {
 
@@ -73,10 +74,14 @@ class ReleaseSwapTest {
     /** The backup holds the old folder exactly: files, the edit, the ignored file and the history. */
     void assertBackupHoldsTheOldProject(Path backup) throws Exception {
         assertThat(backup.getParent()).isEqualTo(data.resolve("var/git-release/kept/P"));
-        assertThat(backup.resolve("project.json")).hasContent("{\"title\":\"old\"}");
-        assertThat(backup.resolve("views/A/view.json")).hasContent("{\"a\":2}");
-        assertThat(backup.resolve("logs/run.log")).hasContent("ran");
-        try (Git kept = Git.open(backup.toFile())) {
+        assertHoldsTheOldProject(backup);
+    }
+
+    void assertHoldsTheOldProject(Path folder) throws Exception {
+        assertThat(folder.resolve("project.json")).hasContent("{\"title\":\"old\"}");
+        assertThat(folder.resolve("views/A/view.json")).hasContent("{\"a\":2}");
+        assertThat(folder.resolve("logs/run.log")).hasContent("ran");
+        try (Git kept = Git.open(folder.toFile())) {
             assertThat(kept.getRepository().resolve("HEAD")).isEqualTo(committed.getId());
         }
     }
@@ -113,32 +118,75 @@ class ReleaseSwapTest {
         assertThat(ProjectBackup.list("P")).containsExactly(done.backup());
     }
 
-    /** A save that recreates the project folder in the gap fails the swap; the answer names the backup. */
+    /** The project folder is what it was before the release: files, the edit, the ignored file and .git. */
+    void assertProjectIsAsItWas() throws Exception {
+        assertHoldsTheOldProject(project);
+        assertThat(project.resolve("views/R")).doesNotExist();
+        assertThat(project.resolve("views/S")).doesNotExist();
+    }
+
+    /** The answer the caller of {@code POST /runner-release} gets, and its status. */
+    record Answer(int status, com.inductiveautomation.ignition.common.gson.JsonObject body) {
+        String error() {
+            return body.get("error").getAsString();
+        }
+    }
+
+    Answer install() throws Exception {
+        int[] status = {0};
+        jakarta.servlet.http.HttpServletResponse resp = (jakarta.servlet.http.HttpServletResponse)
+                Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] {jakarta.servlet.http.HttpServletResponse.class}, (proxy, m, args) -> {
+                            if (m.getName().equals("setStatus")) {
+                                status[0] = (Integer) args[0];
+                            }
+                            return null;
+                        });
+        String body = ReleaseReceiver.install("P", "1.0", staged, 2, true, resp);
+        return new Answer(status[0],
+                com.inductiveautomation.ignition.common.gson.JsonParser.parseString(body).getAsJsonObject());
+    }
+
+    /** What a save does: it recreates the project folder with one file in it. */
+    void save() {
+        try {
+            write(project.resolve("views/S/view.json"), "{\"saved\":1}");
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * A save that recreates the project folder in the gap fails the swap: the folder goes back, .git
+     * included, the save is kept in a backup of its own, and the answer says both.
+     */
     @Test
-    void aFailedSwapNamesTheBackupWhichHoldsTheOldProject() throws Exception {
+    void aFailedSwapPutsTheFolderBackAndKeepsWhatWasSavedInTheGap() throws Exception {
         separateProjectWithAnEdit();
         ReleaseReceiver.swapStep = step -> {
             if (step.equals("kept")) {
-                try {
-                    write(project.resolve("views/S/view.json"), "{\"saved\":1}");
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
+                save();
             }
         };
 
-        Throwable failed = org.assertj.core.api.Assertions.catchThrowable(
-                () -> ReleaseReceiver.replace("P", staged, true));
+        Answer a = install();
 
+        assertProjectIsAsItWas();
         assertThat(ProjectBackup.list("P")).hasSize(1);
-        Path backup = Path.of(ProjectBackup.list("P").get(0));
-        assertThat(failed).hasMessageContaining("the project folder as it was is kept for 7 days at " + backup);
-        assertBackupHoldsTheOldProject(backup);
-        assertThat(project.resolve("views/S/view.json")).as("the save stays").hasContent("{\"saved\":1}");
+        String saved = ProjectBackup.list("P").get(0);
+        assertThat(Path.of(saved).resolve("views/S/view.json")).hasContent("{\"saved\":1}");
+        assertThat(a.status()).isEqualTo(500);
+        assertThat(a.body().get("ok").getAsBoolean()).isFalse();
+        assertThat(a.body().get("installed").getAsBoolean()).isFalse();
+        assertThat(a.body().get("backup").getAsString()).isEqualTo(saved);
+        assertThat(a.error()).startsWith("The release P 1.0 was not installed: ")
+                .contains("the project folder was put back as it was")
+                .contains("what was in its place is kept for 7 days at " + saved);
     }
 
+    /** A failure once the release is in: the release is moved to a backup, the old folder goes back. */
     @Test
-    void aFailureAfterTheReleaseMovedNamesTheBackup() throws Exception {
+    void aFailureAfterTheReleaseMovedPutsTheFolderBack() throws Exception {
         separateProjectWithAnEdit();
         ReleaseReceiver.swapStep = step -> {
             if (step.equals("release-moved")) {
@@ -146,13 +194,54 @@ class ReleaseSwapTest {
             }
         };
 
-        Throwable failed = org.assertj.core.api.Assertions.catchThrowable(
-                () -> ReleaseReceiver.replace("P", staged, true));
+        Answer a = install();
 
-        Path backup = Path.of(ProjectBackup.list("P").get(0));
-        assertThat(failed).hasMessageContaining("disk full")
-                .hasMessageContaining("the project folder as it was is kept for 7 days at " + backup);
-        assertBackupHoldsTheOldProject(backup);
+        assertProjectIsAsItWas();
+        assertThat(ProjectBackup.list("P")).hasSize(1);
+        String release = ProjectBackup.list("P").get(0);
+        assertThat(Path.of(release).resolve("views/R/view.json")).hasContent("{\"r\":1}");
+        assertThat(a.body().get("backup").getAsString()).isEqualTo(release);
+        assertThat(a.error()).contains("disk full").contains("the project folder was put back as it was");
+    }
+
+    /** Nothing in the folder's place: it goes back, and there is no backup left to name. */
+    @Test
+    void aFailureBeforeTheReleaseMovedPutsTheFolderBackAndLeavesNoBackup() throws Exception {
+        separateProjectWithAnEdit();
+        ReleaseReceiver.swapStep = step -> {
+            if (step.equals("kept")) {
+                throw new IllegalStateException("disk full");
+            }
+        };
+
+        Answer a = install();
+
+        assertProjectIsAsItWas();
+        assertThat(ProjectBackup.list("P")).isEmpty();
+        assertThat(a.body().has("backup")).isFalse();
+        assertThat(a.error()).contains("disk full").endsWith("the project folder was put back as it was");
+    }
+
+    /** The folder cannot go back either (a second save took its place): the answer says where it is. */
+    @Test
+    void aFolderThatCannotBePutBackIsNamedInTheAnswer() throws Exception {
+        separateProjectWithAnEdit();
+        ReleaseReceiver.swapStep = step -> {
+            if (step.equals("release-moved")) {
+                throw new IllegalStateException("disk full");
+            }
+            if (step.equals("cleared")) {
+                save();
+            }
+        };
+
+        Answer a = install();
+
+        String backup = a.body().get("backup").getAsString();
+        assertBackupHoldsTheOldProject(Path.of(backup));
+        assertThat(a.error()).contains("disk full").contains("putting the project folder back failed too")
+                .contains("as it was, it is kept for 7 days at " + backup);
+        assertThat(project.resolve("views/S/view.json")).as("the save stays").hasContent("{\"saved\":1}");
     }
 
     @Test
@@ -216,31 +305,17 @@ class ReleaseSwapTest {
     @Test
     void aFailureAfterTheSwapAnswersThatTheReleaseIsInAndNamesTheBackup() throws Exception {
         separateProjectWithAnEdit();
-        int[] status = {0};
-        jakarta.servlet.http.HttpServletResponse resp = (jakarta.servlet.http.HttpServletResponse)
-                Proxy.newProxyInstance(getClass().getClassLoader(),
-                        new Class<?>[] {jakarta.servlet.http.HttpServletResponse.class}, (proxy, m, args) -> {
-                            if (m.getName().equals("setStatus")) {
-                                status[0] = (Integer) args[0];
-                            }
-                            return null;
-                        });
-        String[] body = {null};
 
-        Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(
-                () -> body[0] = ReleaseReceiver.install("P", "1.0", staged, 2, true, resp));
+        Answer a = install();
 
         assertThat(project.resolve("views/R/view.json")).as("the release is installed").hasContent("{\"r\":1}");
-        assertThat(thrown).as("install answers the failure instead of throwing").isNull();
         String backup = ProjectBackup.list("P").get(0);
         assertBackupHoldsTheOldProject(Path.of(backup));
-        com.inductiveautomation.ignition.common.gson.JsonObject o =
-                com.inductiveautomation.ignition.common.gson.JsonParser.parseString(body[0]).getAsJsonObject();
-        assertThat(o.get("ok").getAsBoolean()).isFalse();
-        assertThat(o.get("installed").getAsBoolean()).isTrue();
-        assertThat(o.get("backup").getAsString()).isEqualTo(backup);
-        assertThat(o.get("error").getAsString()).contains("The release P 1.0 is installed")
+        assertThat(a.body().get("ok").getAsBoolean()).isFalse();
+        assertThat(a.body().get("installed").getAsBoolean()).isTrue();
+        assertThat(a.body().get("backup").getAsString()).isEqualTo(backup);
+        assertThat(a.error()).contains("The release P 1.0 is installed")
                 .contains("the replaced project folder is kept for 7 days at " + backup);
-        assertThat(status[0]).isEqualTo(500);
+        assertThat(a.status()).isEqualTo(500);
     }
 }

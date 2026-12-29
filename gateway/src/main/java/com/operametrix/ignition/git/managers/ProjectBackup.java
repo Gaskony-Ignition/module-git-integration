@@ -69,7 +69,14 @@ public final class ProjectBackup {
         return out;
     }
 
-    /** Deletes every backup older than seven days; answers the paths deleted. */
+    /** Test seam: called with each path of an old backup immediately before it is deleted. */
+    static volatile java.util.function.Consumer<Path> beforeDelete = p -> {
+    };
+
+    /**
+     * Deletes every backup older than seven days; answers the paths deleted. One that cannot be
+     * deleted is logged and left for the next sweep: it must never stop a new backup.
+     */
     public static List<String> sweep(long now) throws IOException {
         List<String> gone = new ArrayList<>();
         Path root = root();
@@ -89,10 +96,16 @@ public final class ProjectBackup {
                             continue;
                         }
                         if (now - when > KEEP_MS) {
-                            delete(b);
-                            gone.add(b.toString());
+                            try {
+                                delete(b);
+                                gone.add(b.toString());
+                            } catch (IOException | RuntimeException e) {
+                                logger.warn("Could not remove the old project backup {}.", b, e);
+                            }
                         }
                     }
+                } catch (IOException | RuntimeException e) {
+                    logger.warn("Could not read the project backups in {}.", project, e);
                 }
             }
         }
@@ -128,6 +141,11 @@ public final class ProjectBackup {
     private static void delete(Path root) throws IOException {
         try (Stream<Path> walk = Files.walk(root)) {
             for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                // JGit writes objects and packs read-only, and Windows refuses to delete a read-only file.
+                if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+                    p.toFile().setWritable(true);
+                }
+                beforeDelete.accept(p);
                 Files.delete(p);
             }
         }

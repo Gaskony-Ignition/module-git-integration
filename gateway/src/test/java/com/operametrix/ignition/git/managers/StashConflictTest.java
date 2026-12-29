@@ -96,7 +96,9 @@ class StashConflictTest {
         assertThat(conflict).isEqualTo(GitManager.stashNote(branch, saved))
                 .contains("pick commit " + base.substring(0, 7) + ", Actions › Create branch here…")
                 .contains("switch this project to that branch")
-                .contains("apply the stash from the sidebar (Actions › Apply)")
+                .contains("apply the stash from the sidebar (Actions › Pop)")
+                .contains("If History does not list that commit, run git stash branch <name> "
+                        + saved.getName().substring(0, 7) + " in the project folder")
                 .doesNotContain("conflicts with")
                 .doesNotContain("discard");
 
@@ -109,7 +111,8 @@ class StashConflictTest {
 
     /**
      * The conflict note's route, followed step by step: a branch at the commit the stash was saved
-     * on, a Designer switch to it, and the page's Apply there, which writes the stashed edit.
+     * on, a Designer switch to it, and the page's Pop there, which writes the stashed edit and takes
+     * the stash off the list, so no later switch tries it again.
      */
     @Test
     void theConflictRouteWorks() throws Exception {
@@ -126,9 +129,10 @@ class StashConflictTest {
         RefCreate.branch(git, "rescue", base);
         // The Designer's switch to it.
         assertThat(GitManager.checkoutBranch(dir, "rescue")).isEmpty();
-        // History sidebar › the stash › Actions › Apply.
-        PageStash.apply(git, new RepoLocator.Repo(dir, ""), false, saved.getName(), false);
+        // History sidebar › the stash › Actions › Pop.
+        PageStash.apply(git, new RepoLocator.Repo(dir, ""), false, saved.getName(), true);
 
+        assertThat(git.stashList().call()).isEmpty();
         assertThat(git.getRepository().getBranch()).isEqualTo("rescue");
         assertThat(read(X)).isEqualTo("{\"stashed\":1}");
     }
@@ -172,8 +176,9 @@ class StashConflictTest {
 
         RefCreate.branch(git, "rescue", base);
         assertThat(GitManager.checkoutBranch(dir, "rescue")).isEmpty();
-        PageStash.apply(git, new RepoLocator.Repo(dir, ""), false, saved.getName(), false);
+        PageStash.apply(git, new RepoLocator.Repo(dir, ""), false, saved.getName(), true);
 
+        assertThat(git.stashList().call()).isEmpty();
         assertThat(git.getRepository().getBranch()).isEqualTo("rescue");
         assertThat(read(loose)).isEqualTo("{\"u\":1}");
     }
