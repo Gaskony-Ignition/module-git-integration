@@ -112,11 +112,25 @@ public final class SafePaths {
             if (root == null) {
                 continue;
             }
+            m = withoutRelative(m, root);
             for (String r : forms(root)) {
                 m = m.replace(r + "/", "").replace(r + "\\", "").replace(r, ".");
             }
         }
         return m;
+    }
+
+    /**
+     * A real gateway's data folder is the relative path {@code data}, so its paths read
+     * {@code data/var/...}. A name that short is also the end of other names, so it goes only where a
+     * path starts; {@code :} is no start, or {@code git@host:data/repo.git} would lose its folder.
+     */
+    private static String withoutRelative(String m, Path root) {
+        String rel = root.normalize().toString();
+        if (root.isAbsolute() || rel.isEmpty()) {
+            return m;
+        }
+        return m.replaceAll("(?<![\\w./\\\\:-])" + Pattern.quote(rel) + "[/\\\\]", "");
     }
 
     private static java.util.Set<String> forms(Path root) {

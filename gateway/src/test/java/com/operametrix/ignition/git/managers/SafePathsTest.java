@@ -63,4 +63,26 @@ class SafePathsTest {
                 .isEqualTo("Cannot open projects/A/.git/HEAD");
         assertThat(SafePaths.redact("in /usr/local/bin/ignition/data", root)).isEqualTo("in .");
     }
+
+    /** A real gateway answers its data folder as the relative path {@code data}. */
+    @Test
+    void aPathBelowARelativeDataFolderLosesTheFolder() {
+        Path root = Path.of("data");
+        String backup = "var/git-release/kept/P/20261229T101500Z";
+        assertThat(SafePaths.redact("data/" + backup, root)).isEqualTo(backup);
+        assertThat(SafePaths.redact("data\\var\\git-release\\kept\\P", root)).isEqualTo("var\\git-release\\kept\\P");
+        assertThat(SafePaths.redact("kept for 7 days at data/" + backup + ".", root))
+                .isEqualTo("kept for 7 days at " + backup + ".");
+        assertThat(SafePaths.redact("kept for 7 days at\ndata/" + backup, root))
+                .isEqualTo("kept for 7 days at\n" + backup);
+        assertThat(SafePaths.redact("data/" + backup, Path.of("./data"))).isEqualTo(backup);
+    }
+
+    @Test
+    void aNameThatOnlyEndsInTheRelativeDataFolderIsKept() {
+        for (String other : new String[]{"metadata/x", "my-data/x", "x.data/y", "/opt/data/x", "a\\data\\x",
+                "git@host:data/repo.git", "database/x", "no data"}) {
+            assertThat(SafePaths.redact(other, Path.of("data"))).isEqualTo(other);
+        }
+    }
 }

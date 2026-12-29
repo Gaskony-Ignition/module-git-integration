@@ -129,4 +129,13 @@ class ProjectBackupTest {
         assertThat(kept.resolve(".git/HEAD")).hasContent("ref: refs/heads/main");
         assertThat(kept.resolve("views/A/view.json")).exists();
     }
+
+    /** A real gateway answers its data folder as the relative path {@code data}; nothing is written here. */
+    @Test
+    void aBackupIsNamedBelowARelativeDataFolder() throws Exception {
+        TestDataDir.install(Path.of("data"));
+
+        assertThat(ProjectBackup.shown(ProjectBackup.root().resolve("P/20261229T101500Z")))
+                .isEqualTo("var/git-release/kept/P/20261229T101500Z");
+    }
 }
