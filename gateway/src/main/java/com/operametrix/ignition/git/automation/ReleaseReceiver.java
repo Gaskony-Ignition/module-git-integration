@@ -5,8 +5,16 @@ import com.inductiveautomation.ignition.gateway.dataroutes.RequestContext;
 import com.operametrix.ignition.git.GatewayHook;
 import com.operametrix.ignition.git.managers.GitManager;
 import com.operametrix.ignition.git.managers.GitProjectManager;
+import com.operametrix.ignition.git.managers.IgnitionReformat;
+import com.operametrix.ignition.git.managers.PageReset;
+import com.operametrix.ignition.git.managers.RepoLocator;
 import com.operametrix.ignition.git.records.GitRunnerRecord;
 import jakarta.servlet.http.HttpServletResponse;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.StatusCommand;
+import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.Repository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,8 +24,12 @@ import java.io.OutputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -38,7 +50,9 @@ import java.util.stream.Stream;
  * </ul>
  *
  * <p>A release is authoritative: uncommitted edits on the gateway are overwritten, as with any
- * deployment. The upload is streamed to {@code var/git-release}, outside {@code projects/}, so a
+ * deployment, and kept first under {@code refs/gitcfg/backup/<time>-release} for seven days. The
+ * old folder is renamed aside and put back on any failure, so a failed install changes nothing.
+ * The upload is streamed to {@code var/git-release}, outside {@code projects/}, so a
  * scan never sees a half-written project, then moved into place on the same filesystem.
  */
 public final class ReleaseReceiver {
@@ -133,7 +147,8 @@ public final class ReleaseReceiver {
             deleteRecursively(staged.resolve(".git"));
 
             boolean keep = GitRunnerRecord.get().keepsProjectProperties(project);
-            String propsNote = replace(project, staged, work, keep);
+            Installed installed = replace(project, staged, work, keep);
+            String propsNote = installed.propsNote();
             boolean keptGit = Files.isDirectory(GitManager.getProjectFolderPath(project).resolve(".git"));
             // Combined: the release is recorded in the gateway repository, limited to this project.
             String committed = GitManager.combined()
@@ -154,7 +169,9 @@ public final class ReleaseReceiver {
                     .project(project)
                     .user("runner")
                     .message("Installed " + label + " (" + files + " files)"
-                            + (propsNote == null ? "" : "; " + propsNote))
+                            + (propsNote == null ? "" : "; " + propsNote)
+                            + (installed.backup() == null ? ""
+                                    : "; uncommitted changes kept in " + installed.backup()))
                     .success());
             GitAudit.record(GitAudit.DELIVERY, "runner", project, null, committed,
                     "Runner — release " + (version.isEmpty() ? "(no version)" : version) + ", " + files + " file(s)");
@@ -168,6 +185,9 @@ public final class ReleaseReceiver {
             o.addProperty("keptProjectProperties", ProjectProps.KEPT.equals(propsNote));
             if (committed != null) {
                 o.addProperty("commit", committed);
+            }
+            if (installed.backup() != null) {
+                o.addProperty("backup", installed.backup());
             }
             return o.toString();
         } catch (Refused r) {
@@ -183,46 +203,168 @@ public final class ReleaseReceiver {
             return error(GitEvents.reason(e));
         } finally {
             SyncScheduler.release(project);
-            if (work != null) {
+            discardWork(work);
+        }
+    }
+
+    /** What {@link #replace} did: the project-properties note and the backup ref, either may be null. */
+    record Installed(String propsNote, String backup) {
+    }
+
+    /** Where {@link #replace} puts the old project folder inside the staging folder. */
+    static final String OLD = "old";
+
+    /**
+     * Test seam: called after each step of the swap ({@code old-moved}, {@code release-moved},
+     * {@code git-moved}), so a test can land a save or a {@code .git} in between.
+     */
+    static volatile java.util.function.Consumer<String> swapStep = step -> {
+    };
+
+    /**
+     * Swaps the staged project in, keeping the repository and, unless the project takes them from
+     * the release, the project properties.
+     *
+     * <p>Under the project's writers' lock and then its tree lock, the order every other writer
+     * takes them, so no commit, pull or switch runs during the swap. The uncommitted state is kept
+     * first under {@code refs/gitcfg/backup/<time>-release} (in Combined, in the gateway
+     * repository), as Sync — replace keeps its own. The old folder is then renamed into
+     * {@code work}, never deleted file by file, the staged one renamed in, and {@code .git} moved
+     * across. Any failure puts the old folder back as it was; a save that landed in a folder
+     * recreated in between is kept in it.
+     */
+    static Installed replace(String project, Path staged, Path work, boolean keep) throws Exception {
+        Path target = GitManager.getProjectFolderPath(project);
+        RepoLocator.Repo repo = GitManager.repoFor(project);
+        synchronized (GitManager.lockFor(repo)) {
+            synchronized (GitManager.treeLockFor(repo.root())) {
+                if (!Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("project folder " + target + " is missing");
+                }
+                String backup = backup(repo);
+                Path old = work.resolve(OLD);
+                boolean hadGit = Files.isDirectory(target.resolve(".git"), LinkOption.NOFOLLOW_LINKS);
+                Files.move(target, old);
+                boolean gitMoved = false;
                 try {
-                    deleteRecursively(work);
-                } catch (IOException e) {
-                    logger.warn("Could not remove release staging folder {}.", work, e);
+                    swapStep.accept("old-moved");
+                    Files.move(staged, target);
+                    swapStep.accept("release-moved");
+                    if (hadGit) {
+                        Files.move(old.resolve(".git"), target.resolve(".git"));
+                        gitMoved = true;
+                    }
+                    swapStep.accept("git-moved");
+                    Path oldProps = old.resolve(GLOBAL_PROPS);
+                    String note = ProjectProps.settle(target.resolve(GLOBAL_PROPS),
+                            Files.isRegularFile(oldProps) ? Files.readAllBytes(oldProps) : null, keep, "release",
+                            project, GitEvent.of(GitEvent.RELEASE).project(project).user("runner"));
+                    return new Installed(note, backup);
+                } catch (Exception | Error e) {
+                    try {
+                        rollBack(target, old, staged, work, gitMoved);
+                    } catch (Exception r) {
+                        e.addSuppressed(r);
+                        logger.error("Could not put project '{}' back after a failed release; the old folder,"
+                                + " with its repository, is {}.", project, old, r);
+                    }
+                    throw e;
                 }
             }
         }
     }
 
     /**
-     * Swaps the staged project in, keeping the repository and, unless the project takes them from
-     * the release, the project properties. Returns the note saying which properties it has. The
-     * repository is put back even if the swap fails part way.
+     * Keeps the project's uncommitted changes, as they are on disk, in a {@code release} backup on
+     * top of HEAD, and returns its ref; null when there is no repository, no commit or nothing
+     * uncommitted. Ignition's own reformatting and the per-gateway project properties do not count.
      */
-    private static String replace(String project, Path staged, Path work, boolean keep)
-            throws IOException {
-        Path target = GitManager.getProjectFolderPath(project);
-        Path keptGit = work.resolve("kept-git");
-        Path keptProps = work.resolve("kept-global-props.bin");
-
-        boolean hadGit = Files.isDirectory(target.resolve(".git"));
-        boolean hadProps = Files.isRegularFile(target.resolve(GLOBAL_PROPS));
-        if (hadProps) {
-            Files.copy(target.resolve(GLOBAL_PROPS), keptProps);
+    private static String backup(RepoLocator.Repo repo) throws Exception {
+        if (!Files.isDirectory(repo.root().resolve(".git"))) {
+            return null;
         }
-        if (hadGit) {
-            Files.move(target.resolve(".git"), keptGit);
+        try (Git git = GitManager.getGit(repo.root())) {
+            Repository r = git.getRepository();
+            ObjectId head = r.resolve(Constants.HEAD);
+            if (head == null) {
+                return null;
+            }
+            StatusCommand sc = git.status();
+            if (repo.scoped()) {
+                sc.addPath(repo.pathspec());
+            }
+            List<String> changed = new ArrayList<>();
+            for (String p : IgnitionReformat.realChanges(r, sc.call())) {
+                if (repo.contains(p) && !p.equals(repo.prefix() + GLOBAL_PROPS)) {
+                    changed.add(p);
+                }
+            }
+            if (changed.isEmpty()) {
+                return null;
+            }
+            String ref = PageReset.writeBackup(r, head, changed, "release", "runner");
+            PageReset.prune(r, System.currentTimeMillis());
+            return ref;
+        }
+    }
+
+    /**
+     * Puts the old folder back at {@code target}: its {@code .git} first if it was moved across,
+     * then whatever is at {@code target} aside, then the old folder in. What was set aside is the
+     * release when it had been moved in (dropped with {@code work}), or else a folder something
+     * recreated in the gap, whose files are saves and are copied over the restored project.
+     */
+    private static void rollBack(Path target, Path old, Path staged, Path work, boolean gitMoved)
+            throws IOException {
+        if (gitMoved) {
+            Files.move(target.resolve(".git"), old.resolve(".git"));
+        }
+        Path aside = null;
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            aside = work.resolve("set-aside");
+            Files.move(target, aside);
+        }
+        Files.move(old, target);
+        if (aside != null && Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) {
+            copyOver(aside, target);
+        }
+    }
+
+    /** Copies every file under {@code from} over {@code to}, except a {@code .git}. */
+    private static void copyOver(Path from, Path to) throws IOException {
+        try (Stream<Path> walk = Files.walk(from)) {
+            for (Path p : walk.sorted().toList()) {
+                Path rel = from.relativize(p);
+                if (rel.getNameCount() > 0 && rel.getName(0).toString().equals(".git")) {
+                    continue;
+                }
+                Path dest = to.resolve(rel.toString());
+                if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.createDirectories(dest);
+                } else if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.copy(p, dest, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    /**
+     * Removes the staging folder, unless it holds the project's only repository (a rollback that
+     * could not put the old folder back): then it stays, and the log names it.
+     */
+    static void discardWork(Path work) {
+        if (work == null) {
+            return;
+        }
+        if (Files.exists(work.resolve(OLD).resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
+            logger.error("Release staging folder {} holds the project's repository; it is kept. Move {} back"
+                    + " to the project folder.", work, work.resolve(OLD).resolve(".git"));
+            return;
         }
         try {
-            deleteRecursively(target);
-            Files.move(staged, target);
-            return ProjectProps.settle(target.resolve(GLOBAL_PROPS),
-                    hadProps ? Files.readAllBytes(keptProps) : null, keep, "release", project,
-                    GitEvent.of(GitEvent.RELEASE).project(project).user("runner"));
-        } finally {
-            if (hadGit) {
-                Files.createDirectories(target);
-                Files.move(keptGit, target.resolve(".git"));
-            }
+            deleteRecursively(work);
+        } catch (IOException e) {
+            logger.warn("Could not remove release staging folder {}.", work, e);
         }
     }
 

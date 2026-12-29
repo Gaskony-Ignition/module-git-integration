@@ -97,7 +97,19 @@ upstream's; everything below is this fork.
 - Designer, Separate layout: a branch switch applies the changes saved for the branch only when they
   neither conflict with it nor touch a file saved since the switch; otherwise it writes nothing (a
   conflict reset the whole project, losing any file saved since the switch). The stash is kept, and
-  the Designer says so, with the stash's name; apply it from the Versioning page.
+  the Designer says so, with the stash's name and what to do: when a file was saved since, apply it
+  from the History tab once that file is committed or discarded; when it conflicts, which no retry
+  fixes, make a branch on the History tab at the commit it was saved on, switch to it and apply the
+  stash there.
+- Designer: a branch switch or Discard Changes answered by a gateway running another version of the
+  module (a Designer left open across an upgrade) reloads the project and asks for a Designer
+  restart, instead of showing a raw type error after the switch or discard was already done.
+- Runner release: uncommitted changes in the project are kept in a backup for 7 days before the
+  release overwrites them (`refs/gitcfg/backup/<time>-release`; in Combined in the gateway
+  repository), as Sync — replace keeps its own. The old project folder is set aside whole and put
+  back, with its repository, on any failure: a file saved or a repository created during the install
+  no longer leaves a half-deleted project or loses the project's git history. A release waits for a
+  Designer or page commit, pull or switch on that project to finish, and they wait for it.
 - Update from remote checks again for uncommitted changes after its fetch, just before it resets the
   gateway repository, so a file saved while the fetch ran (in Combined, in any project) is kept and
   the update is refused, as it is when the change was there before.

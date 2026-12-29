@@ -1423,6 +1423,58 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       const on = await until(async () => (branchOf(PL) === 'main' ? true : null), 30000, 1000);
       return pass(from !== 'main' && on, `from=${from} now=${branchOf(PL)}`);
     });
+    // Separate: a switch stashes the branch's uncommitted edit as auto-stash: <branch> and the switch
+    // back applies it. One file at the project root, outside any resource, so Ignition leaves it be.
+    const STASHED = `dz-stash-${RUN}.txt`;
+    const autoStashes = (b) => gq(PL, 'stash list --format=%gd%x09%s').split('\n').filter((l) => l.endsWith(`auto-stash: ${b}`));
+    const switchIn = async (re, to) => {
+      await openBranches();
+      const it = await waitFor(() => localItem(re), 10000, `${to} row`);
+      await rowMenu(BM, it.x, it.y, 'Switch');
+      return until(async () => (branchOf(PL) === to ? true : null), 30000, 1000);
+    };
+    await dz('Branch popup › local Switch with an uncommitted edit stashes it, and the Switch back applies it with no note', async () => {
+      g(PL, 'checkout -q main');
+      writeFile(PL, STASHED, 'base\n');
+      g(PL, `add ${STASHED}`);
+      g(PL, `commit -q -m "dz stash base" -- ${STASHED}`);
+      writeFile(PL, STASHED, 'edited\n');
+      const kept = autoStashes('main').length;
+      const away = await switchIn(/^dz-feature/, 'dz-feature');
+      const stashed = autoStashes('main').length === kept + 1;
+      const onFeature = fileOf(PL, STASHED);
+      const back = await switchIn(/^main/, 'main');
+      await sleep(3000);
+      const note = hasWin('^Switch branch$') ? texts('^Switch branch$').join(' ') : '';
+      const after = fileOf(PL, STASHED);
+      return pass(away && stashed && onFeature !== 'edited' && back && after === 'edited' && autoStashes('main').length === kept && !note,
+        `away=${away} stashed=${stashed} on dz-feature=${JSON.stringify(onFeature)} back=${back} file=${JSON.stringify(after)} stashes=${autoStashes('main').length}/${kept} note=${note}`);
+    });
+    await dz('Branch popup › local Switch back to a branch its saved stash conflicts with keeps the stash, and the Switch branch note names the branch route', async () => {
+      g(PL, `commit -q -m "dz stash edited" -- ${STASHED}`);
+      writeFile(PL, STASHED, 'stashed\n');
+      const base = headOf(PL);
+      const away = await switchIn(/^dz-feature/, 'dz-feature');
+      const saved = autoStashes('main');
+      // main moves on under the stash: the same line changed, so applying it conflicts.
+      g(PL, 'checkout -q main');
+      writeFile(PL, STASHED, 'moved\n');
+      g(PL, `commit -q -m "dz stash moved" -- ${STASHED}`);
+      g(PL, 'checkout -q dz-feature');
+      const back = await switchIn(/^main/, 'main');
+      const shown = await waitWin('^Switch branch$', 20000).then(() => true, () => false);
+      const said = shown ? texts('^Switch branch$').join(' ').replace(/\s+/g, ' ') : '';
+      if (shown) await answer('Switch branch', 'OK');
+      const left = autoStashes('main');
+      const file = fileOf(PL, STASHED);
+      for (const l of left) g(PL, `stash drop -q ${l.split('\t')[0]}`);
+      return pass(away && saved.length === 1 && back && shown && left.length === 1 && file === 'moved'
+        && /were not applied: .* conflicts with main/.test(said)
+        && said.includes(`pick commit ${base.slice(0, 7)}, Actions › Create branch here…`)
+        && said.includes('apply the stash from the sidebar (Actions › Apply)')
+        && !/committed or discarded|Nothing on disk was changed/.test(said),
+      `away=${away} saved=${saved.length} back=${back} note=${shown} stashes left=${left.length} file=${JSON.stringify(file)} said=${said.slice(0, 600)}`);
+    });
     await dz('Branch popup › remote Refresh fetches and lists a new remote branch', async () => {
       remoteCommit('dev', RL, 'echo r > dz-remote.txt && git add dz-remote.txt && git commit -qm "dz remote branch"', 'git push -q origin HEAD:dz-remote');
       await openBranches();

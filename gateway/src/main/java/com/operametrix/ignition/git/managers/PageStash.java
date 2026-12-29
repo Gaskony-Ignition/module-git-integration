@@ -235,6 +235,19 @@ public final class PageStash {
         return done;
     }
 
+    /** Whether {@code stashCommit} conflicts with {@code head}, merged in memory as {@link #applyOnto} does. */
+    static boolean conflicts(Repository r, RevCommit stashCommit, ObjectId head) throws IOException {
+        if (head == null) {
+            return false;
+        }
+        try (RevWalk w = new RevWalk(r)) {
+            RevCommit stash = w.parseCommit(stashCommit);
+            ResolveMerger m = (ResolveMerger) MergeStrategy.RECURSIVE.newMerger(r, true);
+            m.setBase(stash.getParent(0));
+            return !m.merge(w.parseCommit(head), stash);
+        }
+    }
+
     /** Drops the stash entry {@code sha} names. */
     public static RevCommit drop(Git git, RepoLocator.Repo repo, boolean config, String sha) throws Exception {
         Entry e = find(git, repo, config, sha);

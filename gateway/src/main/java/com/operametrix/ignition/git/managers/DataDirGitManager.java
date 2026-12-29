@@ -1820,8 +1820,9 @@ public class DataDirGitManager {
     }
 
     /**
-     * Refused while an operation is open or a tracked file has a real uncommitted change: the hard
-     * reset of an update from remote would take them, in Combined every project's too.
+     * Refused while an operation is open or there is a real uncommitted change, a tracked file's or an
+     * untracked one: the hard reset (and a fresh repository's clean) of an update from remote would
+     * take them, in Combined every project's too.
      */
     static void refuseUncommittedForReset(Git git) throws Exception {
         Repository repo = git.getRepository();
@@ -1842,15 +1843,17 @@ public class DataDirGitManager {
 
     /**
      * Update from remote's move of the branch (and HEAD) and the working tree to {@code remoteId},
-     * under the tree lock. An existing repository is checked again for uncommitted changes first:
-     * a file saved during the fetch would otherwise go with the hard reset.
+     * under the tree lock. An existing repository is checked again for uncommitted changes first,
+     * just before the tree lock: a file saved during the fetch would otherwise go with the hard
+     * reset. The check reads the whole status, and a list read waits on the tree lock, so it runs
+     * outside it; the lock does not stop an Ignition save either way.
      */
     static void moveToRemote(Git git, String branch, ObjectId remoteId, boolean fresh) throws Exception {
         Repository repo = git.getRepository();
+        if (!fresh) {
+            refuseUncommittedForReset(git);
+        }
         GitManager.inTree(git, () -> {
-            if (!fresh) {
-                refuseUncommittedForReset(git);
-            }
             git.branchCreate().setName(branch).setStartPoint(remoteId.name()).setForce(true).call();
             repo.updateRef(Constants.HEAD).link("refs/heads/" + branch);
             if (fresh) {

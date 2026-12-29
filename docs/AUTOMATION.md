@@ -60,7 +60,14 @@ would put repository-supplied shell beside the project store.
   (`POST /runner-release`). The gateway replaces the whole project — a file
   dropped from the release disappears — keeping `.git` and
   `ignition/global-props/data.bin` (see Project properties below). Staged under `var/git-release`, moved in and
-  scanned: no restart, no repository needed on the gateway.
+  scanned: no restart, no repository needed on the gateway. Uncommitted changes in the project are
+  overwritten, and kept first as a commit on HEAD under `refs/gitcfg/backup/<UTC time>-release`
+  for 7 days (in Combined in the gateway repository, holding only that project's files), as Sync —
+  replace keeps `-sync-replace`; the route's answer names it as `backup`. Recover a file with
+  `git show <backup>:<path>` in the repository. The swap
+  waits for the project's other git writers (a Designer or page commit, pull, switch) and they for
+  it; the old folder is renamed aside, never deleted file by file, and put back with its `.git` if
+  any step fails, so a failed release leaves the project and its history as they were.
 - **Repo updates.** The workflow calls `RunnerTrigger` (`POST /runner-sync`) and
   the gateway pulls, using the project's sync record for branch and credential
   (kept, disabled, for exactly this) or its checked-out branch.

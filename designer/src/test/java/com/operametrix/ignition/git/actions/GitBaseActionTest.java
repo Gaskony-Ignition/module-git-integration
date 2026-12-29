@@ -271,6 +271,22 @@ class GitBaseActionTest {
         assertThat(fx.titles).containsExactly("Switch branch");
     }
 
+    /** An older gateway module answers the switch with a boolean: the switch ran, the Designer needs a restart. */
+    @Test
+    void checkoutAnsweredInAnotherModuleVersionsTypeReloadsAndAsksForARestart() throws Exception {
+        org.mockito.Mockito.doThrow(new ClassCastException(
+                "class java.lang.Boolean cannot be cast to class java.lang.String"))
+                .when(fx.rpc).checkoutBranch(PROJECT, "dev");
+        Edt.run(() -> GitBaseAction.handleCheckoutAction("dev"));
+        verify(fx.frame).updateProject();
+        assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showMessageDialog",
+                "The switch to dev was made on the gateway, but this Designer could not read the gateway's answer:\n"
+                        + "the gateway runs a different version of the Git module than this Designer, which was"
+                        + " open while the module was upgraded.\nRestart the Designer before using Git again."));
+        assertThat(fx.titles).containsExactly("Switch branch");
+        assertThat(fx.dialogsSaying("cannot be cast")).isEmpty();
+    }
+
     @Test
     void checkoutThatAppliedItsStashShowsNoDialog() throws Exception {
         doReturn("").when(fx.rpc).checkoutBranch(PROJECT, "dev");

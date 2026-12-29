@@ -128,6 +128,22 @@ class GitActionManagerTest {
         verify(fx.rpc, never()).undoDiscard(anyString(), anyString());
     }
 
+    /** An older gateway module answers the discard with a boolean: it ran, the Designer needs a restart. */
+    @Test
+    void discardAnsweredInAnotherModuleVersionsTypeReloadsAndAsksForARestart() throws Exception {
+        org.mockito.Mockito.doThrow(new ClassCastException(
+                "class java.lang.Boolean cannot be cast to class java.util.List"))
+                .when(fx.rpc).discardChanges(PROJECT, List.of("views/A"));
+        Edt.run(() -> discardHandler().accept(List.of("views/A")));
+        verify(fx.frame).updateProject();
+        verify(hook).refreshCommitPanel();
+        assertThat(fx.dialogsSaying("The discard was done on the gateway, but this Designer could not read"
+                + " the gateway's answer")).hasSize(1);
+        assertThat(fx.dialogsSaying("Restart the Designer before using Git again.")).hasSize(1);
+        assertThat(fx.dialogsSaying("cannot be cast")).isEmpty();
+        assertThat(fx.titles).containsExactly("Discard Changes");
+    }
+
     @Test
     void undoAfterADiscardPutsItBackThroughTheGatewayAndReloadsAgain() throws Exception {
         doReturn(List.of("Discarded 1 resource(s); Undo puts them back", "id1"))

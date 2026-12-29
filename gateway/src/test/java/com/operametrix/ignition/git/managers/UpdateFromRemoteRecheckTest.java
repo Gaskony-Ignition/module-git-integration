@@ -65,6 +65,41 @@ class UpdateFromRemoteRecheckTest {
         }
     }
 
+    /**
+     * The recheck reads the whole status, which a list read must not wait behind: it runs before the
+     * tree lock is taken, so a refusal comes back while a list read holds that lock.
+     */
+    @Test
+    void theRecheckRunsBeforeTheTreeLock() throws Exception {
+        Path origin = dir.resolve("origin");
+        Path data = dir.resolve("data");
+        String file = "config/resources/core/a/config.json";
+        try (Git o = Git.init().setDirectory(origin.toFile()).setInitialBranch("main").call()) {
+            Files.createDirectories(origin.resolve(file).getParent());
+            Files.writeString(origin.resolve(file), "{\"a\":1}");
+            o.add().addFilepattern(".").call();
+            o.commit().setMessage("init").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+            try (Git git = Git.cloneRepository().setURI(origin.toUri().toString()).setDirectory(data.toFile())
+                    .call()) {
+                Files.writeString(origin.resolve(file), "{\"a\":2}");
+                o.add().addFilepattern(".").call();
+                ObjectId tip = o.commit().setMessage("two").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+                git.fetch().setRemote("origin")
+                        .setRefSpecs(new RefSpec("+refs/heads/main:refs/remotes/origin/main")).call();
+                Files.writeString(data.resolve(file), "{\"saved\":1}");
+
+                LockProbe.Outcome<Throwable> o2 = LockProbe.run(GitManager.treeLockFor(data),
+                        () -> org.assertj.core.api.Assertions.catchThrowable(
+                                () -> DataDirGitManager.moveToRemote(git, "main", tip, false)));
+
+                assertThat(o2.blocked()).as("the recheck waited on the tree lock").isFalse();
+                assertThat(o2.finishedWhileHeld()).isTrue();
+                assertThat(o2.value()).hasMessageContaining("Update from remote would discard 1 uncommitted change(s)");
+                assertThat(Files.readString(data.resolve(file))).isEqualTo("{\"saved\":1}");
+            }
+        }
+    }
+
     @Test
     void withNothingSavedTheResetMovesToTheRemoteTip() throws Exception {
         Path origin = dir.resolve("origin");

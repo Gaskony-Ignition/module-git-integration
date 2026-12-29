@@ -925,9 +925,11 @@ public class GitManager {
                 } catch (Refusal e) {
                     String note = "Your uncommitted changes saved for " + branchName + " were not applied: "
                             + e.getMessage() + "\nThey are kept in the repository's stash as \"" + targetMessage
-                            + "\" (" + stash.getName().substring(0, 7) + "). Nothing on disk was changed."
-                            + " Apply it from the Versioning page's History tab once the files it names are"
-                            + " committed or discarded.";
+                            + "\" (" + stash.getName().substring(0, 7) + "). "
+                            + (PageStash.conflicts(r, stash, r.resolve(Constants.HEAD))
+                                    ? conflictRoute(git, stash, branchName)
+                                    : "Once the files it names are committed or discarded, apply it from the"
+                                            + " Versioning page's History tab: the stash in the sidebar › Actions › Apply.");
                     logger.warn(note);
                     return note;
                 }
@@ -937,6 +939,38 @@ public class GitManager {
             index++;
         }
         return "";
+    }
+
+    /**
+     * What to do with a stash that conflicts with the branch it was saved for: it applies cleanly
+     * onto the commit it was saved on, so a branch made there takes it. Said only while that commit
+     * is still on a branch, where History shows it.
+     */
+    private static String conflictRoute(Git git, RevCommit stash, String branchName) throws Exception {
+        Repository r = git.getRepository();
+        RevCommit base = stash.getParent(0);
+        String at = base.getName().substring(0, 7);
+        boolean shown = false;
+        try (org.eclipse.jgit.revwalk.RevWalk w = new org.eclipse.jgit.revwalk.RevWalk(r)) {
+            RevCommit b = w.parseCommit(base);
+            for (Ref ref : git.branchList().call()) {
+                if (ref.getObjectId() != null && w.isMergedInto(b, w.parseCommit(ref.getObjectId()))) {
+                    shown = true;
+                    break;
+                }
+                w.reset();
+            }
+        }
+        if (!shown) {
+            return "It conflicts with " + branchName + " as it is now, and the commit it was saved on (" + at
+                    + ") is no longer on any branch, so it cannot be applied from here; it stays in the stash,"
+                    + " listed in the Versioning page's History tab sidebar.";
+        }
+        return "It conflicts with " + branchName + " as it is now, so applying it here is refused every time."
+                + " It applies cleanly onto the commit it was saved on: on the Versioning page's History tab,"
+                + " pick commit " + at + ", Actions › Create branch here…, switch this project to that branch,"
+                + " then apply the stash from the sidebar (Actions › Apply). Commit it there and merge it into "
+                + branchName + ".";
     }
 
     public static List<String> getResourceDiffContent(String projectName, String resourcePath) {

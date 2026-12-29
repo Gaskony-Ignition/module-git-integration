@@ -1248,6 +1248,21 @@ async function sep1() {
     const git = dexec(`test -d ${DATA}/projects/Example_B/.git && echo yes || echo no`);
     return pass(ok(r) && v.includes('release 2') && git === 'yes' && bad.status === 401, `release ${r.status} ${r.text.slice(0, 150)} bad=${bad.status} .git=${git}`);
   });
+  await check('runner release over an uncommitted edit keeps it in a -release backup ref', async () => {
+    const R = 'projects/Example_B';
+    const T = Date.now();
+    const head = cgit(R, 'rev-parse HEAD');
+    dexec(`echo "unsaved ${T}" > ${DATA}/${R}/NOTES-release-${T}.md`);
+    const r = await call('POST', `${GW}/data/git-config/runner-release?project=Example_B&version=1.0.1b`,
+      makeZip('Example_B', 'Example_B release 2b'), { Authorization: 'Bearer ' + E.RUNNER_TOKEN, 'Content-Type': 'application/zip' });
+    const backup = (r.json && r.json.backup) || '';
+    const kept = /^refs\/gitcfg\/backup\/.*-release$/.test(backup) ? cgit(R, `show ${backup}:NOTES-release-${T}.md`) : '';
+    const parent = backup ? cgit(R, `rev-parse ${backup}^`) : '';
+    const gone = dexec(`test -e ${DATA}/${R}/NOTES-release-${T}.md && echo there || echo gone`);
+    const after = cgit(R, 'rev-parse HEAD');
+    return pass(ok(r) && kept === `unsaved ${T}` && parent === head && gone === 'gone' && after === head,
+      `release ${r.status} ${r.text.slice(0, 150)} backup ${backup} kept ${JSON.stringify(kept)} parent ${parent.slice(0, 7)}/${head.slice(0, 7)} file ${gone}`);
+  });
   await check('runner repo update pulls the branch', async () => {
     await api('POST', '/delivery', { project: 'Example_A', delivery: 'runner-repo', branch: 'main' });
     remoteCommit('dev', 'example-a', `printf "def hello():\\n\\treturn 'v3'\\n" > ${CODE} && git commit -qam v3`);

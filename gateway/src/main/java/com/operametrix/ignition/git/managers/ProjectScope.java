@@ -314,8 +314,8 @@ public final class ProjectScope {
      * starts only when none of those has uncommitted edits, so what is restored from HEAD is the
      * merge's work; a hard reset would also take every other uncommitted change in the repository,
      * which in the Combined layout is other projects' and config's. A path the same in HEAD and
-     * theirs ({@link #mergeWrote}: both sides deleted it or made the same change) is one the merge
-     * never wrote, so a file saved there (Ignition saving a resource) is the user's and stays.
+     * theirs (both sides deleted it or made the same change) is one the merge never wrote, so
+     * {@link #undo} leaves a file saved there (Ignition saving a resource) as the user's.
      *
      * @param theirs the commit being merged, or null to read it from MERGE_HEAD
      */
@@ -329,7 +329,8 @@ public final class ProjectScope {
         if (theirs != null) {
             paths.addAll(incoming(r, theirs));
         }
-        undo(git, mergeWrote(r, paths, theirs), theirs);
+        // undo leaves out a path the same in HEAD and theirs itself; mergeWrote is the page's list.
+        undo(git, new ArrayList<>(paths), theirs);
         r.writeMergeHeads(null);
     }
 

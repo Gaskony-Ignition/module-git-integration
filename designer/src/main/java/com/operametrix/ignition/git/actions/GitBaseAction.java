@@ -265,6 +265,30 @@ public class GitBaseAction {
     }
 
     /** The gateway's note that a switch kept the branch's saved changes in the stash, unapplied. */
+    /**
+     * Whether an RPC failed because the gateway answered with a type this Designer's copy of the
+     * module does not expect (a {@link ClassCastException} where the answer is read): the gateway
+     * runs another version of the module, upgraded while this Designer stayed open. The call itself
+     * ran on the gateway.
+     */
+    static boolean moduleMismatch(Throwable t) {
+        for (int i = 0; t != null && i < 10; t = t.getCause(), i++) {
+            if (t instanceof ClassCastException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Says that {@code done} happened on the gateway and that the Designer needs a restart. */
+    static void showModuleMismatch(String title, String done) {
+        JOptionPane.showMessageDialog(context.getFrame(), done + " on the gateway, but this Designer could not"
+                        + " read the gateway's answer:\nthe gateway runs a different version of the Git module"
+                        + " than this Designer, which was open while the module was upgraded.\n"
+                        + "Restart the Designer before using Git again.",
+                title, JOptionPane.WARNING_MESSAGE);
+    }
+
     private static void showStashNote(String note) {
         if (note != null && !note.isBlank()) {
             JOptionPane.showMessageDialog(context.getFrame(), wrap(note, 90), "Switch branch",
@@ -351,7 +375,12 @@ public class GitBaseAction {
             String note = offEdt("Switching to " + target, () -> rpc.checkoutBranch(projectName, target));
             showStashNote(note);
         } catch (Exception ex) {
-            showPlainError(ex.getCause() != null ? ex.getCause() : ex);
+            if (moduleMismatch(ex)) {
+                pullProjectFromGateway();
+                showModuleMismatch("Pull", "The switch to " + target + " was made");
+            } else {
+                showPlainError(ex.getCause() != null ? ex.getCause() : ex);
+            }
             return;
         } finally {
             endLocalSwitch();
@@ -431,7 +460,12 @@ public class GitBaseAction {
             pullProjectFromGateway();
             showStashNote(note);
         } catch (Exception ex) {
-            ErrorUtil.showError(ex);
+            if (moduleMismatch(ex)) {
+                pullProjectFromGateway();
+                showModuleMismatch("Switch branch", "The switch to " + branchName + " was made");
+            } else {
+                ErrorUtil.showError(ex);
+            }
         } finally {
             endLocalSwitch();
             if (instance != null) {
@@ -835,6 +869,12 @@ public class GitBaseAction {
         try {
             done = offEdt("Discarding", () -> rpc.discardChanges(projectName, paths));
         } catch (Exception ex) {
+            if (moduleMismatch(ex)) {
+                pullProjectFromGateway(only);
+                refreshAfterDiscard();
+                showModuleMismatch("Discard Changes", "The discard was done");
+                return;
+            }
             JOptionPane.showMessageDialog(frame, "Failed to discard changes: " + ex.getMessage(),
                     "Discard Changes", JOptionPane.ERROR_MESSAGE);
             return;

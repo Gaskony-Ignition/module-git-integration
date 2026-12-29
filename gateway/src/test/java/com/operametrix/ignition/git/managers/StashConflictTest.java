@@ -61,7 +61,7 @@ class StashConflictTest {
     }
 
     @Test
-    void aConflictingStashPutsBackOnlyItsFilesAndKeepsAFileSavedSinceTheCheckout() throws Exception {
+    void aConflictingStashWritesNothingAndKeepsAFileSavedSinceTheCheckout() throws Exception {
         init();
         write(X, "{\"stashed\":1}");
         stash();
@@ -78,6 +78,75 @@ class StashConflictTest {
         assertThat(note).contains("conflicts with").contains("kept in the repository's stash as \"auto-stash: ");
     }
 
+    /** A conflict is refused on every try, so its note offers no "once committed" and names a route. */
+    @Test
+    void aConflictingStashNamesTheBranchRouteNotCommitOrDiscard() throws Exception {
+        init();
+        String base = git.getRepository().resolve("HEAD").getName();
+        String branch = git.getRepository().getBranch();
+        write(X, "{\"stashed\":1}");
+        stash();
+        write(X, "{\"x\":2}");
+        commit("moved on");
+
+        String note = GitManager.applyStash(git, branch);
+
+        assertThat(note).contains("applying it here is refused every time")
+                .contains("pick commit " + base.substring(0, 7) + ", Actions › Create branch here…")
+                .contains("switch this project to that branch")
+                .contains("apply the stash from the sidebar (Actions › Apply)")
+                .doesNotContain("committed or discarded")
+                .doesNotContain("Nothing on disk was changed");
+    }
+
+    /** The commit the stash was saved on is gone from every branch: no route through History is offered. */
+    @Test
+    void aConflictingStashWhoseCommitLeftEveryBranchSaysSo() throws Exception {
+        init();
+        String branch = git.getRepository().getBranch();
+        write(X, "{\"stashed\":1}");
+        stash();
+        // The branch rewritten under it: a new root, so the saved-on commit is on no branch.
+        git.checkout().setOrphan(true).setName("tmp").call();
+        write(X, "{\"x\":9}");
+        commit("rewritten");
+        git.branchCreate().setName(branch).setForce(true).call();
+        git.checkout().setName(branch).call();
+        git.branchDelete().setBranchNames("tmp").setForce(true).call();
+
+        String note = GitManager.applyStash(git, branch);
+
+        assertThat(note).contains("is no longer on any branch, so it cannot be applied from here")
+                .doesNotContain("Create branch here")
+                .doesNotContain("committed or discarded");
+    }
+
+    /**
+     * The conflict note's route, followed step by step: a branch at the commit the stash was saved
+     * on, a Designer switch to it, and the page's Apply there, which writes the stashed edit.
+     */
+    @Test
+    void theConflictRouteWorks() throws Exception {
+        init();
+        String base = git.getRepository().resolve("HEAD").getName();
+        write(X, "{\"stashed\":1}");
+        stash();
+        org.eclipse.jgit.revwalk.RevCommit saved = git.stashList().call().iterator().next();
+        write(X, "{\"x\":2}");
+        commit("moved on");
+        assertThat(GitManager.applyStash(git, git.getRepository().getBranch())).contains("pick commit");
+
+        // History › commit › Actions › Create branch here…
+        RefCreate.branch(git, "rescue", base);
+        // The Designer's switch to it.
+        assertThat(GitManager.checkoutBranch(dir, "rescue")).isEmpty();
+        // History sidebar › the stash › Actions › Apply.
+        PageStash.apply(git, new RepoLocator.Repo(dir, ""), false, saved.getName(), false);
+
+        assertThat(git.getRepository().getBranch()).isEqualTo("rescue");
+        assertThat(read(X)).isEqualTo("{\"stashed\":1}");
+    }
+
     @Test
     void aFileTheStashHoldsSavedSinceTheCheckoutIsKeptAndTheStashIsKept() throws Exception {
         init();
@@ -90,7 +159,11 @@ class StashConflictTest {
         assertThat(read(X)).isEqualTo("{\"saved\":1}");
         assertThat(git.stashList().call()).hasSize(1);
         assertThat(note).contains("would overwrite 1 uncommitted change(s) (first: " + X + ")")
-                .contains("kept in the repository's stash");
+                .contains("kept in the repository's stash")
+                .contains("Once the files it names are committed or discarded, apply it from the Versioning"
+                        + " page's History tab: the stash in the sidebar › Actions › Apply.")
+                .doesNotContain("Create branch here")
+                .doesNotContain("Nothing on disk was changed");
     }
 
     @Test
