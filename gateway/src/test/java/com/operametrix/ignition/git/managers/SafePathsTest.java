@@ -103,7 +103,9 @@ class SafePathsTest {
                 + Path.of(RedactInstallPath.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Process p = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-cp", classes, RedactInstallPath.class.getName())
-                .directory(cwd.toFile()).redirectErrorStream(true).start();
+                // Its error output stays out of what is compared: a JVM told its options by the
+                // environment (JAVA_TOOL_OPTIONS) says so there.
+                .directory(cwd.toFile()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         String out = new String(p.getInputStream().readAllBytes());
         assertThat(p.waitFor()).as(out).isZero();
         assertThat(out.trim()).isEqualTo("Cannot open projects/A/x");
