@@ -330,6 +330,78 @@ class RevertSafetyTest {
         assertThat(git.getRepository().readRevertHead()).isNull();
     }
 
+    /**
+     * A revert that conflicts on V while Ignition saves W, which the reverted commit also changed:
+     * JGit answers FAILED, still naming V as unmerged, and writes nothing, so W keeps the save.
+     */
+    @Test
+    void aRevertJGitRefusesKeepsAFileSavedMeanwhileEvenWithAConflictListed() throws Exception {
+        setUp(RepoLocator.Layout.SEPARATE);
+        write(view, "{\"v\":2}");
+        write(other, "{\"o\":2}");
+        RevCommit c = commit("two");
+        write(view, "{\"v\":3}");
+        commit("three");
+
+        assertThatThrownBy(() -> ProjectScope.revert(savingDuring(() -> save(other, "{\"mine\":1}")), repo,
+                c.getName(), "alice", "")).hasMessageContaining("Nothing was changed");
+
+        assertThat(read(other)).isEqualTo("{\"mine\":1}");
+        assertThat(read(view)).isEqualTo("{\"v\":3}");
+        assertThat(git.getRepository().readRevertHead()).isNull();
+    }
+
+    /**
+     * A conflicted cherry-pick of a commit that made the same change to S as this branch did: the
+     * pick never checks or writes S, so undoing the conflict keeps a file Ignition saved there.
+     */
+    @Test
+    void aConflictedCherryPickKeepsAFileSavedMeanwhileThatBothSidesChangedAlike() throws Exception {
+        setUp(RepoLocator.Layout.SEPARATE);
+        RevCommit c = onSide(() -> {
+            write(view, "{\"v\":2}");
+            write(other, "{\"o\":2}");
+            return commit("theirs");
+        });
+        write(view, "{\"v\":3}");
+        write(other, "{\"o\":2}");
+        commit("ours");
+
+        assertThatThrownBy(() -> PageCommit.cherryPick(savingDuring(() -> save(other, "{\"mine\":1}")), repo,
+                c.getName(), "alice", "")).isInstanceOf(Refusal.class).hasMessageContaining("conflicts");
+
+        assertThat(read(other)).isEqualTo("{\"mine\":1}");
+        assertThat(read(view)).isEqualTo("{\"v\":3}");
+        assertThat(git.getRepository().readCherryPickHead()).isNull();
+    }
+
+    /**
+     * Abort of an open merge where both sides made the same change to S, saved while the merge is
+     * open: S stays and is not named as put back.
+     */
+    @Test
+    void abortMergeKeepsAFileSavedOnAPathBothSidesChangedAlike() throws Exception {
+        setUp(RepoLocator.Layout.SEPARATE);
+        RevCommit base = git.log().call().iterator().next();
+        write(view, "{\"v\":2}");
+        write(other, "{\"o\":2}");
+        RevCommit theirs = commit("theirs");
+        git.reset().setMode(org.eclipse.jgit.api.ResetCommand.ResetType.HARD).setRef(base.getName()).call();
+        write(view, "{\"v\":3}");
+        write(other, "{\"o\":2}");
+        commit("ours");
+        assertThat(git.merge().include(theirs).call().getMergeStatus())
+                .isEqualTo(org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING);
+        write(other, "{\"mine\":1}");
+
+        PageMerge.Aborted a = PageMerge.abort(git, "t");
+
+        assertThat(a.changed()).containsExactly(view);
+        assertThat(read(other)).isEqualTo("{\"mine\":1}");
+        assertThat(read(view)).isEqualTo("{\"v\":3}");
+        assertThat(git.getRepository().readMergeHeads()).isNull();
+    }
+
     /** After an import, a reformatted file the next pull changes no longer refuses the merge. */
     @Test
     void reformattedFilesDoNotBlockTheNextMerge() throws Exception {

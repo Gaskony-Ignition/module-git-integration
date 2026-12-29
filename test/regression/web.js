@@ -1232,8 +1232,10 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         await b.waitFor({ timeout: 15000 });
         off = !!(await until(async () => b.isDisabled(), 15000, 500));
         why = (await b.getAttribute('title')) || '';
-      } finally { await api('POST', '/policy', {}); }
-      await api('POST', '/abort-merge', {});
+      } finally {
+        await api('POST', '/policy', {});
+        await api('POST', '/abort-merge', {});
+      }
       return pass(mid && ok(r) && off && /^Reset, discard and undo are off/.test(why), `mid=${mid} policy ${r.status}; off=${off} "${why}"`);
     });
 

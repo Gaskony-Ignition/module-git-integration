@@ -909,7 +909,7 @@ public class GitManager {
         }
     }
 
-    private static void applyStash(Git git, String branchName) throws Exception {
+    static void applyStash(Git git, String branchName) throws Exception {
         String targetMessage = STASH_PREFIX + branchName;
         Collection<RevCommit> stashes = git.stashList().call();
         int index = 0;
@@ -918,12 +918,18 @@ public class GitManager {
                 try {
                     git.stashApply().setStashRef("stash@{" + index + "}").call();
                 } catch (org.eclipse.jgit.api.errors.StashApplyFailureException e) {
-                    // The tree was clean after the checkout, so the hard reset only clears the
-                    // half-applied stash. The stash itself is kept: it is the user's unsaved work.
+                    // Put back only the files the stash holds, which the half-applied stash may have
+                    // written: a hard reset would also take a file Ignition saved since the checkout.
+                    // The stash itself is kept: it is the user's unsaved work.
                     logger.warn("Uncommitted changes saved for branch '" + branchName + "' conflict with it now;"
                             + " they are kept in the repository's stash (" + stash.getName().substring(0, 7)
                             + ") and were not applied.", e);
-                    git.reset().setMode(ResetCommand.ResetType.HARD).call();
+                    Repository r = git.getRepository();
+                    List<String> files = new ArrayList<>(ProjectScope.changedBetween(r, stash.getParent(0), stash));
+                    if (stash.getParentCount() > 1) {
+                        files.addAll(ProjectScope.changedBetween(r, stash.getParent(0), stash.getParent(1)));
+                    }
+                    ProjectScope.undo(git, new ArrayList<>(new java.util.TreeSet<>(files)), stash);
                     return;
                 }
                 git.stashDrop().setStashRef(index).call();

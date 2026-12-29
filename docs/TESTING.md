@@ -5,7 +5,7 @@ sync and delivery records) and the Designer's panels and actions against a mocke
 needs a running gateway is in the regression suite. A row of the action inventory below whose only
 test is a unit test or a mocked-RPC Designer test carries the suite `unit`, `unit2027` or `designer-unit`, and is
 **not** counted as covered by the real gateway, page or Designer, because a mock stands in for the
-thing the row names. There are 55 such rows: 20 `unit`, 1 `unit2027` and 34 `designer-unit`.
+thing the row names. There are 59 such rows: 24 `unit`, 1 `unit2027` and 34 `designer-unit`.
 
 ## Building
 
@@ -256,6 +256,9 @@ definitions those phases would trip over. The three:
 | Conflict listing by resource, sides from the index stages, resolve refusals, finish (parents, author), abort (files back, backup) (pure) | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/PageMergeTest.java` | unit |
 | Abort of an open merge (Designer, page, header) and the conflict undo: a file on a path both sides deleted stays, and is not named as put back | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/RevertSafetyTest.java` abortMergeLeavesAFileOnAPathBothSidesDeleted, pageMergeAbortLeavesAFileOnAPathBothSidesDeleted, mergeWroteKeepsOnlyPathsInHeadOrTheirs | unit |
 | A stopped cherry-pick or revert and a file Ignition saves meanwhile: a cherry-pick JGit refuses (FAILED) writes nothing and undoes nothing, so the saved file stays; a conflicted one removes the file it added and keeps one saved on a path its commit deleted; a conflicted revert keeps one saved on a path the reverted commit added | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/RevertSafetyTest.java` aFailedCherryPickKeepsAFileSavedMeanwhile, aConflictedCherryPickKeepsANewFileSavedMeanwhile, aConflictedRevertKeepsAFileSavedMeanwhileOnAPathItAdded | unit |
+| A stopped revert JGit answers FAILED (a file being saved) while also naming a conflicted path: nothing is undone, so the saved file stays | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/RevertSafetyTest.java` aRevertJGitRefusesKeepsAFileSavedMeanwhileEvenWithAConflictListed | unit |
+| A conflicted cherry-pick, and Abort of an open merge, keep a file Ignition saved on a path both sides changed alike, and Abort does not name it as put back | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/RevertSafetyTest.java` aConflictedCherryPickKeepsAFileSavedMeanwhileThatBothSidesChangedAlike, abortMergeKeepsAFileSavedOnAPathBothSidesChangedAlike | unit |
+| Designer branch switch (Separate) whose saved stash conflicts: only the stash's files go back, a file saved since the checkout stays, the stash is kept | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/StashConflictTest.java` aConflictingStashPutsBackOnlyItsFilesAndKeepsAFileSavedSinceTheCheckout | unit |
 | Ref routes refuse no session, no CSRF token, the Git policy (branch changes off) and traversal names | gateway | `test/regression/suite.js` "ref routes refuse a request with no session, one with no CSRF token, and one the Git policy forbids", "traversal project names refused" | regression, regression2027 |
 | Branch and tag at a commit, tag delete: name, SHA and existing-ref rules | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/RefCreateTest.java` | unit |
 | POST /branch-prune | gateway | `test/regression/suite.js` "Delete branch: unpushed refused then forced (its commits kept in a backup ref); merged + gone is pruned on Fetch; MERGED is against the default branch" | regression, regression2027 |

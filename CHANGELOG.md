@@ -81,16 +81,21 @@ upstream's; everything below is this fork.
   outcome, also titled Pull. Undo's refusal ("can no longer be undone") is on two lines. A tag push
   refused for an existing tag points at History › Tags (it said Graph › Tags).
 - The checklist's first step reads Initialize versioning, as its button does.
-- Abort merge and the undo of a conflicting pull no longer delete a file on a path both sides of the
-  merge had deleted (one Ignition saved there during the merge): the merge never wrote it.
+- Abort merge and the undo of a conflicting pull, Update from or sync no longer delete or put back a
+  file on a path both sides of the merge had deleted or changed alike (one Ignition saved there
+  while the merge ran or was open): the merge never wrote it.
 - The page header's Abort merge (`POST /abort-merge`) checks the policy's Reset and undo, keeps the
   merge in a `-merge-abort` backup ref and writes a `git merge abort` audit row, as the Conflicts
   state's Abort merge and the Designer's do. With Reset and undo off its button is off and says why,
   and its confirm says the resolutions are kept in a backup for 7 days.
-- A cherry-pick or revert that stops no longer destroys a file Ignition saved while it ran. A
-  cherry-pick git refused because of such a save is not undone (it wrote nothing), where the undo put
-  the file back from HEAD or deleted a new one; a conflicted cherry-pick or revert deletes a file only
-  where the commit it applies has one.
+- A cherry-pick or revert that stops no longer destroys a file Ignition saved while it ran on a path
+  it never wrote. One git refused because of such a save is not undone (it wrote nothing), even when
+  git also names a conflict; a conflicted one leaves a path both sides changed alike and deletes a
+  file only where the commit it applies has one. A file it did write, saved again while it ran, still
+  goes back to HEAD.
+- Designer, Separate layout: a branch switch whose saved changes conflict with the branch puts back
+  only the stashed files (it reset the whole project, losing a file saved since the switch); the
+  stash is kept.
 - Designer, Separate layout: Pull puts reformatted files back under the project's lock, and setting a
   project up from a remote takes that lock too, so the sync timer or another pull waits for it.
 - The ignored-changes notice ("resources changed by users are ignored by Git ignore") shows on

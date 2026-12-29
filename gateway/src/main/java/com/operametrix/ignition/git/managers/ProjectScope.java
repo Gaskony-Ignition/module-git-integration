@@ -311,11 +311,11 @@ public final class ProjectScope {
 
     /**
      * Undoes a merge that stopped part way, touching only the files it could have written. A pull
-     * starts only when none of those has uncommitted edits, so restoring them from HEAD loses
-     * nothing; a hard reset would also take every other uncommitted change in the repository,
-     * which in the Combined layout is other projects' and config's. A file HEAD lacks goes only
-     * where theirs has it ({@link #mergeWrote}): a path both sides deleted is one the merge never
-     * wrote, so a file there (Ignition saving a resource) is the user's and stays.
+     * starts only when none of those has uncommitted edits, so what is restored from HEAD is the
+     * merge's work; a hard reset would also take every other uncommitted change in the repository,
+     * which in the Combined layout is other projects' and config's. A path the same in HEAD and
+     * theirs ({@link #mergeWrote}: both sides deleted it or made the same change) is one the merge
+     * never wrote, so a file saved there (Ignition saving a resource) is the user's and stays.
      *
      * @param theirs the commit being merged, or null to read it from MERGE_HEAD
      */
@@ -334,19 +334,37 @@ public final class ProjectScope {
     }
 
     /**
-     * Of {@code paths}, those a merge of {@code theirs} into HEAD could have written: in HEAD's tree
-     * (put back from it) or in theirs' (deleted). A path in neither is left out. Null theirs: HEAD's only.
+     * Of {@code paths}, those a merge of {@code theirs} into HEAD could have written: where HEAD's
+     * entry differs from theirs'. A path in neither, or the same in both (both sides made the same
+     * change, so the merge keeps HEAD's and never touches the file), is left out. Null theirs: HEAD's only.
      */
     static List<String> mergeWrote(Repository r, Set<String> paths, ObjectId theirs) throws IOException {
         org.eclipse.jgit.revwalk.RevTree head = r.parseCommit(r.resolve(Constants.HEAD)).getTree();
         org.eclipse.jgit.revwalk.RevTree tip = theirs == null ? null : r.parseCommit(theirs).getTree();
         List<String> out = new ArrayList<>();
         for (String p : paths) {
-            if (TreeWalk.forPath(r, p, head) != null || tip != null && TreeWalk.forPath(r, p, tip) != null) {
+            if (!sameEntry(r, p, head, tip)) {
                 out.add(p);
             }
         }
         return out;
+    }
+
+    /** {@code path}'s blob id and mode in {@code tree}, or null where it has none (or tree is null). */
+    private static String entry(Repository r, String path, org.eclipse.jgit.revwalk.RevTree tree)
+            throws IOException {
+        if (tree == null) {
+            return null;
+        }
+        try (TreeWalk tw = TreeWalk.forPath(r, path, tree)) {
+            return tw == null ? null : tw.getRawMode(0) + " " + tw.getObjectId(0).name();
+        }
+    }
+
+    /** Whether {@code path} is the same (or absent) in both trees. */
+    private static boolean sameEntry(Repository r, String path, org.eclipse.jgit.revwalk.RevTree a,
+                                     org.eclipse.jgit.revwalk.RevTree b) throws IOException {
+        return java.util.Objects.equals(entry(r, path, a), entry(r, path, b));
     }
 
     /**
@@ -469,15 +487,18 @@ public final class ProjectScope {
         RevCommit result = cmd.call();
         if (result == null) {
             List<String> unmerged = cmd.getUnmergedPaths();
-            // With no unmerged path JGit stopped before writing anything; only a conflict needs undoing.
-            if (unmerged != null && !unmerged.isEmpty()) {
+            // Only a conflict wrote anything. FAILED (a file Ignition was saving) wrote nothing, even
+            // when JGit also lists a conflicted path, so undoing it would put a saved file back.
+            boolean conflicted = cmd.getFailingResult() != null && cmd.getFailingResult().getMergeStatus()
+                    == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING;
+            if (conflicted) {
                 RevCommit c = r.parseCommit(id);
                 undo(git, touched, c.getParentCount() == 0 ? null : c.getParent(0));
             } else {
                 r.writeRevertHead(null);
                 r.writeMergeCommitMsg(null);
             }
-            throw new IllegalStateException(unmerged == null || unmerged.isEmpty()
+            throw new IllegalStateException(!conflicted || unmerged == null || unmerged.isEmpty()
                     ? "Revert stopped: a file it needs was being written on the gateway. Nothing was"
                         + " changed; try again."
                     : "Revert failed — conflicts detected with later changes to "
@@ -487,27 +508,35 @@ public final class ProjectScope {
     }
 
     /**
-     * Puts back the files a stopped revert, cherry-pick or merge may have written. They matched HEAD
-     * before it started (anything else refused it), so restoring them from HEAD loses nothing. A
-     * path HEAD lacks is deleted only where {@code applied} (the tree being written: the picked
-     * commit, the reverted commit's parent, theirs) has it; anywhere else the operation never wrote
-     * it, so a file there is one Ignition saved meanwhile and stays. Null {@code applied}: none is.
+     * Puts back the files a stopped revert, cherry-pick or merge wrote. They matched HEAD before it
+     * started (anything else refused it), so what is restored from HEAD is only the operation's
+     * work; a path whose entry in HEAD equals {@code applied}'s (the tree being written: the
+     * picked commit, the reverted commit's parent, theirs) is one it never checked or wrote, so a
+     * file there is one Ignition saved meanwhile and stays. A path HEAD lacks is deleted. A file
+     * the operation did write, saved again while it ran, is still put back. Null {@code applied}:
+     * the empty tree.
      */
     static void undo(Git git, List<String> touched, ObjectId applied) throws Exception {
         Repository r = git.getRepository();
-        if (!touched.isEmpty()) {
+        org.eclipse.jgit.revwalk.RevTree head = r.parseCommit(r.resolve(Constants.HEAD)).getTree();
+        org.eclipse.jgit.revwalk.RevTree wrote = applied == null ? null : r.parseCommit(applied).getTree();
+        List<String> written = new ArrayList<>();
+        for (String f : touched) {
+            if (!sameEntry(r, f, head, wrote)) {
+                written.add(f);
+            }
+        }
+        if (!written.isEmpty()) {
             org.eclipse.jgit.api.ResetCommand reset = git.reset();
-            touched.forEach(reset::addPath);
+            written.forEach(reset::addPath);
             reset.call();
-            org.eclipse.jgit.revwalk.RevTree head = r.parseCommit(r.resolve(Constants.HEAD)).getTree();
-            org.eclipse.jgit.revwalk.RevTree wrote = applied == null ? null : r.parseCommit(applied).getTree();
             org.eclipse.jgit.api.CheckoutCommand co = git.checkout().setStartPoint(Constants.HEAD);
             boolean any = false;
-            for (String f : touched) {
-                if (TreeWalk.forPath(r, f, head) != null) {
+            for (String f : written) {
+                if (entry(r, f, head) != null) {
                     co.addPath(f);
                     any = true;
-                } else if (wrote != null && TreeWalk.forPath(r, f, wrote) != null) {
+                } else {
                     Files.deleteIfExists(r.getWorkTree().toPath().resolve(f));
                 }
             }
