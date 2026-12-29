@@ -1,32 +1,43 @@
 package com.operametrix.ignition.git.managers;
 
 import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.revwalk.RevCommit;
-import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.transport.RefSpec;
-import org.eclipse.jgit.treewalk.TreeWalk;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The first checkout of a remote with commits over a project ({@link ProjectLink#checkoutOver}, the
  * step both the link of a project to a remote and a Pull on a repository with no commit end in):
- * the checkout is forced and followed by {@code clean -d} and a hard reset, so every file the
- * project had is kept first in a {@code -link} backup, a root commit since HEAD is unborn.
+ * the checkout is forced and followed by {@code clean -d} and a hard reset, so a copy of the whole
+ * project folder is kept first, every time ({@link ProjectBackup}).
  */
 class ProjectLinkTest {
 
     @TempDir
     Path dir;
+
+    Path project;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        TestDataDir.install(dir);
+        project = dir.resolve("projects/P");
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        TestDataDir.clear();
+    }
 
     static void write(Path p, String text) throws Exception {
         Files.createDirectories(p.getParent());
@@ -47,7 +58,7 @@ class ProjectLinkTest {
     }
 
     /** A never-versioned project: a file the remote also has, files it has not, nested, and one it ignores. */
-    Map<String, String> projectFiles(Path project) throws Exception {
+    Map<String, String> projectFiles() throws Exception {
         Map<String, String> files = new TreeMap<>();
         files.put("project.json", "{\"title\":\"mine\"}");
         files.put("views/R/view.json", "{\"r\":\"mine\"}");
@@ -61,99 +72,105 @@ class ProjectLinkTest {
         return files;
     }
 
-    /** As checkoutRemote: origin set, its branch fetched into the tracking ref, nothing checked out. */
-    static void fetch(Git git, Path origin) throws Exception {
+    /** A repository on the project folder with origin added, as materializeRepo makes it. */
+    Git linked(Path origin) throws Exception {
+        Git git = Git.init().setDirectory(project.toFile()).setInitialBranch("main").call();
+        git.remoteAdd().setName("origin").setUri(new org.eclipse.jgit.transport.URIish(origin.toUri().toString()))
+                .call();
+        return git;
+    }
+
+    /** As checkoutRemote: its branch fetched into the tracking ref, nothing checked out. */
+    static void fetch(Git git) throws Exception {
         git.fetch().setRemote("origin")
                 .setRefSpecs(new RefSpec("+refs/heads/main:refs/remotes/origin/main")).call();
     }
 
-    static String blob(Git g, String ref, String path) throws Exception {
-        try (RevWalk w = new RevWalk(g.getRepository())) {
-            RevCommit c = w.parseCommit(g.getRepository().resolve(ref));
-            try (TreeWalk t = TreeWalk.forPath(g.getRepository(), path, c.getTree())) {
-                return t == null ? null
-                        : new String(g.getRepository().open(t.getObjectId(0)).getBytes(), StandardCharsets.UTF_8);
-            }
-        }
-    }
-
-    /** Every file the project had, read back from the backup; null for one it does not hold. */
-    static Map<String, String> fromBackup(Git git, String ref, Map<String, String> files) throws Exception {
+    /** Every file under {@code root} but its .git, by relative path, with its content. */
+    static Map<String, String> files(Path root) throws Exception {
         Map<String, String> out = new TreeMap<>();
-        for (String p : files.keySet()) {
-            out.put(p, ref == null || git.getRepository().resolve(ref) == null ? null : blob(git, ref, p));
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path p : walk.filter(Files::isRegularFile).toList()) {
+                String rel = root.relativize(p).toString().replace('\\', '/');
+                if (!rel.startsWith(".git/")) {
+                    out.put(rel, Files.readString(p));
+                }
+            }
         }
         return out;
     }
 
     @Test
-    void linkingAProjectWithContentToARemoteWithCommitsKeepsEveryFileInALinkBackup() throws Exception {
+    void linkingAProjectWithContentToARemoteWithCommitsKeepsACopyOfTheFolder() throws Exception {
         Path origin = remote();
-        Path project = dir.resolve("projects/P");
-        Map<String, String> files = projectFiles(project);
-        // As materializeRepo: a new repository on the project folder, origin added, then checkoutRemote.
-        try (Git git = Git.init().setDirectory(project.toFile()).setInitialBranch("main").call()) {
-            git.remoteAdd().setName("origin").setUri(new org.eclipse.jgit.transport.URIish(origin.toUri().toString()))
-                    .call();
-            fetch(git, origin);
+        Map<String, String> mine = projectFiles();
+        try (Git git = linked(origin)) {
+            fetch(git);
 
-            String backup = ProjectLink.checkoutOver(git, "origin", "main");
+            Path backup = ProjectLink.checkoutOver(git, "P", "origin", "main");
 
-            assertThat(fromBackup(git, backup, files)).as("every file the project had, from the backup")
-                    .isEqualTo(files);
+            assertThat(files(backup)).as("every file the project had, gitignored too").isEqualTo(mine);
+            assertThat(backup.resolve(".git")).isDirectory();
+            assertThat(backup.getParent()).isEqualTo(dir.resolve("var/git-release/kept/P"));
             assertThat(project.resolve("project.json")).hasContent("{\"title\":\"remote\"}");
             assertThat(project.resolve("views/Mine")).doesNotExist();
-            assertThat(backup).startsWith(PageReset.BACKUP_PREFIX).endsWith("-link");
-            try (RevWalk w = new RevWalk(git.getRepository())) {
-                assertThat(w.parseCommit(git.getRepository().resolve(backup)).getParentCount())
-                        .as("a root commit: HEAD was unborn").isZero();
-            }
             assertThat(git.getRepository().getBranch()).isEqualTo("main");
-            assertThat(ProjectLink.backups(project)).containsExactly(backup);
+            assertThat(ProjectBackup.list("P")).containsExactly(backup.toString());
+            assertThat(git.getRepository().getRefDatabase().getRefsByPrefix(PageReset.BACKUP_PREFIX))
+                    .as("the folder copy is the backup; no ref").isEmpty();
         }
     }
 
     /**
      * A repository whose first checkout never happened (an init that failed after git init), pulled:
-     * the Pull goes to the same first checkout, and the files are kept the same way.
+     * the Pull goes to the same first checkout, and the folder is kept the same way.
      */
     @Test
-    void aPullOnARepositoryWithNoCommitKeepsEveryFileInALinkBackup() throws Exception {
+    void aPullOnARepositoryWithNoCommitKeepsACopyOfTheFolder() throws Exception {
         Path origin = remote();
-        Path project = dir.resolve("projects/P");
-        try (Git git = Git.init().setDirectory(project.toFile()).setInitialBranch("main").call()) {
-            git.remoteAdd().setName("origin").setUri(new org.eclipse.jgit.transport.URIish(origin.toUri().toString()))
-                    .call();
-        }
-        // Edited on the gateway since the failed init, with nothing ever committed.
-        Map<String, String> files = projectFiles(project);
+        linked(origin).close();
+        Map<String, String> mine = projectFiles();
         try (Git git = Git.open(project.toFile())) {
             assertThat(git.getRepository().resolve("HEAD")).isNull();
-            // As pullImpl with no HEAD: checkoutRemote's fetch, then the first checkout.
-            fetch(git, origin);
+            fetch(git);
 
-            String backup = ProjectLink.checkoutOver(git, "origin", "main");
+            Path backup = ProjectLink.checkoutOver(git, "P", "origin", "main");
 
-            assertThat(fromBackup(git, backup, files)).as("every file the project had, from the backup")
-                    .isEqualTo(files);
+            assertThat(files(backup)).isEqualTo(mine);
             assertThat(project.resolve("views/R/view.json")).hasContent("{\"r\":\"remote\"}");
-            assertThat(backup).endsWith("-link");
         }
     }
 
+    /** Unconditional: a folder with nothing but its new .git is kept as well. */
     @Test
-    void anEmptyProjectFolderWritesNoBackup() throws Exception {
+    void anEmptyProjectFolderIsKeptToo() throws Exception {
         Path origin = remote();
-        Path project = Files.createDirectories(dir.resolve("projects/P"));
-        try (Git git = Git.init().setDirectory(project.toFile()).setInitialBranch("main").call()) {
-            git.remoteAdd().setName("origin").setUri(new org.eclipse.jgit.transport.URIish(origin.toUri().toString()))
-                    .call();
-            fetch(git, origin);
+        try (Git git = linked(origin)) {
+            fetch(git);
 
-            assertThat(ProjectLink.checkoutOver(git, "origin", "main")).isNull();
-            assertThat(ProjectLink.backups(project)).isEmpty();
+            Path backup = ProjectLink.checkoutOver(git, "P", "origin", "main");
+
+            assertThat(backup.resolve(".git")).isDirectory();
+            assertThat(files(backup)).isEmpty();
+            assertThat(ProjectBackup.list("P")).containsExactly(backup.toString());
             assertThat(project.resolve("project.json")).hasContent("{\"title\":\"remote\"}");
         }
-        assertThat(ProjectLink.backups(dir.resolve("projects/None"))).isEqualTo(List.of());
+    }
+
+    /** A checkout that fails after the copy names it, and the copy holds the project's files. */
+    @Test
+    void aFailedCheckoutNamesTheBackup() throws Exception {
+        Path origin = remote();
+        Map<String, String> mine = projectFiles();
+        try (Git git = linked(origin)) {
+            // Nothing fetched: origin/main does not resolve, so the checkout fails.
+            Throwable failed = org.assertj.core.api.Assertions.catchThrowable(
+                    () -> ProjectLink.checkoutOver(git, "P", "origin", "main"));
+
+            assertThat(ProjectBackup.list("P")).hasSize(1);
+            String backup = ProjectBackup.list("P").get(0);
+            assertThat(failed).hasMessageContaining("the project folder as it was is kept for 7 days at " + backup);
+            assertThat(files(Path.of(backup))).isEqualTo(mine);
+        }
     }
 }

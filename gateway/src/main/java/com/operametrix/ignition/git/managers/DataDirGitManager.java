@@ -1845,9 +1845,14 @@ public class DataDirGitManager {
      * Update from remote's move of the branch (and HEAD) and the working tree to {@code remoteId},
      * under the tree lock. An existing repository is checked again for uncommitted changes inside
      * that lock, immediately before the hard reset: a file saved during the fetch, or while this
-     * waited for the lock, would otherwise go with the reset. The lock does not stop an Ignition
-     * save, so the check is as close to the reset as it can be.
+     * waited for the lock, would otherwise go with the reset. Then, every time, the uncommitted
+     * files as they are on disk are kept on top of HEAD in {@code refs/gitcfg/backup/<time>-update-from-remote}
+     * (seven days), immediately before the reset.
      */
+    /** Test seam: runs between the recheck and the backup of {@link #moveToRemote}. */
+    static volatile Runnable beforeUpdateBackup = () -> {
+    };
+
     static void moveToRemote(Git git, String branch, ObjectId remoteId, boolean fresh) throws Exception {
         Repository repo = git.getRepository();
         GitManager.inTree(git, () -> {
@@ -1856,6 +1861,11 @@ public class DataDirGitManager {
             if (!fresh) {
                 refuseUncommittedForReset(git);
             }
+            beforeUpdateBackup.run();
+            // Immediately before the reset, every time: what it replaces is kept for seven days.
+            PageReset.writeBackup(repo, repo.resolve(Constants.HEAD), uncommittedFiles(repo, git),
+                    "update-from-remote", null);
+            PageReset.prune(repo, System.currentTimeMillis());
             git.branchCreate().setName(branch).setStartPoint(remoteId.name()).setForce(true).call();
             repo.updateRef(Constants.HEAD).link("refs/heads/" + branch);
             if (fresh) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression suite for Git Integration on a throwaway gateway. See docs/TESTING.md.
 #   test/regression/run.sh <rig-name> [--rig oci|win] [--only <phase>[,<phase>]] [--keep]
-#   test/regression/run.sh --local [PORT]  [--only ...] [--keep]      (on cigate, never on nigel-VM: docs/TESTING.md)
+#   test/regression/run.sh --local [PORT]  [--only ...] [--keep]      (on cigate or a cloud session, never on nigel-VM: docs/TESTING.md)
 #   test/regression/run.sh --local [PORT] --refusal                    (the gateway refuses the other version's file)
 # IGNITION=<version> picks the gateway (default 8.3.10; IMAGE overrides the image, with that version in its tag).
 # Two files per release: GitIntegration-<v>.modl for 8.3 and GitIntegration-<v>-ignition2027.modl for 2027
@@ -10,7 +10,10 @@
 # instead and passes only if the gateway does not run it and its log says why (--local only).
 # A rig name takes rig-<name> if it exists, else schedules it with `rig up` (oci, then win, unless
 # --rig names one); with every rig full it stops (exit 3) rather than start a gateway here. --local
-# starts a stock inductiveautomation/ignition container gitreg-local on this machine (port 8097 by default).
+# starts a stock inductiveautomation/ignition container gitreg-<LOCAL_NAME> on this machine (port 8097
+# unless PORT is given). gitreg-local is only the default name, with no LOCAL_NAME: each suite in
+# docs/TESTING.md has its own LOCAL_NAME and port, so runs never meet. A cloud session runs the same
+# command as cigate.
 # Either way it installs build/GitIntegration-<version>.modl (or $MODL) with the Example_A /
 # Example_B fixtures, stands up the TLS git servers on the docker bridge of the gateway's host,
 # adds their CA to the gateway's Java truststore, then runs suite.js. Prints a PASS/FAIL table;

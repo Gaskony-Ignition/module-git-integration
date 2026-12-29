@@ -200,7 +200,7 @@ const Projects = () => {
       }).unwrap();
       toasts.notifySuccess(
         linked.backup
-          ? `Saved ${target.name}. It now has the remote's files; its own, as they were, are kept in ${linked.backup} for 7 days.`
+          ? `Saved ${target.name}. It now has the remote's files; a copy of the project folder as it was is kept for 7 days at ${linked.backup}.`
           : `Saved ${target.name}`,
       );
       return;
@@ -470,9 +470,10 @@ const Projects = () => {
                     {!target.versioned && url.trim() !== "" ? (
                       <p className="gitcfg-hint is-caution" role="note">
                         If this remote already has commits, {target.name}
-                        &apos;s files are replaced by the remote&apos;s. Every
-                        file it has now is kept first in a backup,
-                        refs/gitcfg/backup/&lt;time&gt;-link, for 7 days.
+                        &apos;s files are replaced by the remote&apos;s. Before
+                        that, every time, a copy of the project folder is kept
+                        on the gateway in var/git-release/kept/{target.name}
+                        /&lt;time&gt;, for 7 days.
                       </p>
                     ) : null}
                     {url.trim() !== "" ? (

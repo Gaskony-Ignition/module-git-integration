@@ -1204,7 +1204,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
       providesTags: ["projects"],
     }),
     initProject: builder.mutation<
-      // backup: the -link ref the project's own files were kept in when the remote's replaced them.
+      // backup: the gateway path of the copy of the project folder kept before the remote's files replaced it.
       { ok: boolean; backup?: string },
       {
         project: string;

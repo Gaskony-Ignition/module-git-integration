@@ -892,13 +892,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         setAuthentication(fetch, projectName, userName, remoteName);
         fetch.call();
         requireRootProjectJson(git, remoteName, defaultBranch);
-        setupGitFromRemoteRepo(projectName, remoteName, defaultBranch, git);
-        // Unshallow to pull full commit history for the History panel
-        FetchCommand unshallow = git.fetch()
-                .setRemote(remoteName)
-                .setUnshallow(true);
-        setAuthentication(unshallow, projectName, userName, remoteName);
-        unshallow.call();
+        setupGitFromRemoteRepo(projectName, userName, remoteName, defaultBranch, git);
     }
 
     /**
@@ -1354,9 +1348,9 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     }
 
     @Override
-    protected List<String> linkBackupsImpl(String projectName) throws Exception {
+    protected List<String> projectBackupsImpl(String projectName) throws Exception {
         projectName = project(projectName);
-        return ProjectLink.backups(GitManager.repoFor(projectName).root());
+        return com.operametrix.ignition.git.managers.ProjectBackup.list(projectName);
     }
 
     @Override
@@ -1800,31 +1794,34 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         }
     }
 
-    private void setupGitFromRemoteRepo(String projectName, String remoteName, String defaultBranch,
-                                        Git git) throws Exception {
-        try {
-            // The writers' lock, as every tree step: a Designer pull or the sync timer on the same
-            // repository waits for the first checkout. The project's files are replaced by the
-            // remote's, so they are kept first in a -link backup (ProjectLink).
-            synchronized (GitManager.lockFor(GitManager.repoFor(projectName))) {
-                String backup = ProjectLink.checkoutOver(git, remoteName, defaultBranch);
-                if (backup != null) {
-                    logger.info("Project '" + projectName + "' now has " + remoteName + "/" + defaultBranch
-                            + "'s files; its own, as they were, are kept in " + backup + " for 7 days.");
-                }
-            }
-
-            GitProjectManager.importProject(projectName);
-
-            GitTagManager.importTagManager(projectName);
-
-            GitThemeManager.importTheme(projectName);
-
-            GitImageManager.importImages(projectName);
-        } catch (GitAPIException e) {
-            logger.error(e.toString());
-            throw new RuntimeException(e);
+    private void setupGitFromRemoteRepo(String projectName, String userName, String remoteName,
+                                        String defaultBranch, Git git) throws Exception {
+        // The writers' lock, as every tree step: a Designer pull or the sync timer on the same
+        // repository waits for the first checkout. The project's files are replaced by the
+        // remote's, so a copy of the folder is kept first, every time (ProjectLink).
+        java.nio.file.Path backup;
+        synchronized (GitManager.lockFor(GitManager.repoFor(projectName))) {
+            backup = ProjectLink.checkoutOver(git, projectName, remoteName, defaultBranch);
         }
+        try {
+            // Unshallow to pull full commit history for the History panel
+            FetchCommand unshallow = git.fetch()
+                    .setRemote(remoteName)
+                    .setUnshallow(true);
+            setAuthentication(unshallow, projectName, userName, remoteName);
+            unshallow.call();
+            GitProjectManager.importProject(projectName);
+            GitTagManager.importTagManager(projectName);
+            GitThemeManager.importTheme(projectName);
+            GitImageManager.importImages(projectName);
+        } catch (Exception e) {
+            logger.error(e.toString(), e);
+            throw new RuntimeException("Project '" + projectName + "' now has " + remoteName + "/" + defaultBranch
+                    + "'s files, but fetching its history or loading them failed: " + (e.getMessage() == null ? e.toString() : e.getMessage())
+                    + "; the project folder as it was is kept for 7 days at " + backup, e);
+        }
+        logger.info("Project '" + projectName + "' now has " + remoteName + "/" + defaultBranch
+                + "'s files; the project folder as it was is kept for 7 days at " + backup + ".");
     }
 
     /**

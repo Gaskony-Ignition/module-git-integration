@@ -189,8 +189,8 @@ public class GitBaseAction {
             // Asked here, not on the EDT, like the pull itself.
             private boolean noRemote = false;
             // A pull on a repository with no commit yet replaces the project's files with the
-            // remote's, kept first in a -link backup, which is named once the pull is done.
-            private String linkBackup;
+            // remote's; a copy of the folder is kept first, named once the pull is done.
+            private String backup;
 
             @Override
             protected Void doInBackground() throws Exception {
@@ -199,9 +199,9 @@ public class GitBaseAction {
                     return null;
                 }
                 progress.setStatus("Pulling from " + remoteName + "...");
-                List<String> before = linkBackupsQuietly(projectName);
+                List<String> before = backupsQuietly(projectName);
                 rpc.pull(projectName, userName, remoteName, importTags, importTheme, importImages);
-                linkBackup = newLinkBackup(before, linkBackupsQuietly(projectName));
+                backup = newBackup(before, backupsQuietly(projectName));
                 return null;
             }
 
@@ -223,7 +223,7 @@ public class GitBaseAction {
                     progress.setStatus("Syncing project to Designer...");
                     pullProjectFromGateway();
                     progress.complete();
-                    showLinkBackup(linkBackup);
+                    showBackup(backup);
                     if (leftBranch != null) {
                         SwingUtilities.invokeLater(() -> offerDeleteLeftBranch(leftBranch));
                     }

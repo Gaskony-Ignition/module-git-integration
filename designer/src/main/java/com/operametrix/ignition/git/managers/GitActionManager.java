@@ -622,13 +622,14 @@ public class GitActionManager {
     /** Said before a link to a remote, which replaces the project's files when the remote has commits. */
     static final String LINK_WARNING = "If this remote already has commits, this project's files are replaced by"
             + " the remote's:\nevery resource the project has now, saved or not committed, is overwritten or"
-            + " removed.\nThey are kept first in a backup, refs/gitcfg/backup/<time>-link, for 7 days.\n\n"
+            + " removed.\nBefore that, every time, a copy of the project folder is kept on the gateway in"
+            + " var/git-release/kept/<project>/<time>, for 7 days.\n\n"
             + "Link the project to this remote?";
 
     /**
      * The wizard's link to a remote: warns first that the project's files are replaced when the
      * remote has commits, then links off the EDT, loads the project from the gateway and names the
-     * {@code -link} backup the gateway kept them in. {@code onLinked} closes the wizard;
+     * folder backup the gateway kept them in. {@code onLinked} closes the wizard;
      * {@code onCancelled} gives it back after a cancel or a failure.
      */
     static void linkToRemote(String projectName, String userName, String repoUri, long sshKeyId,
@@ -643,9 +644,9 @@ public class GitActionManager {
             @Override
             protected String doInBackground() throws Exception {
                 progress.setStatus("Connecting to remote and cloning repository...");
-                List<String> before = linkBackupsQuietly(projectName);
+                List<String> before = backupsQuietly(projectName);
                 rpc.initializeProject(projectName, repoUri, userName, sshKeyId, httpsCredentialId);
-                return newLinkBackup(before, linkBackupsQuietly(projectName));
+                return newBackup(before, backupsQuietly(projectName));
             }
 
             @Override
@@ -669,25 +670,25 @@ public class GitActionManager {
                 if (DesignerHook.instance != null) {
                     DesignerHook.instance.reinitializeAfterSetup();
                 }
-                showLinkBackup(backup);
+                showBackup(backup);
             }
         }.execute();
         progress.setVisible(true);
     }
 
-    /** The project's -link backups, or none when the gateway cannot say (an older module, say). */
-    public static List<String> linkBackupsQuietly(String projectName) {
+    /** The project's folder backups, or none when the gateway cannot say (an older module, say). */
+    public static List<String> backupsQuietly(String projectName) {
         try {
-            List<String> b = rpc.linkBackups(projectName);
+            List<String> b = rpc.projectBackups(projectName);
             return b == null ? List.of() : b;
         } catch (Exception e) {
-            logger.debug("Could not read the project's -link backups", e);
+            logger.debug("Could not read the project's folder backups", e);
             return List.of();
         }
     }
 
     /** The newest backup in {@code after} that was not in {@code before}, else null. */
-    public static String newLinkBackup(List<String> before, List<String> after) {
+    public static String newBackup(List<String> before, List<String> after) {
         for (String b : after) {
             if (!before.contains(b)) {
                 return b;
@@ -696,14 +697,13 @@ public class GitActionManager {
         return null;
     }
 
-    /** Names the backup the project's own files were kept in when the remote's replaced them. */
-    public static void showLinkBackup(String backup) {
+    /** Names the folder backup the project's own files were kept in when the remote's replaced them. */
+    public static void showBackup(String backup) {
         if (backup == null) {
             return;
         }
-        JOptionPane.showMessageDialog(context.getFrame(), "The project now has the remote's files. Its own"
-                        + " files, as they were, are kept in\n" + backup + "\nfor 7 days: on the Versioning page's"
-                        + " History tab, or with git show " + backup + ":<path>.",
+        JOptionPane.showMessageDialog(context.getFrame(), "The project now has the remote's files. A copy of"
+                        + " the project folder as it was is kept on the gateway for 7 days at\n" + backup,
                 "Project files replaced", JOptionPane.INFORMATION_MESSAGE);
     }
 

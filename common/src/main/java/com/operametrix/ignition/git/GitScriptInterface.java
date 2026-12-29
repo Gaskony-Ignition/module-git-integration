@@ -127,11 +127,12 @@ public interface GitScriptInterface {
     String undoDiscard(String projectName, String undoId) throws Exception;
 
     /**
-     * The project's {@code -link} backups, newest first: what its folder held before a link to a
-     * remote with commits (or a Pull with no commit yet) replaced it with the remote's files
-     * ({@code refs/gitcfg/backup/<time>-link}, 7 days). Empty with no repository.
+     * The project's folder backups, newest first: the gateway paths
+     * ({@code var/git-release/kept/<project>/<UTC time>}) where a copy of the project folder was kept
+     * before a release, a link to a remote with commits or a Pull with no commit yet replaced its
+     * files. Each stays 7 days.
      */
-    List<String> linkBackups(String projectName) throws Exception;
+    List<String> projectBackups(String projectName) throws Exception;
 
     /**
      * Initialize a local-only git repository (no remote) for the given project.

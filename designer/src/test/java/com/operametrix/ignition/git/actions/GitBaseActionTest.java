@@ -173,18 +173,18 @@ class GitBaseActionTest {
         assertThat(fx.calls("getConflictingFiles")).isEqualTo(1);
     }
 
-    /** A pull on a repository with no commit yet replaced the files: the -link backup it made is named. */
+    /** A pull on a repository with no commit yet replaced the files: the folder backup it made is named. */
     @Test
-    void aPullThatReplacedTheProjectsFilesNamesTheLinkBackup() throws Exception {
+    void aPullThatReplacedTheProjectsFilesNamesTheFolderBackup() throws Exception {
         doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
-        String ref = "refs/gitcfg/backup/20261229T060000Z-link";
-        doReturn(List.of(), List.of(ref)).when(fx.rpc).linkBackups(PROJECT);
+        String ref = "/data/var/git-release/kept/" + PROJECT + "/20261229T060000Z";
+        doReturn(List.of(), List.of(ref)).when(fx.rpc).projectBackups(PROJECT);
         Edt.run(() -> GitBaseAction.handlePullAction("origin", false, false, false));
         verify(hook, timeout(10_000)).refreshHistoryPanel();
         Edt.await("the backup named", () -> !fx.dialogsSaying(ref).isEmpty());
         verify(fx.rpc).pull(PROJECT, USER, "origin", false, false, false);
         assertThat(fx.dialogsSaying(ref)).hasSize(1);
-        assertThat(fx.dialogsSaying(ref).get(0).message()).contains("Its own files, as they were, are kept in");
+        assertThat(fx.dialogsSaying(ref).get(0).message()).contains("A copy of the project folder as it was is kept on the gateway for 7 days at");
     }
 
     @Test

@@ -1809,7 +1809,7 @@ rm -rf ${eqo} ${eqm}`);
       return pass(off.every(Boolean) && /No remote is set for this project/.test(note), `disabled ${JSON.stringify(off)} note "${note}"`);
     });
 
-    await check('Projects › Edit › a repository URL on an unversioned project warns that a remote with commits replaces its files, kept in a -link backup', async () => {
+    await check('Projects › Edit › a repository URL on an unversioned project warns that a remote with commits replaces its files, a copy of the folder kept first every time', async () => {
       await open('Projects');
       await button('Edit', row(PA)).click();
       const d = drawer();
@@ -1823,7 +1823,7 @@ rm -rf ${eqo} ${eqm}`);
       await cancelDrawer();
       const p = await project(PA);
       return pass(before === 0 && after === 0 && text.includes(`${PA}'s files are replaced by the remote's`)
-        && text.includes('refs/gitcfg/backup/<time>-link, for 7 days') && p && !p.versioned,
+        && text.includes(`every time, a copy of the project folder is kept on the gateway in var/git-release/kept/${PA}/<time>, for 7 days`) && p && !p.versioned,
       `before=${before} after=${after} note="${text}" versioned=${p && p.versioned}`);
     });
 

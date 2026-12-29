@@ -578,19 +578,17 @@ async function sep1() {
     // credentialId: the drawer shows the credential the project was linked with.
     return pass(ok(r) && p && p.versioned && p.branch === 'main' && p.remoteUrl && p.credentialId === credId.writer, `${r.status} ${r.text.slice(0, 200)} ${JSON.stringify(p || {}).slice(0, 200)}`);
   });
-  await check('link to a remote with commits: the project\'s own files are kept in the -link backup the reply names, and one is recovered from it', async () => {
-    const backup = linkReply && linkReply.json && linkReply.json.backup;
+  await check('link to a remote with commits: a copy of the project folder is kept in the backup the reply names, and a file is recovered from it', async () => {
+    const backup = (linkReply && linkReply.json && linkReply.json.backup) || '';
     const onGw = (rel) => asGw(`test -f ${DATA}/${rel} && echo yes || echo no`) === 'yes';
     const gone = !onGw('projects/Example_A/link-only/data.txt');
-    const kept = backup ? cgit('projects/Example_A', `show ${backup}:link-only/data.txt`) : '';
-    // Recovered as the docs say: checked out from the backup into the project.
-    if (backup) cgit('projects/Example_A', `checkout ${backup} -- link-only/data.txt`);
+    const named = backup.startsWith(`${DATA}/var/git-release/kept/Example_A/`) && /\/\d{8}T\d{6}Z$/.test(backup);
+    const kept = named ? asGw(`cat ${backup}/link-only/data.txt`) : '';
+    // Recovered as the docs say: copied back from the backup into the project.
+    if (named) asGw(`mkdir -p ${DATA}/projects/Example_A/link-only && cp ${backup}/link-only/data.txt ${DATA}/projects/Example_A/link-only/`);
     const back = onGw('projects/Example_A/link-only/data.txt');
-    if (back) {
-      cgit('projects/Example_A', 'reset -q -- link-only');
-      asGw(`rm -rf ${DATA}/projects/Example_A/link-only`);
-    }
-    return pass(/^refs\/gitcfg\/backup\/\d{8}T\d{6}Z-link$/.test(backup || '') && gone && kept.trim() === 'kept by the link' && back,
+    if (back) asGw(`rm -rf ${DATA}/projects/Example_A/link-only`);
+    return pass(named && gone && kept.trim() === 'kept by the link' && back,
       `backup=${backup} gone=${gone} kept="${kept}" recovered=${back} ${linkReply ? linkReply.text.slice(0, 200) : ''}`);
   });
   await check('init Example_B locally, starts on main', async () => {
@@ -1267,7 +1265,7 @@ async function sep1() {
     const git = dexec(`test -d ${DATA}/projects/Example_B/.git && echo yes || echo no`);
     return pass(ok(r) && v.includes('release 2') && git === 'yes' && bad.status === 401, `release ${r.status} ${r.text.slice(0, 150)} bad=${bad.status} .git=${git}`);
   });
-  await check('runner release over an uncommitted edit keeps it in a -release backup ref', async () => {
+  await check('runner release over an uncommitted edit keeps the replaced project folder in the backup the reply names', async () => {
     const R = 'projects/Example_B';
     const T = Date.now();
     const head = cgit(R, 'rev-parse HEAD');
@@ -1275,12 +1273,13 @@ async function sep1() {
     const r = await call('POST', `${GW}/data/git-config/runner-release?project=Example_B&version=1.0.1b`,
       makeZip('Example_B', 'Example_B release 2b'), { Authorization: 'Bearer ' + E.RUNNER_TOKEN, 'Content-Type': 'application/zip' });
     const backup = (r.json && r.json.backup) || '';
-    const kept = /^refs\/gitcfg\/backup\/.*-release$/.test(backup) ? cgit(R, `show ${backup}:NOTES-release-${T}.md`) : '';
-    const parent = backup ? cgit(R, `rev-parse ${backup}^`) : '';
+    const named = backup.startsWith(`${DATA}/var/git-release/kept/Example_B/`);
+    const kept = named ? dexec(`cat ${backup}/NOTES-release-${T}.md`) : '';
+    const keptHead = named ? dexec(`git -C ${backup} rev-parse HEAD`) : '';
     const gone = dexec(`test -e ${DATA}/${R}/NOTES-release-${T}.md && echo there || echo gone`);
     const after = cgit(R, 'rev-parse HEAD');
-    return pass(ok(r) && kept === `unsaved ${T}` && parent === head && gone === 'gone' && after === head,
-      `release ${r.status} ${r.text.slice(0, 150)} backup ${backup} kept ${JSON.stringify(kept)} parent ${parent.slice(0, 7)}/${head.slice(0, 7)} file ${gone}`);
+    return pass(ok(r) && kept === `unsaved ${T}` && keptHead === head && gone === 'gone' && after === head,
+      `release ${r.status} ${r.text.slice(0, 150)} backup ${backup} kept ${JSON.stringify(kept)} keptHead ${keptHead.slice(0, 7)}/${head.slice(0, 7)} file ${gone}`);
   });
   await check('runner repo update pulls the branch', async () => {
     await api('POST', '/delivery', { project: 'Example_A', delivery: 'runner-repo', branch: 'main' });

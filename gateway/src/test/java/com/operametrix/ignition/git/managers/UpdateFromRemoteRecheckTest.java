@@ -130,4 +130,60 @@ class UpdateFromRemoteRecheckTest {
             }
         }
     }
+
+    /**
+     * Every update writes a backup inside the tree lock immediately before the reset, on top of the
+     * HEAD it leaves: a file saved after the recheck is in it, though the reset overwrites it.
+     */
+    @Test
+    void aFileSavedAfterTheRecheckIsKeptInTheBackupWrittenBeforeTheReset() throws Exception {
+        Path origin = dir.resolve("origin");
+        Path data = dir.resolve("data");
+        String file = "config/resources/core/a/config.json";
+        try (Git o = Git.init().setDirectory(origin.toFile()).setInitialBranch("main").call()) {
+            Files.createDirectories(origin.resolve(file).getParent());
+            Files.writeString(origin.resolve(file), "{\"a\":1}");
+            o.add().addFilepattern(".").call();
+            o.commit().setMessage("init").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+            try (Git git = Git.cloneRepository().setURI(origin.toUri().toString()).setDirectory(data.toFile())
+                    .call()) {
+                Files.writeString(origin.resolve(file), "{\"a\":2}");
+                o.add().addFilepattern(".").call();
+                ObjectId tip = o.commit().setMessage("two").setAuthor("t", "t@x").setCommitter("t", "t@x").call();
+                git.fetch().setRemote("origin")
+                        .setRefSpecs(new RefSpec("+refs/heads/main:refs/remotes/origin/main")).call();
+                ObjectId before = git.getRepository().resolve("HEAD");
+                TestDataDir.install(data);
+                DataDirGitManager.beforeUpdateBackup = () -> {
+                    try {
+                        Files.writeString(data.resolve(file), "{\"saved\":1}");
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                };
+                try {
+                    DataDirGitManager.moveToRemote(git, "main", tip, false);
+                } finally {
+                    DataDirGitManager.beforeUpdateBackup = () -> {
+                    };
+                    TestDataDir.clear();
+                }
+
+                assertThat(git.getRepository().resolve("HEAD")).isEqualTo(tip);
+                java.util.List<org.eclipse.jgit.lib.Ref> backups =
+                        git.getRepository().getRefDatabase().getRefsByPrefix(PageReset.BACKUP_PREFIX);
+                assertThat(backups).hasSize(1);
+                assertThat(backups.get(0).getName()).endsWith("-update-from-remote");
+                try (org.eclipse.jgit.revwalk.RevWalk w = new org.eclipse.jgit.revwalk.RevWalk(git.getRepository())) {
+                    org.eclipse.jgit.revwalk.RevCommit b = w.parseCommit(backups.get(0).getObjectId());
+                    assertThat(b.getParent(0).getId()).isEqualTo(before);
+                    try (org.eclipse.jgit.treewalk.TreeWalk t =
+                                 org.eclipse.jgit.treewalk.TreeWalk.forPath(git.getRepository(), file, b.getTree())) {
+                        assertThat(new String(git.getRepository().open(t.getObjectId(0)).getBytes(),
+                                java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("{\"saved\":1}");
+                    }
+                }
+            }
+        }
+    }
 }

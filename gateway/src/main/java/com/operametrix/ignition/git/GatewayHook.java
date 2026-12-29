@@ -201,6 +201,12 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             logger.error("Could not move the Git policy, remote and runner settings to the singleton"
                     + " layout; the policy stays locked until it succeeds (restart the module).", e);
         }
+        // Release and link backups of project folders stay seven days.
+        try {
+            com.operametrix.ignition.git.managers.ProjectBackup.sweep(System.currentTimeMillis());
+        } catch (Exception e) {
+            logger.warn("Could not remove project folder backups older than 7 days.", e);
+        }
         projectHandler.startup();
         repoUserHandler.startup();
         sshKeyHandler.startup();
@@ -4251,9 +4257,9 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             // leave a linked project with Delivery Off. Checked first, so a bad value inits nothing.
             String delivery = body.has("delivery") ? checkDelivery(body) : null;
             boolean ok;
-            // A remote with commits replaces the project's files; the backup made first is named back.
-            java.nio.file.Path folder = GitManager.getProjectFolderPath(SafePaths.projectName(project.trim()));
-            List<String> before = com.operametrix.ignition.git.managers.ProjectLink.backups(folder);
+            // A remote with commits replaces the project's files; the folder backup made first is named back.
+            String name = SafePaths.projectName(project.trim());
+            List<String> before = com.operametrix.ignition.git.managers.ProjectBackup.list(name);
             if (url == null || url.isBlank()) {
                 ok = scriptModule.initializeLocalProject(project, actor);
             } else {
@@ -4274,7 +4280,7 @@ public class GatewayHook extends AbstractGatewayModuleHook {
             }
             JsonObject o = new JsonObject();
             o.addProperty("ok", ok);
-            for (String b : com.operametrix.ignition.git.managers.ProjectLink.backups(folder)) {
+            for (String b : com.operametrix.ignition.git.managers.ProjectBackup.list(name)) {
                 if (!before.contains(b)) {
                     o.addProperty("backup", b);
                     break;

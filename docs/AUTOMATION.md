@@ -61,22 +61,17 @@ would put repository-supplied shell beside the project store.
   dropped from the release disappears — keeping `.git` and
   `ignition/global-props/data.bin` (see Project properties below). Staged under `var/git-release`, moved in and
   scanned: no restart, no repository needed on the gateway. Uncommitted changes in the project are
-  overwritten, and kept first as a commit on HEAD under `refs/gitcfg/backup/<UTC time>-release`
-  for 7 days (in Combined in the gateway repository, holding only that project's files), as Sync —
-  replace keeps `-sync-replace`; the route's answer names it as `backup`, and the gateway log
-  names it when it is written. Recover a file with `git show <backup>:<path>` in the repository.
-  A repository cannot hold everything a release overwrites when the project has **no repository**,
-  its repository has **no commit yet**, it has **gitignored files**, or a file is saved while the
-  release is being swapped in. Then the replaced project folder itself is kept for 7 days under
-  `var/git-release/kept/<UTC time>-<project>` (removed by age, at a later release, as the backup
-  refs are); the answer names it as `keptFolder` and the log says why. The swap
-  waits for the project's other git writers (a Designer or page commit, pull, switch) and they for
-  it; the old folder is renamed aside, never deleted file by file, and put back with its `.git` if
-  a step of the swap fails, so a failed swap leaves the project and its history as they were. If
-  the old folder cannot be put back, it stays in its staging folder under `var/git-release`,
-  which is then not removed; the log names it. Once the swap is done the release is installed: if
-  recording it (Combined) or loading it then fails, the answer is an error (500) with
-  `"installed": true` that names the `backup` and `keptFolder`.
+  overwritten. Before anything is replaced, every time, the whole project folder (its `.git`,
+  gitignored files and uncommitted edits included) is moved to
+  `var/git-release/kept/<project>/<UTC time>` and kept there for 7 days; backups older than that are
+  removed at start-up and before each new backup, and by nothing else. The `.git` and project
+  properties are then copied from the backup into the release. Every answer after that point names
+  the backup as `backup`, success or failure: a failed swap is not put back automatically (copy the
+  backup back to `projects/<project>` to restore it), and if recording the release (Combined) or
+  loading it fails after the swap, the answer is an error (500) with `"installed": true` and
+  `backup`. Each release keeps one full copy of the project for 7 days: allow that much disk. The
+  swap waits for the project's other git writers (a Designer or page commit, pull, switch) and they
+  for it.
 - **Repo updates.** The workflow calls `RunnerTrigger` (`POST /runner-sync`) and
   the gateway pulls, using the project's sync record for branch and credential
   (kept, disabled, for exactly this) or its checked-out branch.

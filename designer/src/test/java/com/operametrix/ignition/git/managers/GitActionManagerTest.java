@@ -124,15 +124,16 @@ class GitActionManagerTest {
         assertThat(fx.dialogs).containsExactly(new DesignerFixture.Shown("showConfirmDialog",
                 GitActionManager.LINK_WARNING));
         assertThat(GitActionManager.LINK_WARNING).contains("this project's files are replaced by the remote's")
-                .contains("refs/gitcfg/backup/<time>-link, for 7 days");
+                .contains("every time, a copy of the project folder is kept on the gateway in"
+                        + " var/git-release/kept/<project>/<time>, for 7 days");
     }
 
-    /** Linked after the warning: the project is loaded and the -link backup the gateway made is named. */
+    /** Linked after the warning: the project is loaded and the folder backup the gateway made is named. */
     @Test
     void linkToARemoteNamesTheBackupTheProjectsFilesAreKeptIn() throws Exception {
         fx.confirm.set(javax.swing.JOptionPane.OK_OPTION);
-        String ref = "refs/gitcfg/backup/20261229T060000Z-link";
-        doReturn(List.of(), List.of(ref)).when(fx.rpc).linkBackups(PROJECT);
+        String ref = "/data/var/git-release/kept/" + PROJECT + "/20261229T060000Z";
+        doReturn(List.of(), List.of(ref)).when(fx.rpc).projectBackups(PROJECT);
         boolean[] linked = {false};
         Edt.run(() -> GitActionManager.linkToRemote(PROJECT, USER, "https://git.example/r.git", 0, 7,
                 () -> linked[0] = true, () -> { }));
@@ -142,7 +143,7 @@ class GitActionManagerTest {
         verify(hook).reinitializeAfterSetup();
         assertThat(linked[0]).isTrue();
         assertThat(fx.dialogs.get(0).method()).isEqualTo("showConfirmDialog");
-        assertThat(fx.dialogsSaying(ref).get(0).message()).contains("Its own files, as they were, are kept in");
+        assertThat(fx.dialogsSaying(ref).get(0).message()).contains("A copy of the project folder as it was is kept on the gateway for 7 days at");
     }
 
     // ---------------------------------------------------------------- discard

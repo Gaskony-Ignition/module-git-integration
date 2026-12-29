@@ -665,7 +665,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       return pass(opened && listed && listed.items.some((i) => i.includes('writer')), `opened=${!!opened} combo=${JSON.stringify(listed)}`);
     });
 
-    await dz('Init Repo › Yes, clone from remote › Initialize warns first that a remote with commits replaces the project\'s files, kept in a -link backup; Cancel links nothing', async () => {
+    await dz('Init Repo › Yes, clone from remote › Initialize warns first that a remote with commits replaces the project\'s files, a copy of the folder kept first every time; Cancel links nothing', async () => {
       if (!find(IR, 'JLabel', '^Repository URL:$').length) {
         if (!hasWin(IR)) await configure();
         await press(IR, 'Yes, clone from remote');
@@ -678,7 +678,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       await sleep(1500);
       const still = !!hasWin(IR) && find(IR, 'AbstractButton', '^Initialize$').some((c) => c.enabled);
       return pass(/this project's files are replaced by the remote's/.test(shown)
-        && /refs\/gitcfg\/backup\/<time>-link, for 7 days/.test(shown) && still && !exists(PC, '.git'),
+        && /every time, a copy of the project folder is kept on the gateway in\s+var\/git-release\/kept\/<project>\/<time>, for 7 days/.test(shown) && still && !exists(PC, '.git'),
       `warning="${shown.slice(0, 200)}" wizardBack=${still} git=${exists(PC, '.git')}`);
     });
 
@@ -696,7 +696,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       // The warning before the link (the check above), answered OK.
       await answer('Link to a remote', 'OK');
       await waitGone(IR, 60000).catch(() => {});
-      // The project had files, so the backup they were kept in is named; closed as a person would.
+      // The folder backup made before the checkout is named; closed as a person would.
       const named = await waitWin('^Project files replaced$', 30000)
         .then(() => texts('^Project files replaced$').join(' '), () => '');
       if (named) await answer('Project files replaced', 'OK');
@@ -707,7 +707,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       const bar = await waitFor(() => statusText(), 30000, 'branch button').catch(() => null);
       return pass(progress && exists(PC, '.git') && origin === `${SRV.dev}/example-b.git` && headOf(PC) === remoteHead
         && newLog(n).some((l) => /-dev writer .*example-b.* 200$/.test(l)) && bar === 'main'
-        && /refs\/gitcfg\/backup\/\d{8}T\d{6}Z-link/.test(named),
+        && /var\/git-release\/kept\/[^/]+\/\d{8}T\d{6}Z/.test(named),
         `progress=${progress} origin=${origin} head=${headOf(PC).slice(0, 7)} remote=${remoteHead.slice(0, 7)} bar=${bar} backup="${named.slice(0, 160)}"`);
     });
 
