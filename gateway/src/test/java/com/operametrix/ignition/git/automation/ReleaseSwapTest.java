@@ -123,13 +123,13 @@ class ReleaseSwapTest {
 
     /** The project and its repository are exactly as before the release: files, edit, history. */
     void assertUntouched() throws Exception {
-        git.close();
-        git = Git.open(project.toFile());
         assertThat(project.resolve("project.json")).hasContent("{\"title\":\"old\"}");
         assertThat(project.resolve("views/A/view.json")).hasContent("{\"a\":2}");
         assertThat(project.resolve("views/B/view.json")).hasContent("{\"b\":1}");
         assertThat(project.resolve("views/R/view.json")).doesNotExist();
-        assertThat(git.getRepository().resolve("HEAD")).isEqualTo(committed.getId());
+        git.close();
+        git = Git.open(project.toFile());
+        assertThat(git.getRepository().resolve("HEAD")).as("the project's history").isEqualTo(committed.getId());
         assertThat(git.log().call().iterator().next().getFullMessage()).isEqualTo("init");
     }
 
@@ -188,6 +188,11 @@ class ReleaseSwapTest {
 
         assertThatThrownBy(this::release).isInstanceOf(java.nio.file.FileAlreadyExistsException.class);
 
+        try (org.eclipse.jgit.lib.Repository r = new org.eclipse.jgit.storage.file.FileRepositoryBuilder()
+                .setGitDir(project.resolve(".git").toFile()).build()) {
+            assertThat(r.getObjectDatabase().has(committed))
+                    .as("the project's .git still holds its commit 'init'").isTrue();
+        }
         assertUntouched();
         // The edit the release would have overwritten was kept before anything moved.
         List<Ref> kept = backups(git);
