@@ -231,6 +231,20 @@ class ReleaseSwapTest {
         assertThat(project.resolve("views/A/view.json")).hasContent("{\"a\":1}");
     }
 
+    /** A rollback that could not put the old folder back leaves the only .git in the staging folder. */
+    @Test
+    void theStagingFolderIsKeptWhileItHoldsTheOnlyRepository() throws Exception {
+        write(work.resolve(ReleaseReceiver.OLD).resolve(".git/HEAD"), "ref: refs/heads/main\n");
+
+        ReleaseReceiver.discardWork(work);
+
+        assertThat(work.resolve(ReleaseReceiver.OLD).resolve(".git/HEAD")).hasContent("ref: refs/heads/main");
+        Files.delete(work.resolve(ReleaseReceiver.OLD).resolve(".git/HEAD"));
+        Files.delete(work.resolve(ReleaseReceiver.OLD).resolve(".git"));
+        ReleaseReceiver.discardWork(work);
+        assertThat(work).doesNotExist();
+    }
+
     @Test
     void theSwapWaitsForTheWritersLockAndTheTreeLock() throws Exception {
         separateProjectWithAnEdit();
