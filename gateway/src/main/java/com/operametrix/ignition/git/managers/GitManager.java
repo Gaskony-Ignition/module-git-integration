@@ -926,8 +926,8 @@ public class GitManager {
                     String note = "Your uncommitted changes saved for " + branchName + " were not applied: "
                             + e.getMessage() + "\nThey are kept in the repository's stash as \"" + targetMessage
                             + "\" (" + stash.getName().substring(0, 7) + "). Nothing on disk was changed."
-                            + " Apply it from the gateway's Git page once the files it names are committed"
-                            + " or discarded.";
+                            + " Apply it from the Versioning page's History tab once the files it names are"
+                            + " committed or discarded.";
                     logger.warn(note);
                     return note;
                 }

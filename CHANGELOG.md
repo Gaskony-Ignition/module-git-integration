@@ -26,7 +26,8 @@ upstream's; everything below is this fork.
 - Designer: labelled Pull, Push and Fetch buttons on the Commit tab (the History tab keeps Refresh);
   the pull dialog is titled Pull and its button is Pull. Discard Changes says the changes are kept
   for 7 days and offers Undo afterwards, through the page's own backup and Undo. The
-  `discardChanges` RPC changed, so a 4.12 Designer needs a 4.12 gateway and the reverse.
+  `discardChanges` and `checkoutBranch` RPCs changed, so a 4.12 Designer needs a 4.12 gateway and the
+  reverse.
 
 ### Added
 - **A file for the Ignition 2027 beta.** The same code builds two files: `GitIntegration-<version>.modl`
@@ -93,9 +94,13 @@ upstream's; everything below is this fork.
   git also names a conflict; a conflicted one leaves a path both sides changed alike and deletes a
   file only where the commit it applies has one. A file it did write, saved again while it ran, still
   goes back to HEAD.
-- Designer, Separate layout: a branch switch whose saved changes conflict with the branch puts back
-  only the stashed files (it reset the whole project, losing a file saved since the switch); the
-  stash is kept.
+- Designer, Separate layout: a branch switch applies the changes saved for the branch only when they
+  neither conflict with it nor touch a file saved since the switch; otherwise it writes nothing (a
+  conflict reset the whole project, losing any file saved since the switch). The stash is kept, and
+  the Designer says so, with the stash's name; apply it from the Versioning page.
+- Update from remote checks again for uncommitted changes after its fetch, just before it resets the
+  gateway repository, so a file saved while the fetch ran (in Combined, in any project) is kept and
+  the update is refused, as it is when the change was there before.
 - Designer, Separate layout: Pull puts reformatted files back under the project's lock, and setting a
   project up from a remote takes that lock too, so the sync timer or another pull waits for it.
 - The ignored-changes notice ("resources changed by users are ignored by Git ignore") shows on
