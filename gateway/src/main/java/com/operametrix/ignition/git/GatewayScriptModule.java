@@ -393,7 +393,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             if (git.getRepository().resolve("HEAD") == null) {
                 // An init that never reached its first checkout: finish it instead of
                 // asking the remote for a branch this repo does not have.
-                checkoutRemote(projectName, userName, remoteName, null, git);
+                checkoutRemote(projectName, userName, remoteName, null, git, false);
                 return true;
             }
             // Fetch with prune first: a branch merged and deleted on the remote is then gone here
@@ -843,7 +843,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             } else {
                 git.remoteAdd().setName("origin").setUri(uri).call();
             }
-            checkoutRemote(projectName, userName, "origin", branch, git);
+            checkoutRemote(projectName, userName, "origin", branch, git, created);
         } catch (Exception e) {
             logger.error("An error occurred while setting up local repo for '" + projectName + "' project.", e);
             if (created) {
@@ -862,7 +862,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
      * actually asked for — using origin regardless would silently pull from the wrong place.
      */
     private void checkoutRemote(String projectName, String userName, String remoteName, String branch,
-                                Git git) throws Exception {
+                                Git git, boolean newLink) throws Exception {
         // Lightweight ls-remote to detect the default branch without downloading objects
         LsRemoteCommand lsRemote = git.lsRemote().setRemote(remoteName).setHeads(true);
         setAuthentication(lsRemote, projectName, userName, remoteName);
@@ -892,7 +892,7 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         setAuthentication(fetch, projectName, userName, remoteName);
         fetch.call();
         requireRootProjectJson(git, remoteName, defaultBranch);
-        setupGitFromRemoteRepo(projectName, userName, remoteName, defaultBranch, git);
+        setupGitFromRemoteRepo(projectName, userName, remoteName, defaultBranch, git, newLink);
     }
 
     /**
@@ -1794,8 +1794,13 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         }
     }
 
-    void setupGitFromRemoteRepo(String projectName, String userName, String remoteName,
-                                        String defaultBranch, Git git) throws Exception {
+    /**
+     * The first checkout of a remote with commits, then the load and the history. {@code newLink}: the
+     * repository was created by this call and is removed when it fails ({@link #materializeRepo}), so the
+     * message says to link again; a Pull's repository stays.
+     */
+    void setupGitFromRemoteRepo(String projectName, String userName, String remoteName, String defaultBranch,
+                                Git git, boolean newLink) throws Exception {
         // The writers' lock, as every tree step: a Designer pull or the sync timer on the same
         // repository waits for the first checkout. The project's files are replaced by the
         // remote's, so a copy of the folder is kept first, every time (ProjectLink).
@@ -1821,7 +1826,9 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             // With DETAILS the page and the Designer show this sentence, not only the cause's.
             throw new RuntimeException("Project '" + projectName + "' now has " + remoteName + "/" + defaultBranch
                     + "'s files, but loading them or fetching its history failed: " + PullGuard.plain(e)
-                    + "; the project folder as it was is kept for 7 days at " + backup + PullGuard.DETAILS + e, e);
+                    + "; the project folder as it was is kept for 7 days at " + ProjectBackup.shown(backup)
+                    + (newLink ? "; the project has no repository yet, link it again to finish" : "")
+                    + PullGuard.DETAILS + e, e);
         }
         logger.info("Project '" + projectName + "' now has " + remoteName + "/" + defaultBranch
                 + "'s files; the project folder as it was is kept for 7 days at " + backup + ".");

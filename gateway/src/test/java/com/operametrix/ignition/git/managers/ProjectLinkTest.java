@@ -115,7 +115,7 @@ class ProjectLinkTest {
             assertThat(project.resolve("project.json")).hasContent("{\"title\":\"remote\"}");
             assertThat(project.resolve("views/Mine")).doesNotExist();
             assertThat(git.getRepository().getBranch()).isEqualTo("main");
-            assertThat(ProjectBackup.list("P")).containsExactly(backup.toString());
+            assertThat(ProjectBackup.list("P")).containsExactly(ProjectBackup.shown(backup));
             assertThat(git.getRepository().getRefDatabase().getRefsByPrefix(PageReset.BACKUP_PREFIX))
                     .as("the folder copy is the backup; no ref").isEmpty();
         }
@@ -152,7 +152,7 @@ class ProjectLinkTest {
 
             assertThat(backup.resolve(".git")).isDirectory();
             assertThat(files(backup)).isEmpty();
-            assertThat(ProjectBackup.list("P")).containsExactly(backup.toString());
+            assertThat(ProjectBackup.list("P")).containsExactly(ProjectBackup.shown(backup));
             assertThat(project.resolve("project.json")).hasContent("{\"title\":\"remote\"}");
         }
     }
@@ -170,7 +170,7 @@ class ProjectLinkTest {
             assertThat(ProjectBackup.list("P")).hasSize(1);
             String backup = ProjectBackup.list("P").get(0);
             assertThat(failed).hasMessageContaining("the project folder as it was is kept for 7 days at " + backup);
-            assertThat(files(Path.of(backup))).isEqualTo(mine);
+            assertThat(files(dir.resolve(backup))).isEqualTo(mine);
         }
     }
 }

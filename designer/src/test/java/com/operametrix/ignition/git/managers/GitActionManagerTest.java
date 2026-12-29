@@ -132,7 +132,7 @@ class GitActionManagerTest {
     @Test
     void linkToARemoteNamesTheBackupTheProjectsFilesAreKeptIn() throws Exception {
         fx.confirm.set(javax.swing.JOptionPane.OK_OPTION);
-        String ref = "/data/var/git-release/kept/" + PROJECT + "/20261229T060000Z";
+        String ref = "var/git-release/kept/" + PROJECT + "/20261229T060000Z";
         doReturn(List.of(), List.of(ref)).when(fx.rpc).projectBackups(PROJECT);
         boolean[] linked = {false};
         Edt.run(() -> GitActionManager.linkToRemote(PROJECT, USER, "https://git.example/r.git", 0, 7,

@@ -72,7 +72,8 @@ would put repository-supplied shell beside the project store.
   as it was, `.git` included, and the error (500, `"installed": false`) says so; `backup` is then
   the copy of whatever was in its place (the half-installed release, or a file saved meanwhile), and
   is left out when there was nothing. If the folder cannot be moved back either, the error says so
-  and `backup` is where it is. Each release keeps one full copy of the project for 7 days: allow that much disk. The
+  and names both, and `backup` is where the project folder is. Backups are named below the data
+  folder. Each release keeps one full copy of the project for 7 days: allow that much disk. The
   swap waits for the project's other git writers (a Designer or page commit, pull, switch) and they
   for it.
 - **Repo updates.** The workflow calls `RunnerTrigger` (`POST /runner-sync`) and

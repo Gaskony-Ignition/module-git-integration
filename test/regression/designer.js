@@ -707,7 +707,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       const bar = await waitFor(() => statusText(), 30000, 'branch button').catch(() => null);
       return pass(progress && exists(PC, '.git') && origin === `${SRV.dev}/example-b.git` && headOf(PC) === remoteHead
         && newLog(n).some((l) => /-dev writer .*example-b.* 200$/.test(l)) && bar === 'main'
-        && /var\/git-release\/kept\/[^/]+\/\d{8}T\d{6}Z/.test(named),
+        && /for 7 days at\s+var\/git-release\/kept\/[^/]+\/\d{8}T\d{6}Z/.test(named),
         `progress=${progress} origin=${origin} head=${headOf(PC).slice(0, 7)} remote=${remoteHead.slice(0, 7)} bar=${bar} backup="${named.slice(0, 160)}"`);
     });
 

@@ -1,5 +1,6 @@
 package com.operametrix.ignition.git.automation;
 
+import com.inductiveautomation.ignition.gateway.project.ProjectManager;
 import com.operametrix.ignition.git.managers.GitManager;
 import com.operametrix.ignition.git.managers.LockProbe;
 import com.operametrix.ignition.git.managers.PageReset;
@@ -16,6 +17,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -101,7 +106,7 @@ class ReleaseSwapTest {
                 .isEqualTo(committed.getId());
         assertThat(git.getRepository().getRefDatabase().getRefsByPrefix(PageReset.BACKUP_PREFIX))
                 .as("the folder is the backup; no ref").isEmpty();
-        assertBackupHoldsTheOldProject(Path.of(done.backup()));
+        assertBackupHoldsTheOldProject(data.resolve(done.backup()));
         assertThat(ProjectBackup.list("P")).containsExactly(done.backup());
     }
 
@@ -114,7 +119,7 @@ class ReleaseSwapTest {
 
         assertThat(project.resolve("views/R/view.json")).hasContent("{\"r\":1}");
         assertThat(project.resolve(".git")).doesNotExist();
-        assertThat(Path.of(done.backup()).resolve("views/A/view.json")).hasContent("{\"a\":1}");
+        assertThat(data.resolve(done.backup()).resolve("views/A/view.json")).hasContent("{\"a\":1}");
         assertThat(ProjectBackup.list("P")).containsExactly(done.backup());
     }
 
@@ -143,6 +148,9 @@ class ReleaseSwapTest {
                             return null;
                         });
         String body = ReleaseReceiver.install("P", "1.0", staged, 2, true, resp);
+        // Whatever happened, neither the answer nor its event names where the gateway is installed.
+        assertThat(body).doesNotContain(data.toString());
+        assertThat(GitEvents.recent().get(0).message()).contains("P 1.0").doesNotContain(data.toString());
         return new Answer(status[0],
                 com.inductiveautomation.ignition.common.gson.JsonParser.parseString(body).getAsJsonObject());
     }
@@ -174,13 +182,13 @@ class ReleaseSwapTest {
         assertProjectIsAsItWas();
         assertThat(ProjectBackup.list("P")).hasSize(1);
         String saved = ProjectBackup.list("P").get(0);
-        assertThat(Path.of(saved).resolve("views/S/view.json")).hasContent("{\"saved\":1}");
+        assertThat(data.resolve(saved).resolve("views/S/view.json")).hasContent("{\"saved\":1}");
         assertThat(a.status()).isEqualTo(500);
         assertThat(a.body().get("ok").getAsBoolean()).isFalse();
         assertThat(a.body().get("installed").getAsBoolean()).isFalse();
         assertThat(a.body().get("backup").getAsString()).isEqualTo(saved);
-        assertThat(a.error()).startsWith("The release P 1.0 was not installed: ")
-                .contains("the project folder was put back as it was")
+        assertThat(a.error()).startsWith("The release P 1.0 was not installed: the project folder was recreated"
+                        + " during the swap; the project folder was put back as it was")
                 .contains("what was in its place is kept for 7 days at " + saved);
     }
 
@@ -199,7 +207,7 @@ class ReleaseSwapTest {
         assertProjectIsAsItWas();
         assertThat(ProjectBackup.list("P")).hasSize(1);
         String release = ProjectBackup.list("P").get(0);
-        assertThat(Path.of(release).resolve("views/R/view.json")).hasContent("{\"r\":1}");
+        assertThat(data.resolve(release).resolve("views/R/view.json")).hasContent("{\"r\":1}");
         assertThat(a.body().get("backup").getAsString()).isEqualTo(release);
         assertThat(a.error()).contains("disk full").contains("the project folder was put back as it was");
     }
@@ -222,7 +230,10 @@ class ReleaseSwapTest {
         assertThat(a.error()).contains("disk full").endsWith("the project folder was put back as it was");
     }
 
-    /** The folder cannot go back either (a second save took its place): the answer says where it is. */
+    /**
+     * The folder cannot go back either (a second save took its place): the answer says where it is,
+     * and where the copy of what was first in its place (the release) is.
+     */
     @Test
     void aFolderThatCannotBePutBackIsNamedInTheAnswer() throws Exception {
         separateProjectWithAnEdit();
@@ -238,9 +249,15 @@ class ReleaseSwapTest {
         Answer a = install();
 
         String backup = a.body().get("backup").getAsString();
-        assertBackupHoldsTheOldProject(Path.of(backup));
-        assertThat(a.error()).contains("disk full").contains("putting the project folder back failed too")
-                .contains("as it was, it is kept for 7 days at " + backup);
+        assertBackupHoldsTheOldProject(data.resolve(backup));
+        List<String> others = new ArrayList<>(ProjectBackup.list("P"));
+        assertThat(others.remove(backup)).isTrue();
+        assertThat(others).hasSize(1);
+        assertThat(data.resolve(others.get(0)).resolve("views/R/view.json")).hasContent("{\"r\":1}");
+        assertThat(a.error()).contains("disk full")
+                .contains("putting the project folder back failed too (the project folder was recreated during the swap)")
+                .contains("as it was, it is kept for 7 days at " + backup + " (copy it back to projects/P")
+                .endsWith("what was in its place is kept for 7 days at " + others.get(0));
         assertThat(project.resolve("views/S/view.json")).as("the save stays").hasContent("{\"saved\":1}");
     }
 
@@ -293,9 +310,28 @@ class ReleaseSwapTest {
         assertThat(project.resolve("views/R/view.json")).hasContent("{\"r\":1}");
         assertThat(project.resolve(".git")).doesNotExist();
         assertThat(ProjectBackup.list("P")).containsExactly(done.backup());
-        assertThat(Path.of(done.backup()).resolve("views/A/view.json")).hasContent("{\"a\":2}");
+        assertThat(data.resolve(done.backup()).resolve("views/A/view.json")).hasContent("{\"a\":2}");
         assertThat(data.resolve("config/c.json")).hasContent("{\"c\":2}");
         assertThat(git.getRepository().resolve("HEAD")).isEqualTo(committed.getId());
+    }
+
+    /** A release that went in: the answer and the event name the backup below the data folder. */
+    @Test
+    void anInstalledReleaseIsAnsweredWithTheBackupBelowTheDataFolder() throws Exception {
+        separateProjectWithAnEdit();
+        // A gateway that does not know the project yet, so loading it is a project scan.
+        ProjectManager projects = (ProjectManager) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {ProjectManager.class}, (proxy, m, args) -> m.getName().equals("getNames")
+                        ? List.of() : CompletableFuture.completedFuture(null));
+        TestDataDir.install(data, Map.of("getProjectManager", projects));
+
+        Answer a = install();
+
+        String backup = a.body().get("backup").getAsString();
+        assertThat(a.body().get("ok").getAsBoolean()).isTrue();
+        assertThat(backup).startsWith("var/git-release/kept/P/");
+        assertBackupHoldsTheOldProject(data.resolve(backup));
+        assertThat(GitEvents.recent().get(0).message()).contains("is kept for 7 days at " + backup);
     }
 
     /**
@@ -310,7 +346,7 @@ class ReleaseSwapTest {
 
         assertThat(project.resolve("views/R/view.json")).as("the release is installed").hasContent("{\"r\":1}");
         String backup = ProjectBackup.list("P").get(0);
-        assertBackupHoldsTheOldProject(Path.of(backup));
+        assertBackupHoldsTheOldProject(data.resolve(backup));
         assertThat(a.body().get("ok").getAsBoolean()).isFalse();
         assertThat(a.body().get("installed").getAsBoolean()).isTrue();
         assertThat(a.body().get("backup").getAsString()).isEqualTo(backup);

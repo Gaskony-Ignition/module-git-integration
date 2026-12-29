@@ -56,7 +56,15 @@ public final class ProjectBackup {
         return dest;
     }
 
-    /** The backups of {@code project}, newest first. */
+    /**
+     * A backup as every answer names it: below the data folder ({@code var/git-release/kept/…}), never
+     * where the gateway is installed. The gateway log has the full path.
+     */
+    public static String shown(Path backup) {
+        return SafePaths.redact(backup.toString(), GitManager.getDataFolderPath()).replace('\\', '/');
+    }
+
+    /** The backups of {@code project}, newest first, as {@link #shown}. */
     public static List<String> list(String project) throws IOException {
         Path dir = root().resolve(SafePaths.projectName(project));
         List<String> out = new ArrayList<>();
@@ -64,7 +72,7 @@ public final class ProjectBackup {
             return out;
         }
         try (Stream<Path> s = Files.list(dir)) {
-            s.map(Path::toString).sorted(Comparator.reverseOrder()).forEach(out::add);
+            s.map(ProjectBackup::shown).sorted(Comparator.reverseOrder()).forEach(out::add);
         }
         return out;
     }

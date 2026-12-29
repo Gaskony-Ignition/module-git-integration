@@ -117,7 +117,10 @@ upstream's; everything below is this fork.
   that cannot be deleted is logged and stops nothing. Every message after that point, success or
   failure, names the backup's path (to undo, copy it back), except when a release's swap fails: the
   project folder is then moved back as it was, `.git` included, and the message says so and names
-  the backup of whatever was in its place, if anything. Each release or link keeps one full copy of the project for 7 days, so allow that much disk. The
+  the backup of whatever was in its place, if anything. If the folder cannot be moved back either,
+  the message names both its backup and that one. A backup is always named below the data folder
+  (`var/git-release/kept/…`); only the gateway log has the full path. Each release or link keeps
+  one full copy of the project for 7 days, so allow that much disk. The
   drawer and the wizard say so before the link and name the backup after it; a release's answer
   carries it as `backup`. A release waits for a Designer or page commit, pull or switch on that
   project to finish, and they wait for it.

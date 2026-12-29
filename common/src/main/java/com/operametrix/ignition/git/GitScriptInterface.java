@@ -127,7 +127,7 @@ public interface GitScriptInterface {
     String undoDiscard(String projectName, String undoId) throws Exception;
 
     /**
-     * The project's folder backups, newest first: the gateway paths
+     * The project's folder backups, newest first: the paths below the gateway's data folder
      * ({@code var/git-release/kept/<project>/<UTC time>}) where a copy of the project folder was kept
      * before a release, a link to a remote with commits or a Pull with no commit yet replaced its
      * files. Each stays 7 days.

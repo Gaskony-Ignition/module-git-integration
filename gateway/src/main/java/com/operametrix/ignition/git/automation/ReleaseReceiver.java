@@ -7,6 +7,7 @@ import com.operametrix.ignition.git.managers.GitManager;
 import com.operametrix.ignition.git.managers.GitProjectManager;
 import com.operametrix.ignition.git.managers.ProjectBackup;
 import com.operametrix.ignition.git.managers.RepoLocator;
+import com.operametrix.ignition.git.managers.SafePaths;
 import com.operametrix.ignition.git.records.GitRunnerRecord;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -17,6 +18,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -148,9 +150,9 @@ public final class ReleaseReceiver {
         } catch (Exception e) {
             logger.warn("Installing a release of '{}' failed.", project, e);
             resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            GitEvents.fire(GitEvent.of(GitEvent.RELEASE).project(project).user("runner")
-                    .failure(GitEvents.reason(e)));
-            return error(GitEvents.reason(e));
+            String reason = SafePaths.redact(GitEvents.reason(e), GitManager.getDataFolderPath());
+            GitEvents.fire(GitEvent.of(GitEvent.RELEASE).project(project).user("runner").failure(reason));
+            return error(reason);
         } finally {
             SyncScheduler.release(project);
             if (work != null) {
@@ -176,7 +178,7 @@ public final class ReleaseReceiver {
             installed = replace(project, staged, keep);
         } catch (SwapFailed e) {
             return failed(project, "The release " + label + " was not installed: " + e.getMessage(), false,
-                    e.backup == null ? null : e.backup.toString(), e, resp);
+                    e.backup == null ? null : ProjectBackup.shown(e.backup), e, resp);
         }
         String propsNote = installed.propsNote();
         String kept = "; the replaced project folder is kept for 7 days at " + installed.backup();
@@ -223,10 +225,14 @@ public final class ReleaseReceiver {
         return o.toString();
     }
 
-    /** Answers, logs and records a failure from the swap on, in {@code message}'s own words. */
-    private static String failed(String project, String message, boolean installed, String backup, Exception e,
+    /**
+     * Answers, logs and records a failure from the swap on, in {@code full}'s own words; only the log
+     * says where the gateway is installed.
+     */
+    private static String failed(String project, String full, boolean installed, String backup, Exception e,
                                  HttpServletResponse resp) {
-        logger.warn("{}", message, e);
+        logger.warn("{}", full, e);
+        String message = SafePaths.redact(full, GitManager.getDataFolderPath());
         resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
         GitEvents.fire(GitEvent.of(GitEvent.RELEASE).project(project).user("runner").failure(message));
         JsonObject o = new JsonObject();
@@ -281,7 +287,7 @@ public final class ReleaseReceiver {
                     String note = ProjectProps.settle(target.resolve(GLOBAL_PROPS),
                             Files.isRegularFile(oldProps) ? Files.readAllBytes(oldProps) : null, keep, "release",
                             project, GitEvent.of(GitEvent.RELEASE).project(project).user("runner"));
-                    return new Installed(note, backup.toString());
+                    return new Installed(note, ProjectBackup.shown(backup));
                 } catch (Throwable e) {
                     throw putBack(project, target, backup, e);
                 }
@@ -294,21 +300,33 @@ public final class ReleaseReceiver {
      * folder moved back. Two renames; nothing is deleted. Answers what to throw.
      */
     private static SwapFailed putBack(String project, Path target, Path backup, Throwable cause) {
-        String failed = GitEvents.reason(cause);
+        String failed = swapReason(cause);
+        Path other = null;
         try {
-            Path other = Files.exists(target, LinkOption.NOFOLLOW_LINKS)
-                    ? ProjectBackup.moveAside(project, target) : null;
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                other = ProjectBackup.moveAside(project, target);
+            }
             swapStep.accept("cleared");
             Files.move(backup, target);
-            return new SwapFailed(failed + "; the project folder was put back as it was"
-                    + (other == null ? "" : ", and what was in its place is kept for 7 days at " + other),
+            return new SwapFailed(failed + "; the project folder was put back as it was" + inItsPlace(other),
                     other, cause);
         } catch (IOException | RuntimeException e) {
             cause.addSuppressed(e);
-            return new SwapFailed(failed + "; putting the project folder back failed too (" + GitEvents.reason(e)
-                    + "): as it was, it is kept for 7 days at " + backup + " (copy it back to " + target
-                    + " to restore it)", backup, cause);
+            return new SwapFailed(failed + "; putting the project folder back failed too (" + swapReason(e)
+                    + "): as it was, it is kept for 7 days at " + ProjectBackup.shown(backup) + " (copy it back to "
+                    + target + " to restore it)" + inItsPlace(other), backup, cause);
         }
+    }
+
+    private static String inItsPlace(Path other) {
+        return other == null ? ""
+                : ", and what was in its place is kept for 7 days at " + ProjectBackup.shown(other);
+    }
+
+    /** {@link GitEvents#reason}, but a save that recreated the folder in the gap in words: its own message is a path. */
+    private static String swapReason(Throwable e) {
+        return e instanceof FileAlreadyExistsException ? "the project folder was recreated during the swap"
+                : GitEvents.reason(e);
     }
 
     /** A failed swap: the message says where the project folder is, {@code backup} (may be null) what was kept. */

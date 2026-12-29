@@ -42,13 +42,15 @@ class LinkAnswerTest {
     Path origin;
     Git git;
     final List<String> loaded = new ArrayList<>();
+    /** The projects the gateway knows. */
+    List<String> known = List.of();
 
     @BeforeEach
     void setUp() throws Exception {
         // A gateway that does not know the project yet, so loading it is a project scan.
         ProjectManager projects = (ProjectManager) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[] {ProjectManager.class}, (proxy, m, args) -> switch (m.getName()) {
-                    case "getNames" -> List.of();
+                    case "getNames" -> known;
                     case "requestScan" -> {
                         loaded.add(Files.readString(project.resolve("project.json")));
                         yield CompletableFuture.completedFuture(null);
@@ -84,7 +86,12 @@ class LinkAnswerTest {
     }
 
     void link() throws Exception {
-        new GatewayScriptModule(GatewayHook.getContext()).setupGitFromRemoteRepo(P, "admin", "origin", "main", git);
+        checkout("main", true);
+    }
+
+    void checkout(String branch, boolean newLink) throws Exception {
+        new GatewayScriptModule(GatewayHook.getContext())
+                .setupGitFromRemoteRepo(P, "admin", "origin", branch, git, newLink);
     }
 
     /** What the page shows of an answer: the error up to the raw exception kept for its console. */
@@ -101,7 +108,7 @@ class LinkAnswerTest {
     String onlyBackup() throws Exception {
         List<String> all = ProjectBackup.list(P);
         assertThat(all).hasSize(1);
-        assertThat(Path.of(all.get(0)).resolve("project.json")).hasContent("{\"title\":\"mine\"}");
+        assertThat(data.resolve(all.get(0)).resolve("project.json")).hasContent("{\"title\":\"mine\"}");
         return "var/git-release/kept/" + P + "/" + Path.of(all.get(0)).getFileName();
     }
 
@@ -124,16 +131,36 @@ class LinkAnswerTest {
 
         assertThat(loaded).as("loaded before the history was fetched").containsExactly("{\"title\":\"remote 2\"}");
         assertThat(shown(failed)).contains("now has origin/main's files")
-                .contains("the project folder as it was is kept for 7 days at " + onlyBackup());
+                .contains("the project folder as it was is kept for 7 days at " + onlyBackup())
+                .endsWith("; the project has no repository yet, link it again to finish");
+    }
+
+    /** A Pull on a repository with no commit keeps that repository: nothing to link again. */
+    @Test
+    void aPullWhoseHistoryFetchFailsDoesNotAskForANewLink() throws Exception {
+        Files.move(origin, data.resolve("gone"));
+
+        Exception failed = catchThrowableOfType(Exception.class, () -> checkout("main", false));
+
+        assertThat(shown(failed)).endsWith("kept for 7 days at " + onlyBackup());
     }
 
     /** The first checkout itself failing after the copy (here its branch was never fetched). */
     @Test
     void aFailedFirstCheckoutIsAnsweredWithTheBackup() throws Exception {
-        Exception failed = catchThrowableOfType(Exception.class, () -> new GatewayScriptModule(
-                GatewayHook.getContext()).setupGitFromRemoteRepo(P, "admin", "origin", "never-fetched", git));
+        Exception failed = catchThrowableOfType(Exception.class, () -> checkout("never-fetched", true));
 
         assertThat(shown(failed)).contains("the project folder as it was is kept for 7 days at " + onlyBackup());
+    }
+
+    /** The call the Designer names the new backup from. */
+    @Test
+    void theDesignerIsGivenTheBackupsBelowTheDataFolder() throws Exception {
+        known = List.of(P);
+        Path made = ProjectBackup.copyAside(P, project);
+
+        assertThat(new GatewayScriptModule(GatewayHook.getContext()).projectBackups(P))
+                .containsExactly("var/git-release/kept/" + P + "/" + made.getFileName());
     }
 
     @Test

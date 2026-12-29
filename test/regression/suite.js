@@ -1274,9 +1274,9 @@ async function sep1() {
     const r = await call('POST', `${GW}/data/git-config/runner-release?project=Example_B&version=1.0.1b`,
       makeZip('Example_B', 'Example_B release 2b'), { Authorization: 'Bearer ' + E.RUNNER_TOKEN, 'Content-Type': 'application/zip' });
     const backup = (r.json && r.json.backup) || '';
-    const named = backup.startsWith(`${DATA}/var/git-release/kept/Example_B/`);
-    const kept = named ? dexec(`cat ${backup}/NOTES-release-${T}.md`) : '';
-    const keptHead = named ? dexec(`git -C ${backup} rev-parse HEAD`) : '';
+    const named = backup.startsWith('var/git-release/kept/Example_B/');
+    const kept = named ? dexec(`cat ${DATA}/${backup}/NOTES-release-${T}.md`) : '';
+    const keptHead = named ? dexec(`git -C ${DATA}/${backup} rev-parse HEAD`) : '';
     const gone = dexec(`test -e ${DATA}/${R}/NOTES-release-${T}.md && echo there || echo gone`);
     const after = cgit(R, 'rev-parse HEAD');
     return pass(ok(r) && kept === `unsaved ${T}` && keptHead === head && gone === 'gone' && after === head,

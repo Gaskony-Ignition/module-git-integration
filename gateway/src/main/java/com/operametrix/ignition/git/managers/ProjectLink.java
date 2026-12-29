@@ -42,7 +42,7 @@ public final class ProjectLink {
             } catch (Exception e) {
                 // With DETAILS the page and the Designer show this sentence, not only the cause's.
                 throw new RuntimeException(PullGuard.plain(e) + "; the project folder as it was is kept for 7 days at "
-                        + backup + PullGuard.DETAILS + e, e);
+                        + ProjectBackup.shown(backup) + PullGuard.DETAILS + e, e);
             }
             return backup;
         });

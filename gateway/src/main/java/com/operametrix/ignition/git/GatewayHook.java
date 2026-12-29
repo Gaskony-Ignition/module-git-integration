@@ -4290,14 +4290,11 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
     }
 
-    /**
-     * The newest folder backup in {@code after} that was not in {@code before}, else null: below the
-     * data folder ({@code var/git-release/kept/…}), as the page never names where the gateway is installed.
-     */
+    /** The newest folder backup in {@code after} that was not in {@code before}, else null. */
     static String newBackup(List<String> before, List<String> after) {
         for (String b : after) {
             if (!before.contains(b)) {
-                return SafePaths.redact(b, GitManager.getDataFolderPath()).replace('\\', '/');
+                return b;
             }
         }
         return null;

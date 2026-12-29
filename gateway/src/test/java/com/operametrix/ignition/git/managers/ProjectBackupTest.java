@@ -69,7 +69,8 @@ class ProjectBackupTest {
 
         assertThat(kept.resolve("project.json")).hasContent("{\"v\":1}");
         assertThat(folder).doesNotExist();
-        assertThat(ProjectBackup.list("Q")).as("the sweep carries on past it").containsExactly(stuck[0].toString());
+        assertThat(ProjectBackup.list("Q")).as("the sweep carries on past it")
+                .containsExactly(ProjectBackup.shown(stuck[0]));
     }
 
     /**
@@ -111,7 +112,8 @@ class ProjectBackupTest {
         assertThat(first).isNotEqualTo(second);
         assertThat(first.resolve("project.json")).hasContent("{\"v\":1}");
         assertThat(second.resolve("project.json")).hasContent("{\"v\":1}");
-        assertThat(ProjectBackup.list("P")).containsExactlyInAnyOrder(first.toString(), second.toString());
+        assertThat(ProjectBackup.list("P"))
+                .containsExactlyInAnyOrder(ProjectBackup.shown(first), ProjectBackup.shown(second));
         assertThat(folder.resolve("project.json")).as("a copy leaves the folder").hasContent("{\"v\":1}");
     }
 

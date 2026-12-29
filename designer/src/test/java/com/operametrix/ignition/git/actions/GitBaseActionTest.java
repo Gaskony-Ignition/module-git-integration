@@ -177,7 +177,7 @@ class GitBaseActionTest {
     @Test
     void aPullThatReplacedTheProjectsFilesNamesTheFolderBackup() throws Exception {
         doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
-        String ref = "/data/var/git-release/kept/" + PROJECT + "/20261229T060000Z";
+        String ref = "var/git-release/kept/" + PROJECT + "/20261229T060000Z";
         doReturn(List.of(), List.of(ref)).when(fx.rpc).projectBackups(PROJECT);
         Edt.run(() -> GitBaseAction.handlePullAction("origin", false, false, false));
         verify(hook, timeout(10_000)).refreshHistoryPanel();
