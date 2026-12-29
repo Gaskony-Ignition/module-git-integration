@@ -1282,6 +1282,25 @@ async function sep1() {
     return pass(ok(r) && kept === `unsaved ${T}` && keptHead === head && gone === 'gone' && after === head,
       `release ${r.status} ${r.text.slice(0, 150)} backup ${backup} kept ${JSON.stringify(kept)} keptHead ${keptHead.slice(0, 7)}/${head.slice(0, 7)} file ${gone}`);
   });
+  await check('runner release that fails to unpack answers 500 without naming where the gateway is installed, and leaves the project alone', async () => {
+    const V = 'projects/Example_B/com.inductiveautomation.perspective/views/Main/view.json';
+    const before = fileIn(V);
+    // A file `a`, then a file inside a folder `a`: the unpack stops on the staged file's own path.
+    const out = path.join(E.STATE_DIR, 'clash.zip');
+    const z = spawnSync('python3', ['-I', '-c', `
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    for n in ('project.json', 'a', 'a/b'):
+        z.writestr(n, '{}')
+`, out], { encoding: 'utf8' });
+    if (z.status !== 0) throw new Error('zip: ' + z.stderr);
+    const r = await call('POST', `${GW}/data/git-config/runner-release?project=Example_B&version=1.0.1c`, fs.readFileSync(out),
+      { Authorization: 'Bearer ' + E.RUNNER_TOKEN, 'Content-Type': 'application/zip' });
+    const said = r.json.error || '';
+    return pass(r.status === 500 && /^var\/git-release\/Example_B-[^/]+\/project\/a$/.test(said) && !r.text.includes(DATA)
+      && before.includes('release 2b') && fileIn(V) === before,
+    `release ${r.status} ${r.text.slice(0, 300)} view unchanged=${fileIn(V) === before}`);
+  });
   await check('runner repo update pulls the branch', async () => {
     await api('POST', '/delivery', { project: 'Example_A', delivery: 'runner-repo', branch: 'main' });
     remoteCommit('dev', 'example-a', `printf "def hello():\\n\\treturn 'v3'\\n" > ${CODE} && git commit -qam v3`);
