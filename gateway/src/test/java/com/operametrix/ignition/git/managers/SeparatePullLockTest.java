@@ -16,8 +16,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The Designer's Separate pull ({@link ProjectRemote#pullUnderLock}): the reformatted files go back
  * to HEAD's bytes under the project's writers' lock, with the pull, never before it. The
- * {@code Git} handed in records, at each {@code status()}, whether the lock is held;
- * {@link ProjectScope#restoreReformatted} reads status first.
+ * {@code Git} handed in records, at each {@code status()}, whether the lock is held
+ * ({@link ProjectScope#restoreReformatted} reads status first), and the pull records it when its
+ * fetch opens the transport.
  */
 class SeparatePullLockTest {
 
@@ -51,9 +52,11 @@ class SeparatePullLockTest {
                     }
                 };
 
-                PullResult r = ProjectRemote.pullUnderLock(probe, git.pull(), lock);
+                // The pull's fetch opens its transport: whether the lock is held for the pull itself.
+                PullResult r = ProjectRemote.pullUnderLock(probe,
+                        git.pull().setTransportConfigCallback(t -> held.add(Thread.holdsLock(lock))), lock);
 
-                assertThat(held).containsExactly(true);
+                assertThat(held).containsExactly(true, true);
                 assertThat(r.isSuccessful()).isTrue();
                 assertThat(Files.readString(clone.resolve("views/V/view.json"))).isEqualTo("{\"v\":2}");
             }

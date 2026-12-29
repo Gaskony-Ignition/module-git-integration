@@ -1207,11 +1207,34 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       const mid = (await status()).midOperation;
       await open();
       await button('Abort merge…', pg.locator('.gitcfg-header-actions')).click();
+      const said = await modal().getByText(/kept in a backup for 7 days/).first().waitFor({ timeout: 15000 }).then(() => true, () => false);
       await cancelModal();
       const still = (await status()).midOperation;
       const markers = dexec(`cat ${DATA}/config/zz-web-conflict2.txt`).includes('<<<<<<<');
       await api('POST', '/abort-merge', {});
-      return pass(mid && still && markers, `mid=${mid} after Cancel=${still} markers=${markers}`);
+      return pass(mid && said && still && markers, `mid=${mid} backup named=${said} after Cancel=${still} markers=${markers}`);
+    });
+
+    await check('Header › Abort merge… is off with Reset and undo off in the Git policy, and says why', async () => {
+      await inSync();
+      remoteCommit('dev', 'gateway', 'echo remote > config/zz-web-conflict3.txt && git add -A && git commit -qm "web conflict3 remote"');
+      dexec(`echo local > ${DATA}/config/zz-web-conflict3.txt`);
+      cgit('.', 'add config/zz-web-conflict3.txt');
+      cgit('.', 'commit -qm "web conflict3 local"');
+      await api('POST', '/config-fetch', {});
+      rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com -C ${DATA} merge origin/main`, { allowFail: true });
+      const mid = (await status()).midOperation;
+      const r = await api('POST', '/policy', { resetUndo: false });
+      let off = false, why = '';
+      try {
+        await open();
+        const b = button('Abort merge…', pg.locator('.gitcfg-header-actions'));
+        await b.waitFor({ timeout: 15000 });
+        off = !!(await until(async () => b.isDisabled(), 15000, 500));
+        why = (await b.getAttribute('title')) || '';
+      } finally { await api('POST', '/policy', {}); }
+      await api('POST', '/abort-merge', {});
+      return pass(mid && ok(r) && off && /^Reset, discard and undo are off/.test(why), `mid=${mid} policy ${r.status}; off=${off} "${why}"`);
     });
 
     await check('Header › Rename local master to main (offered when the automatic rename failed)', async () => {

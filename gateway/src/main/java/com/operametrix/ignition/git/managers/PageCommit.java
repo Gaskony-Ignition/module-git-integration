@@ -267,17 +267,16 @@ public final class PageCommit {
             }
         }
         requireClean(git, repo, "cherry-picking");
-        Set<String> untracked = git.status().call().getUntracked();
         CherryPickResult res = git.cherryPick().include(c).call();
         if (res.getStatus() == CherryPickResult.CherryPickStatus.OK) {
             ProjectScope.reauthorHead(git, authorName, authorEmail);
             return head(r);
         }
-        List<String> conflicting = new ArrayList<>(git.status().call().getConflicting());
-        ProjectScope.undo(git, touched, untracked);
-        r.writeCherryPickHead(null);
-        r.writeMergeCommitMsg(null);
+        // Only a conflict wrote anything; FAILED (a file Ignition was saving) stopped before writing.
         if (res.getStatus() == CherryPickResult.CherryPickStatus.CONFLICTING) {
+            List<String> conflicting = new ArrayList<>(git.status().call().getConflicting());
+            ProjectScope.undo(git, touched, c);
+            r.writeCherryPickHead(null);
             throw new Refusal("Cherry-pick of " + c.abbreviate(7).name() + " conflicts with "
                     + (conflicting.isEmpty() ? "this branch" : repo.toProjectPath(conflicting.get(0)))
                     + ". It has been undone; nothing was changed.");

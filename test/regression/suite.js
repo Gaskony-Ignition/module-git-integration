@@ -2475,6 +2475,30 @@ async function audit() {
       && one('git merge abort', /aborted the merge, 1 file\(s\) put back; backup refs\/gitcfg\/backup\/.*-merge-abort; from the Versioning page/),
     `merges ${m1} ${m2}; ${r.status} ${f.status} ${a.status}; rows ${JSON.stringify(rows).slice(0, 700)}`);
   });
+  await check('header Abort merge (POST /abort-merge) is refused with Reset and undo off and the merge stays open; then it writes one git merge abort row from the page header', async () => {
+    const F = `config/aud-hm-${Date.now().toString(36).slice(-5)}.txt`;
+    // Theirs is a commit off HEAD's line, made and stepped back from without a checkout.
+    const side = commitFiles('.', { [F]: 'side\n' }, 'aud header side');
+    cgit('.', 'reset -q --soft HEAD~1');
+    commitFiles('.', { [F]: 'main\n' }, 'aud header main');
+    rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com -C ${DATA} merge -q ${side}`, { allowFail: true });
+    const open = refAt('.', 'MERGE_HEAD');
+    await api('POST', '/policy', { ...OPEN_POLICY, resetUndo: false });
+    const off = await api('POST', '/abort-merge', {});
+    await api('POST', '/policy', OPEN_POLICY);
+    const still = refAt('.', 'MERGE_HEAD');
+    const t0 = gwNow();
+    const a = await api('POST', '/abort-merge', {});
+    const gone = refAt('.', 'MERGE_HEAD');
+    const rows = (await auditRows(t0)).filter((i) => i.action === 'git merge abort')
+      .map((i) => ({ actor: i.actor, text: `${i.actionTarget} ${i.actionValue}` }));
+    cgit('.', `rm -q ${F}`);
+    cgit('.', `commit -q -m 'aud header cleanup' -- ${F}`);
+    return pass(open === side && off.status === 403 && /^Reset, discard and undo are off/.test(off.json.error || '') && still === side
+      && ok(a) && /^refs\/gitcfg\/backup\/.*-merge-abort$/.test(a.json.backup || '') && gone === ''
+      && rows.length === 1 && rows[0].actor === 'admin' && /aborted the merge, 1 file\(s\) put back; backup refs\/gitcfg\/backup\/.*-merge-abort; from the page header$/.test(rows[0].text),
+    `merge ${open} want ${side}; reset off ${off.status} ${off.json.error}; still ${still}; abort ${a.status} ${a.text.slice(0, 160)}; after ${gone}; rows ${JSON.stringify(rows).slice(0, 500)}`);
+  });
   await check('project added from repository writes one row', async () => {
     const r = await oneRow(gwNow(), 'git project added from repository', async () =>
       ok(await api('POST', '/project-add', { name: 'Example_D', url: `${SRV.dev}/example-b.git`, httpsCredentialId: credId.writer })),

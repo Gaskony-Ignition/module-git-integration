@@ -141,7 +141,7 @@ public class GitManager {
     /**
      * Runs a merge, checkout or reset under {@link #treeLockFor} the repository's work tree. Such a
      * step writes files and the index before it moves HEAD, and a list read in between listed the
-     * files coming in as uncommitted changes. Callers already hold the writers' lock, if any.
+     * files coming in as uncommitted changes. Callers already hold the writers' lock.
      */
     public static <T> T inTree(Git git, TreeStep<T> step) throws Exception {
         synchronized (treeLockFor(git.getRepository().getWorkTree().toPath())) {

@@ -227,6 +227,109 @@ class RevertSafetyTest {
                 .containsExactly(view);
     }
 
+    /** {@code git} with {@code save} run just before its cherry-pick and revert: Ignition saving a file then. */
+    Git savingDuring(Runnable save) {
+        return new Git(git.getRepository()) {
+            @Override
+            public org.eclipse.jgit.api.CherryPickCommand cherryPick() {
+                save.run();
+                return super.cherryPick();
+            }
+
+            @Override
+            public org.eclipse.jgit.api.RevertCommand revert() {
+                save.run();
+                return super.revert();
+            }
+        };
+    }
+
+    void save(String rel, String text) {
+        try {
+            write(rel, text);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Side branch "side" from init with {@code onSide}, checked out back on the first branch. */
+    RevCommit onSide(java.util.concurrent.Callable<RevCommit> onSide) throws Exception {
+        String main = git.getRepository().getBranch();
+        git.checkout().setCreateBranch(true).setName("side").call();
+        RevCommit c = onSide.call();
+        git.checkout().setName(main).call();
+        return c;
+    }
+
+    /** A cherry-pick JGit refuses (FAILED) because Ignition saved a file it touches: that file stays. */
+    @Test
+    void aFailedCherryPickKeepsAFileSavedMeanwhile() throws Exception {
+        setUp(RepoLocator.Layout.SEPARATE);
+        RevCommit c = onSide(() -> {
+            write(view, "{\"v\":2}");
+            return commit("two");
+        });
+
+        assertThatThrownBy(() -> PageCommit.cherryPick(savingDuring(() -> save(view, "{\"mine\":1}")), repo,
+                c.getName(), "alice", "")).isInstanceOf(Refusal.class).hasMessageContaining("Nothing was changed");
+
+        assertThat(read(view)).isEqualTo("{\"mine\":1}");
+        assertThat(git.getRepository().readCherryPickHead()).isNull();
+    }
+
+    /**
+     * A conflicted cherry-pick of a commit that deleted D (already gone here) and added N: undo
+     * removes N, which it wrote, and keeps D, which Ignition saved meanwhile.
+     */
+    @Test
+    void aConflictedCherryPickKeepsANewFileSavedMeanwhile() throws Exception {
+        setUp(RepoLocator.Layout.SEPARATE);
+        String d = "views/D/view.json";
+        String n = "views/N/view.json";
+        write(d, "{\"d\":1}");
+        commit("d");
+        RevCommit c = onSide(() -> {
+            write(view, "{\"v\":2}");
+            write(n, "{\"n\":1}");
+            git.rm().addFilepattern(d).call();
+            return commit("theirs");
+        });
+        write(view, "{\"v\":3}");
+        git.rm().addFilepattern(d).call();
+        commit("ours");
+
+        assertThatThrownBy(() -> PageCommit.cherryPick(savingDuring(() -> save(d, "{\"mine\":1}")), repo,
+                c.getName(), "alice", "")).isInstanceOf(Refusal.class).hasMessageContaining("conflicts");
+
+        assertThat(read(d)).isEqualTo("{\"mine\":1}");
+        assertThat(Files.exists(repo.root().resolve(n))).isFalse();
+        assertThat(read(view)).isEqualTo("{\"v\":3}");
+        assertThat(git.getRepository().readCherryPickHead()).isNull();
+    }
+
+    /**
+     * A conflicted revert of a commit that added X, which a later commit deleted: the revert never
+     * writes X, so a file Ignition saves there meanwhile stays.
+     */
+    @Test
+    void aConflictedRevertKeepsAFileSavedMeanwhileOnAPathItAdded() throws Exception {
+        setUp(RepoLocator.Layout.COMBINED);
+        String x = repo.prefix() + "views/X/view.json";
+        write(view, "{\"v\":2}");
+        write(x, "{\"x\":1}");
+        RevCommit c = commit("two");
+        write(view, "{\"v\":3}");
+        git.rm().addFilepattern(x).call();
+        commit("three");
+
+        assertThatThrownBy(() -> ProjectScope.revert(savingDuring(() -> save(x, "{\"mine\":1}")), repo,
+                c.getName(), "alice", "")).hasMessageContaining("conflict");
+
+        assertThat(read(x)).isEqualTo("{\"mine\":1}");
+        assertThat(read(view)).isEqualTo("{\"v\":3}");
+        assertThat(git.getRepository().readRevertHead()).isNull();
+    }
+
     /** After an import, a reformatted file the next pull changes no longer refuses the merge. */
     @Test
     void reformattedFilesDoNotBlockTheNextMerge() throws Exception {

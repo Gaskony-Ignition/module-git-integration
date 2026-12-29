@@ -30,6 +30,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [rename, { isLoading: renaming }] = useRenameMasterMutation();
   const switchRefused = status?.policy?.refused?.BRANCH_SWITCH;
+  const resetRefused = status?.policy?.refused?.RESET_UNDO;
   const toasts = useToastNotifications();
   const [abortMerge, { isLoading: aborting }] = useAbortMergeMutation();
   const [confirmAbort, setConfirmAbort] = useState(false);
@@ -52,7 +53,8 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
           </span>
           <Button
             colorClass="secondary"
-            disabled={aborting}
+            disabled={!!resetRefused || aborting}
+            title={resetRefused || undefined}
             onClick={() => setConfirmAbort(true)}
           >
             {aborting ? "Aborting…" : "Abort merge…"}
@@ -132,7 +134,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
         title="Abort merge"
         modalConfig={{
           confirmationText:
-            "A pull stopped on conflicts and its merge is still open in the gateway repository, so config is not being committed. Aborting puts back the files the merge changed, as they were before it, and drops any conflict resolutions made so far. Other uncommitted work is kept. To finish the merge instead, use Changes: resolve each conflict, then Finish merge.",
+            "A pull stopped on conflicts and its merge is still open in the gateway repository, so config is not being committed. Aborting puts back the files the merge changed, as they were before it, and drops any conflict resolutions made so far. They are kept in a backup for 7 days. Other uncommitted work is kept. To finish the merge instead, use Changes: resolve each conflict, then Finish merge.",
           primaryText: "Abort merge",
           secondaryText: "Cancel",
           warningGeneral: true,

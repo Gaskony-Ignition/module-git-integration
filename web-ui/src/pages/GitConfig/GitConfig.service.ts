@@ -1049,7 +1049,7 @@ export const gitConfigApi = baseApi.injectEndpoints({
         "projects",
       ],
     }),
-    abortMerge: builder.mutation<{ ok: boolean }, void>({
+    abortMerge: builder.mutation<{ ok: boolean; backup: string }, void>({
       query: () => ({ url: `${BASE}/abort-merge`, method: "POST", body: {} }),
       invalidatesTags: [
         "conflicts",
