@@ -2878,6 +2878,63 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(o.sent === 1 && o.asked === 2, JSON.stringify(o));
     });
 
+    // Two operations out with the same stale token: the first one's resend renewed the page's token
+    // before the second's refusal came back, and the second was compared with the renewed token
+    // instead of the one it carried, so it was never sent again.
+    await check('Changes › two operations refused for a stale CSRF token, the second refusal landing after the first one\'s resend: each is sent again once with the current token and succeeds', async () => {
+      await waitSettled();
+      const f = `config/zz-web-csrf2-${RUN}.txt`;
+      const held = await api('POST', '/commit-hold', { repo: 'config' });
+      if (!ok(held)) throw new Error('commit-hold ' + held.status);
+      asGw(`echo r > ${DATA}/${f}`);
+      const csrf = '**/data/git-config/csrf';
+      const fetchOp = '**/data/git-config/config-fetch';
+      const holdOp = '**/data/git-config/commit-hold';
+      // Per operation: the token each request carried and the status it got back.
+      const o = { fetch: [], hold: [], asked: 0 };
+      let bothOut = false;
+      const seen = (list) => async (r) => {
+        if (r.request().method() !== 'POST') return r.continue();
+        const i = list.length;
+        list.push({ stale: r.request().headers()['x-csrf-token'] === 'stale-token' });
+        // The Fetch's first request waits until the hold's first is out too, so both carry the stale
+        // token; the hold's first waits until the Fetch has been sent again, with the current one.
+        if (i === 0 && list === o.fetch) await until(async () => o.hold.length >= 1 || null, 30000, 100);
+        if (i === 0 && list === o.hold) { bothOut = true; await until(async () => o.fetch.length >= 2 || null, 30000, 100); }
+        const resp = await r.fetch();
+        list[i].status = resp.status();
+        list[i].at = Date.now();
+        return r.fulfill({ response: resp });
+      };
+      try {
+        await graph('Gateway repository', head());
+        await panelRow(f).waitFor({ timeout: 30000 });
+        await pg.route(csrf, (r) => {
+          o.asked++;
+          return bothOut ? r.continue()
+            : r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ token: 'stale-token' }) });
+        });
+        await pg.route(fetchOp, seen(o.fetch));
+        await pg.route(holdOp, seen(o.hold));
+        await button('Fetch', toolbar()).click();
+        await panelRow(f).locator('input[type="checkbox"]').check();
+        // Both resends follow straight after their refusals; the panel's own renewal is 20 s off.
+        await until(async () => (o.hold[0] && o.hold[0].status && o.fetch.length >= 2 && o.fetch[1].status) || null, 60000, 250);
+        await sleep(5000);
+        await panelRow(f).locator('input[type="checkbox"]').uncheck().catch(() => {});
+      } finally {
+        await pg.unroute(fetchOp).catch(() => {});
+        await pg.unroute(holdOp).catch(() => {});
+        await pg.unroute(csrf).catch(() => {});
+        await pg.goto('about:blank');
+        asGw(`rm -f ${DATA}/${f}`);
+      }
+      const resent = (l) => l.length >= 2 && l[0].stale && l[0].status === 403 && !l[1].stale && l[1].status === 200;
+      // Only requests within 5 s of the hold's refusal: the panel renews its hold every 20 s.
+      const holdSoon = o.hold.filter((x) => !x.at || x.at - o.hold[0].at < 5000);
+      return pass(o.fetch.length === 2 && resent(o.fetch) && holdSoon.length === 2 && resent(holdSoon), JSON.stringify(o));
+    });
+
     // An operation first asks the gateway for its CSRF token; one that never answered held the
     // operation open for good, and with it the commit panel's check for ticked files that left.
     await check('Changes › toolbar Fetch with the CSRF token request never answering gives up on it within the minute and sends the operation', async () => {

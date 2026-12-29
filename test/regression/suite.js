@@ -177,6 +177,8 @@ const asGw = (cmd) => rsh(`docker exec -u 2003 ${E.CONTAINER} sh -c ${JSON.strin
 const shasOf = async (query) => (await api('GET', '/log-search?' + query)).json.shas || [];
 // A ref in a repository of the container: the commit it names (peeled), its object type, or ''.
 const refAt = (rel, ref) => rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/${rel} rev-parse -q --verify '${ref}^{commit}' || true`);
+// Every file the commit panel's list read (GET /uncommitted) names, for qs 'project=…' or 'repo=config'.
+const listedFiles = async (qs) => ((await api('GET', `/uncommitted?${qs}`)).json.changes || []).flatMap((c) => c.files);
 const refType = (rel, ref) => rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA}/${rel} cat-file -t '${ref}' 2>/dev/null || true`);
 // The ref routes on one repository (body: project or repo), each refusal checked to leave the refs
 // as they were. rel is that repository's folder under the data directory.
@@ -1485,9 +1487,11 @@ async function conflictsSeparate() {
     const tip = remoteFiles('dev', 'example-a', { [VIEW]: viewText(view0, `theirs ${T}`), [CODE]: code0 + `# theirs ${T}\n`, [MF]: 'theirs\n' }, `theirs ${T}`);
     const ours = commitFiles(R, { [VIEW]: viewText(view0, `ours ${T}`), [CODE]: code0 + `# ours ${T}\n`, [MF]: 'ours\n' }, `ours ${T}`);
     const plain = await api('POST', '/project-pull', A);
-    const plainLeft = { head: cgit(R, 'rev-parse HEAD') === ours, merge: refAt(R, 'MERGE_HEAD'), st: cgit(R, 'status --porcelain') };
+    const plainLeft = { head: cgit(R, 'rev-parse HEAD') === ours, merge: refAt(R, 'MERGE_HEAD'), st: cgit(R, 'status --porcelain'),
+      listed: (await listedFiles('project=Example_A')).filter((x) => [CODE, VIEW, MF].includes(x)).join(',') };
     const p = await api('POST', '/project-pull', { ...A, resolve: true });
-    const open = { merge: refAt(R, 'MERGE_HEAD'), head: cgit(R, 'rev-parse HEAD') === ours };
+    const open = { merge: refAt(R, 'MERGE_HEAD'), head: cgit(R, 'rev-parse HEAD') === ours,
+      listed: (await listedFiles('project=Example_A')).filter((x) => [CODE, VIEW, MF].includes(x)).sort().join(',') };
     const c = (await api('GET', '/conflicts?project=Example_A')).json;
     const groups = (c.conflicts || []).map((g) => `${g.path}:${g.files.join('+')}`).join(',');
     const v = (await api('GET', `/conflict-file?project=Example_A&path=${q(VIEW)}`)).json;
@@ -1511,8 +1515,9 @@ async function conflictsSeparate() {
       && ((await gwFile('Example_A', CODE)) || '').split('\n').includes(`# merged ${T}`), 30000);
     const back = await api('POST', '/project-push', A);
     return pass(plain.status === 409 && /the merge conflicts in/.test(plain.json.error || '') && JSON.stringify(plain.json.conflicts) === JSON.stringify([CODE, VIEW, MF].sort())
-      && plainLeft.head && plainLeft.merge === '' && plainLeft.st === ''
+      && plainLeft.head && plainLeft.merge === '' && plainLeft.st === '' && plainLeft.listed === ''
       && ok(p) && p.json.merging === true && (p.json.conflicts || []).length === 3 && open.merge === tip && open.head
+      && open.listed === [CODE, VIEW, MF].sort().join(',')
       && c.merging && c.theirs === tip && groups === [`com.inductiveautomation.perspective/views/Main:${VIEW}`, `ignition/script-python/util:${CODE}`, `${MF}:${MF}`].sort().join(',')
       && vt(v.base) === was && vt(v.ours) === `ours ${T}` && vt(v.theirs) === `theirs ${T}` && /<<<<<<</.test(v.merged || '') && v.binary === false
       && comp(v.oursComponents) === JSON.stringify([['root/Title', 'changed', `props.text=ours ${T}`]])
@@ -2116,8 +2121,11 @@ async function sep3() {
     const ours = commitFiles('.', { [`${HP}/config.json`]: date('2026-12-02'), [MC]: 'ours\n' }, `ours ${T}`);
     await api('POST', '/config-fetch', {});
     const plain = await api('POST', '/config-pull', {});
-    const plainLeft = { head: cgit('.', 'rev-parse HEAD') === ours, merge: refAt('.', 'MERGE_HEAD') };
+    const theFiles = [`${HP}/config.json`, MC].sort();
+    const plainLeft = { head: cgit('.', 'rev-parse HEAD') === ours, merge: refAt('.', 'MERGE_HEAD'), st: cgit('.', `status --porcelain -- ${HP} ${MC}`),
+      listed: (await listedFiles('repo=config')).filter((x) => theFiles.includes(x)).join(',') };
     const p = await api('POST', '/config-pull', { resolve: true });
+    const openListed = (await listedFiles('repo=config')).filter((x) => theFiles.includes(x)).sort().join(',');
     const mid = (await api('GET', '/status')).json.midOperation;
     const groups = ((await api('GET', '/conflicts?repo=config')).json.conflicts || []).map((g) => `${g.path}:${g.files.join('+')}`).join(',');
     const r1 = await api('POST', '/resolve-conflict', { repo: 'config', paths: [`${HP}/config.json`], take: 'theirs' });
@@ -2138,11 +2146,12 @@ async function sep3() {
     await until(async () => cgit('.', `status --porcelain -- ${HP} ${MID} ${MC}`) === '', 40000, 1000);
     await api('POST', '/push', {});
     return pass(ok(c) && committed && ok(pushed) && plain.status === 409 && JSON.stringify(plain.json.conflicts) === JSON.stringify([`${HP}/config.json`, MC].sort())
-      && plainLeft.head && plainLeft.merge === '' && ok(p) && p.json.merging && /merge is in progress/.test(mid || '')
+      && plainLeft.head && plainLeft.merge === '' && plainLeft.st === '' && plainLeft.listed === ''
+      && ok(p) && p.json.merging && openListed === theFiles.join(',') && /merge is in progress/.test(mid || '')
       && groups === [`${HP}:${HP}/config.json`, `${MC}:${MC}`].sort().join(',') && ok(r1) && ok(r2)
       && held.head && held.merge && held.mid === `?? ${MID}` && ok(f) && done.parents && done.meta === 'admin|Merge origin/main'
       && done.files === [`${HP}/config.json`, MC].sort().join(',') && done.mc === 'both' && done.cfg && reloaded && swept,
-    `holiday ${c.status} committed=${!!committed} push ${pushed.status}; plain ${plain.status} ${plain.text.slice(0, 200)} ${JSON.stringify(plainLeft)}; pull ${p.status} ${p.text.slice(0, 120)} mid="${mid}"; groups ${groups}; resolves ${r1.status} ${r2.status}; held ${JSON.stringify(held)}; finish ${f.status} ${f.text.slice(0, 120)} ${JSON.stringify(done)}; reloaded ${!!reloaded}; swept after ${!!swept}`);
+    `holiday ${c.status} committed=${!!committed} push ${pushed.status}; plain ${plain.status} ${plain.text.slice(0, 200)} ${JSON.stringify(plainLeft)}; pull ${p.status} ${p.text.slice(0, 120)} listed open ${openListed} mid="${mid}"; groups ${groups}; resolves ${r1.status} ${r2.status}; held ${JSON.stringify(held)}; finish ${f.status} ${f.text.slice(0, 120)} ${JSON.stringify(done)}; reloaded ${!!reloaded}; swept after ${!!swept}`);
   });
   await check('Update from main: merge commit, up to date, conflict undone; Delete refuses unpushed work', async () => {
     remoteCommit('dev', 'gateway', 'git checkout -qb task-x && echo x > config/regtest-x.md && git add -A && git commit -qm "task x"');
@@ -2161,14 +2170,15 @@ async function sep3() {
     remoteCommit('dev', 'gateway', 'echo remote > config/regtest-c.md && git add -A && git commit -qm "remote c"');
     const u3 = await api('POST', '/config-update-from', { branch: 'main' });
     const clean = cgit('.', 'status --porcelain').trim() === '';
+    const listedC = (await listedFiles('repo=config')).includes('config/regtest-c.md');
     const mid = (await api('GET', '/status')).json.midOperation;
     const refusedUnpushed = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x' });
     const refusedCurrent = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x', force: true });
     return pass(ok(sw) && sw.json.ok && ok(u1) && u1.json.kind === 'merge' && second === mainTip
       && ok(u2) && u2.json.kind === 'up-to-date'
-      && u3.json.kind === 'conflict' && u3.json.files.includes('config/regtest-c.md') && clean && !mid && cgit('.', 'rev-parse HEAD') === head
+      && u3.json.kind === 'conflict' && u3.json.files.includes('config/regtest-c.md') && clean && !listedC && !mid && cgit('.', 'rev-parse HEAD') === head
       && refusedUnpushed.json.ok === false && refusedUnpushed.json.kind === 'protected' && refusedCurrent.json.kind === 'protected',
-    `switch ${sw.text.slice(0, 80)}; merge ${u1.text.slice(0, 120)} p2=${second === mainTip}; again ${u2.text.slice(0, 80)}; conflict ${u3.text.slice(0, 160)} clean=${clean} mid=${mid}; delete-current ${refusedUnpushed.text.slice(0, 100)}`);
+    `switch ${sw.text.slice(0, 80)}; merge ${u1.text.slice(0, 120)} p2=${second === mainTip}; again ${u2.text.slice(0, 80)}; conflict ${u3.text.slice(0, 160)} clean=${clean} listed=${listedC} mid=${mid}; delete-current ${refusedUnpushed.text.slice(0, 100)}`);
   });
   await check('Delete branch: unpushed refused then forced (its commits kept in a backup ref); merged + gone is pruned on Fetch; MERGED is against the default branch', async () => {
     await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
