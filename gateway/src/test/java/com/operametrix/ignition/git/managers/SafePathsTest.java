@@ -76,12 +76,24 @@ class SafePathsTest {
         assertThat(SafePaths.redact("kept for 7 days at\ndata/" + backup, root))
                 .isEqualTo("kept for 7 days at\n" + backup);
         assertThat(SafePaths.redact("data/" + backup, Path.of("./data"))).isEqualTo(backup);
+        for (String below : new String[]{"projects/X/project.json", "config/resources/core/x.json",
+                "git-practice/origin.git", ".git/index.lock", ".gitignore"}) {
+            assertThat(SafePaths.redact("Cannot write data/" + below, root)).isEqualTo("Cannot write " + below);
+        }
+    }
+
+    /** A space can be inside a folder's name, so the word {@code data} after one may be its end. */
+    @Test
+    void aFolderWhoseNameEndsInTheWordDataIsKept() {
+        for (String other : new String[]{"Plant data/view.json", "views/Plant data/Overview/view.json"}) {
+            assertThat(SafePaths.redact(other, Path.of("data"))).isEqualTo(other);
+        }
     }
 
     @Test
     void aNameThatOnlyEndsInTheRelativeDataFolderIsKept() {
-        for (String other : new String[]{"metadata/x", "my-data/x", "x.data/y", "/opt/data/x", "a\\data\\x",
-                "git@host:data/repo.git", "database/x", "no data"}) {
+        for (String other : new String[]{"metadata/var/x", "my-data/var/x", "x.data/var/y", "/opt/data/var/x",
+                "a\\data\\var\\x", "git@host:data/projects/repo.git", "database/var/x", "no data"}) {
             assertThat(SafePaths.redact(other, Path.of("data"))).isEqualTo(other);
         }
     }

@@ -20,6 +20,10 @@ public final class SafePaths {
     /** A diff shows at most this much of one file. */
     public static final long MAX_READ_BYTES = 5L * 1024 * 1024;
 
+    /** What this module names directly below the data folder, as a look-ahead. */
+    private static final String BELOW_DATA =
+            "(?=(?:var|projects|config|" + PracticeProject.WORK_DIR + "|\\.git)[/\\\\]|\\.gitignore\\b)";
+
     private SafePaths() {
     }
 
@@ -123,14 +127,16 @@ public final class SafePaths {
     /**
      * A real gateway's data folder is the relative path {@code data}, so its paths read
      * {@code data/var/...}. A name that short is also the end of other names, so it goes only where a
-     * path starts; {@code :} is no start, or {@code git@host:data/repo.git} would lose its folder.
+     * path starts; {@code :} is no start, or {@code git@host:data/repo.git} would lose its folder. A
+     * space can be inside a folder's name ({@code Plant data/view.json}), so what follows must also be
+     * a place this module uses below the data folder.
      */
     private static String withoutRelative(String m, Path root) {
         String rel = root.normalize().toString();
         if (root.isAbsolute() || rel.isEmpty()) {
             return m;
         }
-        return m.replaceAll("(?<![\\w./\\\\:-])" + Pattern.quote(rel) + "[/\\\\]", "");
+        return m.replaceAll("(?<![\\w./\\\\:-])" + Pattern.quote(rel) + "[/\\\\]" + BELOW_DATA, "");
     }
 
     private static java.util.Set<String> forms(Path root) {
