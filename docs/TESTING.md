@@ -205,6 +205,7 @@ definitions those phases would trip over. The three:
 | POST /runner (enable, generateToken, clearToken) | gateway | `test/regression/suite.js` "runner release replaces the project, keeps .git" | regression, regression2027 |
 | POST /runner-sync (bearer token, no CSRF) | gateway | `test/regression/suite.js` "runner repo update pulls the branch" | regression, regression2027 |
 | POST /runner-release (bearer token, no CSRF) | gateway | `test/regression/suite.js` "runner release replaces the project, keeps .git" | regression, regression2027 |
+| POST /runner-release with a zip that fails to unpack (a file and a folder of one name): 500, the error names the staged file below the data folder, never where the gateway is installed, and the project is unchanged | gateway | `test/regression/suite.js` "runner release that fails to unpack answers 500 without naming where the gateway is installed, and leaves the project alone" | regression, regression2027 |
 | POST /ignore (managed block, raw text) | gateway | `test/regression/suite.js` "Git ignore tab writes only inside the managed block" | regression, regression2027 |
 | POST /layout (separate/combined, restoreHistory, archiveLeftovers) | gateway | `test/regression/suite.js` "switch to Combined" | regression, regression2027 |
 | POST /branch-checkout (project or config) | gateway | `test/regression/suite.js` "switch branch succeeds and the content changes" | regression, regression2027 |
