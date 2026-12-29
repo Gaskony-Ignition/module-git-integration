@@ -1589,11 +1589,11 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       // The dot sits on the bottom-left of the row's leading icon.
       const px = r ? probe('pixels', r.rx, r.ry, 14, r.rh, 'e2a03f', 12).count : 0;
       if (E.SHOTS && r) {
-        // The Project Browser's tree: its rows' extent, with room above for the tab and below.
-        const rows = browserRows();
-        const x0 = Math.min(...rows.map((q) => q.rx)) - 8, x1 = Math.max(...rows.map((q) => q.rx + q.rw));
-        const y0 = Math.min(...rows.map((q) => q.ry)) - 36, y1 = Math.max(...rows.map((q) => q.ry + q.rh)) + 12;
-        shotRegion('project-browser-badges.png', x0, y0, x1 - x0, y1 - y0);
+        // The whole Project Browser panel at its own width, from its title bar to just past the last row.
+        const p = find(MAIN(), '^NavTreePanel ').find((c) => c.name === 'Project Browser');
+        const end = Math.max(...browserRows().map((q) => q.ry + q.rh)) + 12;
+        if (p) shotRegion('project-browser-badges.png', p.x, p.y, p.w, Math.min(end, p.y + p.h) - p.y);
+        else console.log('  shot project-browser-badges.png failed: no Project Browser panel');
       }
       g(PL, `checkout -q -- ${VIEW}`);
       return pass(r && r.dot === '#e2a03f' && px > 10, `dot=${r && r.dot} painted=${px}`);
