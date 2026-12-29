@@ -162,6 +162,23 @@ public final class ProjectRemote {
     }
 
     /**
+     * The Designer's Separate pull under the project's writers' {@code lock}: HEAD's bytes back for
+     * the reformatted files the pull would change ({@link ProjectScope#restoreReformatted}), then
+     * {@code pull}. Its own method so a test can hand it a {@code Git} that records where status runs.
+     */
+    public static org.eclipse.jgit.api.PullResult pullUnderLock(Git git, org.eclipse.jgit.api.PullCommand pull,
+                                                                 Object lock) throws Exception {
+        synchronized (lock) {
+            BranchTrackingStatus tracking = BranchTrackingStatus.of(git.getRepository(),
+                    git.getRepository().getBranch());
+            if (tracking != null) {
+                ProjectScope.restoreReformatted(git, git.getRepository().resolve(tracking.getRemoteTrackingBranch()));
+            }
+            return pull.call();
+        }
+    }
+
+    /**
      * Merges the remote copy of the checked-out branch: a fast-forward only when the Git policy says
      * so. Refused while anything is uncommitted; a conflict is undone and its files named, unless
      * {@code keepConflicts} (the person chose "Pull and resolve conflicts"), which leaves the merge

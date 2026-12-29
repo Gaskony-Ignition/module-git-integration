@@ -313,12 +313,13 @@ public final class ProjectScope {
      * Undoes a merge that stopped part way, touching only the files it could have written. A pull
      * starts only when none of those has uncommitted edits, so restoring them from HEAD loses
      * nothing; a hard reset would also take every other uncommitted change in the repository,
-     * which in the Combined layout is other projects' and config's.
+     * which in the Combined layout is other projects' and config's. A file HEAD lacks goes only
+     * where theirs has it ({@link #mergeWrote}): a path both sides deleted is one the merge never
+     * wrote, so a file there (Ignition saving a resource) is the user's and stays.
      *
      * @param theirs the commit being merged, or null to read it from MERGE_HEAD
-     * @param untrackedBefore untracked paths before the merge started (left alone)
      */
-    public static void abortMerge(Git git, ObjectId theirs, Set<String> untrackedBefore) throws Exception {
+    public static void abortMerge(Git git, ObjectId theirs) throws Exception {
         Repository r = git.getRepository();
         if (theirs == null) {
             List<ObjectId> heads = r.readMergeHeads();
@@ -328,8 +329,24 @@ public final class ProjectScope {
         if (theirs != null) {
             paths.addAll(incoming(r, theirs));
         }
-        undo(git, new ArrayList<>(paths), untrackedBefore);
+        undo(git, mergeWrote(r, paths, theirs), Set.of());
         r.writeMergeHeads(null);
+    }
+
+    /**
+     * Of {@code paths}, those a merge of {@code theirs} into HEAD could have written: in HEAD's tree
+     * (put back from it) or in theirs' (deleted). A path in neither is left out. Null theirs: HEAD's only.
+     */
+    static List<String> mergeWrote(Repository r, Set<String> paths, ObjectId theirs) throws IOException {
+        org.eclipse.jgit.revwalk.RevTree head = r.parseCommit(r.resolve(Constants.HEAD)).getTree();
+        org.eclipse.jgit.revwalk.RevTree tip = theirs == null ? null : r.parseCommit(theirs).getTree();
+        List<String> out = new ArrayList<>();
+        for (String p : paths) {
+            if (TreeWalk.forPath(r, p, head) != null || tip != null && TreeWalk.forPath(r, p, tip) != null) {
+                out.add(p);
+            }
+        }
+        return out;
     }
 
     /**

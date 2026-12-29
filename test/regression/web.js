@@ -1149,7 +1149,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         `head=${head()} want ${tip}; last "${await lastLine().innerText().catch(() => '')}" want "${want}" ${await toastText()}`);
     });
 
-    await check('Header › Abort merge… puts the files back', async () => {
+    await check('Header › Abort merge… puts the files back and keeps the merge in a backup ref', async () => {
       await inSync();
       remoteCommit('dev', 'gateway', 'echo remote > config/zz-web-conflict.txt && git add -A && git commit -qm "web conflict remote"');
       dexec(`echo local > ${DATA}/config/zz-web-conflict.txt`);
@@ -1157,12 +1157,17 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await api('POST', '/config-fetch', {});
       rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com -C ${DATA} merge origin/main`, { allowFail: true });
       const mid = (await status()).midOperation;
+      const backups = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-merge-abort$/.test(r));
+      const before = backups();
       await open();
       await button('Abort merge…', pg.locator('.gitcfg-header-actions')).click();
       await confirm('Abort merge');
       const done = await until(async () => !(await status()).midOperation, 30000);
       const content = dexec(`cat ${DATA}/config/zz-web-conflict.txt`);
-      return pass(mid && done && content === 'local', `mid=${mid} after=${!done} content=${content}`);
+      // As /merge-abort: the merge's state, markers included, kept in a backup ref.
+      const added = backups().filter((b) => !before.includes(b));
+      const kept = added.length === 1 && /<<<<<<< /.test(cgit('.', `show ${added[0]}:config/zz-web-conflict.txt`));
+      return pass(mid && done && content === 'local' && kept, `mid=${mid} after=${!done} content=${content} backups added=${JSON.stringify(added)} kept=${kept}`);
     });
 
     await check('Changes › toolbar Match remote… › Cancel keeps the local commits', async () => {

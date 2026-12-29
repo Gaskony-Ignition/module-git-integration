@@ -152,13 +152,79 @@ class RevertSafetyTest {
 
         assertThat(git.merge().include(theirs).call().getMergeStatus())
                 .isEqualTo(org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING);
-        ProjectScope.abortMerge(git, null, java.util.Set.of());
+        ProjectScope.abortMerge(git, null);
 
         assertThat(read(view)).isEqualTo("{\"v\":3}");
         assertThat(read(other)).isEqualTo("{\"o\":9}");
         assertThat(read(config)).isEqualTo("{\"c\":9}");
         assertThat(git.getRepository().readMergeHeads()).isNull();
         assertThat(git.status().call().getConflicting()).isEmpty();
+    }
+
+    /**
+     * An open merge where both sides deleted D and theirs added N; Ignition then saves D. Base has
+     * V, W and D; returns theirs, with the merge open on V.
+     */
+    RevCommit openMergeThenSave(String d) throws Exception {
+        write(d, "{\"d\":1}");
+        RevCommit base = commit("d");
+        write(view, "{\"v\":2}");
+        write(repo.prefix() + "views/N/view.json", "{\"n\":1}");
+        git.rm().addFilepattern(d).call();
+        RevCommit theirs = commit("theirs");
+        git.reset().setMode(org.eclipse.jgit.api.ResetCommand.ResetType.HARD).setRef(base.getName()).call();
+        write(view, "{\"v\":3}");
+        git.rm().addFilepattern(d).call();
+        commit("ours");
+        assertThat(git.merge().include(theirs).call().getMergeStatus())
+                .isEqualTo(org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING);
+        write(d, "{\"mine\":1}");
+        return theirs;
+    }
+
+    /** Abort of an open merge (Designer, page, header): a file on a path both sides deleted stays. */
+    @Test
+    void abortMergeLeavesAFileOnAPathBothSidesDeleted() throws Exception {
+        setUp(RepoLocator.Layout.COMBINED);
+        String d = repo.prefix() + "views/D/view.json";
+        openMergeThenSave(d);
+
+        ProjectScope.abortMerge(git, null);
+
+        assertThat(read(d)).isEqualTo("{\"mine\":1}");
+        assertThat(read(view)).isEqualTo("{\"v\":3}");
+        assertThat(Files.exists(repo.root().resolve(repo.prefix() + "views/N/view.json"))).isFalse();
+        assertThat(git.getRepository().readMergeHeads()).isNull();
+    }
+
+    /** The page's and header's Abort ({@link PageMerge#abort}): the same, and D is not named as put back. */
+    @Test
+    void pageMergeAbortLeavesAFileOnAPathBothSidesDeleted() throws Exception {
+        setUp(RepoLocator.Layout.SEPARATE);
+        String d = "views/D/view.json";
+        openMergeThenSave(d);
+
+        PageMerge.Aborted a = PageMerge.abort(git, "t");
+
+        assertThat(read(d)).isEqualTo("{\"mine\":1}");
+        assertThat(a.changed()).containsExactly("views/N/view.json", "views/V/view.json");
+        assertThat(a.backup()).startsWith("refs/gitcfg/backup/").endsWith("-merge-abort");
+        assertThat(git.getRepository().readMergeHeads()).isNull();
+    }
+
+    /** What a merge could have written: HEAD's paths and theirs', never one in neither. */
+    @Test
+    void mergeWroteKeepsOnlyPathsInHeadOrTheirs() throws Exception {
+        setUp(RepoLocator.Layout.SEPARATE);
+        String d = "views/D/view.json";
+        RevCommit theirs = openMergeThenSave(d);
+
+        assertThat(ProjectScope.mergeWrote(git.getRepository(),
+                java.util.Set.of(view, "views/N/view.json", d), theirs))
+                .containsExactlyInAnyOrder(view, "views/N/view.json");
+        assertThat(ProjectScope.mergeWrote(git.getRepository(),
+                java.util.Set.of(view, "views/N/view.json", d), null))
+                .containsExactly(view);
     }
 
     /** After an import, a reformatted file the next pull changes no longer refuses the merge. */

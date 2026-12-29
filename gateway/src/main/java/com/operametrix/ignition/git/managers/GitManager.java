@@ -154,27 +154,9 @@ public class GitManager {
      * (sorted; null to skip) and, unless {@code keepOpen}, the merge is undone
      * ({@link ProjectScope#abortMerge}) under the same hold, so a list read never sees the conflicted
      * files of a merge that is then undone. {@code ff} null leaves the repository's own setting.
-     * The untracked set the undo leaves alone is read here, before the hold.
      */
     public static MergeResult mergeInTree(Git git, ObjectId tip, MergeCommand.FastForwardMode ff, String message,
                                           boolean keepOpen, List<String> conflicts) throws Exception {
-        return mergeInTree(git, tip, ff, message, keepOpen, conflicts, null);
-    }
-
-    /**
-     * {@link #mergeInTree(Git, ObjectId, MergeCommand.FastForwardMode, String, boolean, List)} with the
-     * files untracked before the merge, from a status the caller already read under its writers' lock;
-     * null reads one here. Either way it is read outside the tree hold: every tree step on the
-     * repository (a branch switch, a reset, another merge) also holds the writers' lock the caller
-     * holds, so none can change it in between. Only a plain file write (Ignition saving a resource)
-     * can, and the tree lock does not stop those either. A list read never waits behind this status.
-     */
-    public static MergeResult mergeInTree(Git git, ObjectId tip, MergeCommand.FastForwardMode ff, String message,
-                                          boolean keepOpen, List<String> conflicts,
-                                          java.util.Set<String> untrackedBefore) throws Exception {
-        java.util.Set<String> untracked = keepOpen ? java.util.Set.of()
-                : untrackedBefore != null ? untrackedBefore
-                : new java.util.HashSet<>(git.status().call().getUntracked());
         return inTree(git, () -> {
             MergeCommand mc = git.merge().include(tip).setMessage(message);
             if (ff != null) {
@@ -187,7 +169,7 @@ public class GitManager {
                     conflicts.addAll(new java.util.TreeSet<>(git.status().call().getConflicting()));
                 }
                 if (!keepOpen) {
-                    ProjectScope.abortMerge(git, tip, untracked);
+                    ProjectScope.abortMerge(git, tip);
                 }
             }
             return m;
@@ -1544,19 +1526,6 @@ public class GitManager {
         } catch (Exception e) {
             logger.error("Error resolving conflict for " + filePath, e);
             throw new RuntimeException("Failed to resolve conflict: " + e.getMessage());
-        }
-    }
-
-    /**
-     * Abort the current merge by performing a hard reset to HEAD.
-     */
-    public static boolean abortMerge(Path projectFolderPath) {
-        try (Git git = getGit(projectFolderPath)) {
-            ProjectScope.abortMerge(git, null, Set.of());
-            return true;
-        } catch (Exception e) {
-            logger.error("Error aborting merge", e);
-            throw new RuntimeException("Failed to abort merge: " + e.getMessage());
         }
     }
 

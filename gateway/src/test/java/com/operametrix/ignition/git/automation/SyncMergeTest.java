@@ -111,8 +111,8 @@ class SyncMergeTest {
         MergeResult merge = SyncScheduler.mergeOrUndo(probe, theirs, "Merge");
 
         assertThat(merge.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
-        // The untracked set before the lock (under the writers' lock only), then the undo's own status under it.
-        assertThat(held).containsExactly(false, true);
+        // No status before the lock; the undo's own status under it.
+        assertThat(held).containsExactly(true);
         assertThat(Files.readString(dir.resolve("views/V/view.json"))).isEqualTo("{\"v\":3}");
         assertThat(git.getRepository().resolve("HEAD")).isEqualTo(ours.getId());
         assertThat(git.getRepository().readMergeHeads()).isNull();

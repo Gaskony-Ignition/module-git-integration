@@ -234,10 +234,10 @@ public final class PageMerge {
         if (theirs != null) {
             paths.addAll(ProjectScope.incoming(r, theirs));
         }
-        List<String> changed = new ArrayList<>(paths);
+        List<String> changed = ProjectScope.mergeWrote(r, paths, theirs);
         String backup = PageReset.writeBackup(r, r.resolve(Constants.HEAD), changed, "merge-abort", who);
         PageReset.prune(r, System.currentTimeMillis());
-        ProjectScope.abortMerge(git, theirs, Set.of());
+        ProjectScope.abortMerge(git, theirs);
         return new Aborted(changed, backup);
     }
 }

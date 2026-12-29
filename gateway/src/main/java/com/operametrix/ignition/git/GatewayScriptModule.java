@@ -404,22 +404,14 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             GitSyncRecord sync = GitSyncRecord.findByProject(projectName);
             refuseGoneUpstream(git.getRepository(), sync == null ? null : sync.getBranch());
 
-            org.eclipse.jgit.lib.BranchTrackingStatus tracking = org.eclipse.jgit.lib.BranchTrackingStatus.of(
-                    git.getRepository(), git.getRepository().getBranch());
-            if (tracking != null) {
-                ProjectScope.restoreReformatted(git,
-                        git.getRepository().resolve(tracking.getRemoteTrackingBranch()));
-            }
             PullCommand pull = git.pull();
             pull.setRemote(remoteName);
             setAuthentication(pull, projectName, userName, remoteName);
 
             // The project's own lock, shared with its sync timer and page routes. The pull's second
             // fetch runs under it, but the fetch above has already brought everything in.
-            PullResult result;
-            synchronized (GitManager.lockFor(GitManager.repoFor(projectName))) {
-                result = pull.call();
-            }
+            PullResult result = ProjectRemote.pullUnderLock(git, pull,
+                    GitManager.lockFor(GitManager.repoFor(projectName)));
             if (!result.isSuccessful()) {
                 // Check specifically for merge conflicts
                 if (result.getMergeResult() != null
@@ -1805,21 +1797,25 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     private void setupGitFromRemoteRepo(String projectName, String remoteName, String defaultBranch,
                                         Git git) throws Exception {
         try {
-            GitManager.inTree(git, () -> {
-                CheckoutCommand checkout = git.checkout()
-                        .setName(defaultBranch)
-                        .setCreateBranch(true)
-                        .setForced(true)
-                        .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK)
-                        .setStartPoint(remoteName + "/" + defaultBranch);
-                checkout.call();
+            // The writers' lock, as every tree step: a Designer pull or the sync timer on the same
+            // repository waits for the first checkout.
+            synchronized (GitManager.lockFor(GitManager.repoFor(projectName))) {
+                GitManager.inTree(git, () -> {
+                    CheckoutCommand checkout = git.checkout()
+                            .setName(defaultBranch)
+                            .setCreateBranch(true)
+                            .setForced(true)
+                            .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK)
+                            .setStartPoint(remoteName + "/" + defaultBranch);
+                    checkout.call();
 
-                // Without cleanDirectories this is `git clean -f`, which leaves a whole
-                // untracked folder alone: a view the remote deleted survived a clone
-                // and showed as Added on the pulling gateway.
-                git.clean().setForce(true).setCleanDirectories(true).call();
-                return git.reset().setMode(ResetCommand.ResetType.HARD).call();
-            });
+                    // Without cleanDirectories this is `git clean -f`, which leaves a whole
+                    // untracked folder alone: a view the remote deleted survived a clone
+                    // and showed as Added on the pulling gateway.
+                    git.clean().setForce(true).setCleanDirectories(true).call();
+                    return git.reset().setMode(ResetCommand.ResetType.HARD).call();
+                });
+            }
 
             GitProjectManager.importProject(projectName);
 

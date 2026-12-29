@@ -81,6 +81,13 @@ upstream's; everything below is this fork.
   outcome, also titled Pull. Undo's refusal ("can no longer be undone") is on two lines. A tag push
   refused for an existing tag points at History › Tags (it said Graph › Tags).
 - The checklist's first step reads Initialize versioning, as its button does.
+- Abort merge and the undo of a conflicting pull no longer delete a file on a path both sides of the
+  merge had deleted (one Ignition saved there during the merge): the merge never wrote it.
+- The page header's Abort merge (`POST /abort-merge`) checks the policy's Reset and undo, keeps the
+  merge in a `-merge-abort` backup ref and writes a `git merge abort` audit row, as the Conflicts
+  state's Abort merge and the Designer's do.
+- Designer, Separate layout: Pull puts reformatted files back under the project's lock, and setting a
+  project up from a remote takes that lock too, so the sync timer or another pull waits for it.
 - The ignored-changes notice ("resources changed by users are ignored by Git ignore") shows on
   Changes and Settings › Git ignore only. Above every tab it pushed Help › Practice past 1366×640.
 - Match remote's dialog said "1 uncommitted change are discarded"; one commit or one change now

@@ -1,6 +1,7 @@
 package com.operametrix.ignition.git.managers;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
+import com.operametrix.ignition.git.automation.GitAudit;
 import com.operametrix.ignition.git.automation.GitEvent;
 import com.operametrix.ignition.git.automation.GitEvents;
 import com.operametrix.ignition.git.records.GitConfigRemoteRecord;
@@ -748,11 +749,16 @@ public class DataDirGitManager {
     }
 
     /**
-     * The page's Abort for a merge left open in the gateway repository — a Designer closed while
-     * its pull was in conflict. Undoes only the files the merge wrote ({@link ProjectScope#abortMerge}),
-     * then reloads config and projects from disk.
+     * The page header's Abort for a merge left open in the gateway repository — a Designer closed
+     * while its pull was in conflict. As {@code POST /merge-abort}: the policy's Reset and undo, a
+     * backup ref and the files put back ({@link PageMerge#abort}), a {@code git merge abort} audit
+     * row; then config and projects reload from disk.
+     *
+     * @return the files put back and the backup ref
      */
-    public static void abortOpenMerge() {
+    public static PageMerge.Aborted abortOpenMerge(String who) {
+        PolicyGate.check(PolicyGate.Action.RESET_UNDO);
+        PageMerge.Aborted a;
         synchronized (DATA_DIR_LOCK) {
             ConfigAutoCommitter.hold(30_000);
             try (Git git = GitManager.getGit(dataDir())) {
@@ -761,7 +767,10 @@ public class DataDirGitManager {
                         && state != org.eclipse.jgit.lib.RepositoryState.MERGING_RESOLVED) {
                     throw new RuntimeException("No merge is in progress in the gateway repository.");
                 }
-                ProjectScope.abortMerge(git, null, Set.of());
+                a = PageMerge.abort(git, who);
+                GitAudit.record(GitAudit.MERGE_ABORT, who, null, git.getRepository().getBranch(),
+                        git.getRepository().resolve(Constants.HEAD).name(), "aborted the merge, "
+                                + a.changed().size() + " file(s) put back; backup " + a.backup() + "; from the page header");
             } catch (RuntimeException e) {
                 throw e;
             } catch (Exception e) {
@@ -774,6 +783,7 @@ public class DataDirGitManager {
                 applyProjects(null);
             }
         }
+        return a;
     }
 
     /** Throws when {@link #midOperation} has a reason; for actions a person asked for. */
@@ -1405,14 +1415,12 @@ public class DataDirGitManager {
 
     /**
      * Update from's merge ({@link GitManager#mergeInTree}): fast-forward when it can, a conflict
-     * undone under the tree lock, leaving {@code untracked} (from the status it already read, under
-     * {@link #lock()}) alone. Its own method so a test can hand it a {@code Git} that records where
-     * status runs.
+     * undone under the tree lock. Its own method so a test can hand it a {@code Git} that records
+     * where status runs.
      */
-    static org.eclipse.jgit.api.MergeResult updateFromMerge(Git git, ObjectId tip, String message,
-                                                            Set<String> untracked) throws Exception {
+    static org.eclipse.jgit.api.MergeResult updateFromMerge(Git git, ObjectId tip, String message) throws Exception {
         return GitManager.mergeInTree(git, tip, org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF, message,
-                false, null, untracked);
+                false, null);
     }
 
     /** What "Update from <branch>" did: kind is up-to-date, fast-forward, merge or conflict. */
@@ -1482,8 +1490,7 @@ public class DataDirGitManager {
                     ConfigAutoCommitter.hold(30_000);
                     try {
                         var merge = updateFromMerge(git, tip,
-                                PolicyGate.trailer("Merge " + ORIGIN + "/" + src + " into " + current),
-                                status.getUntracked());
+                                PolicyGate.trailer("Merge " + ORIGIN + "/" + src + " into " + current));
                         if (merge.getMergeStatus() == org.eclipse.jgit.api.MergeResult.MergeStatus.CONFLICTING) {
                             List<String> conflicts = new ArrayList<>(merge.getConflicts().keySet());
                             java.util.Collections.sort(conflicts);

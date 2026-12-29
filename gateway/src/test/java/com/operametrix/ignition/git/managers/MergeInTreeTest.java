@@ -19,12 +19,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * {@link GitManager#mergeInTree}, the merge and conflict undo of the page project pull, the gateway
- * repository's pull and its Update from (a branch): the conflict list and the undo run under the
- * merge's tree lock, so a list read never names the files of a merge that is then undone, and the
- * status for the untracked set runs before it, so a list read never waits behind that one. The
- * {@code Git} handed in records, at each {@code status()}, whether the lock is held; the undo
- * ({@link ProjectScope#abortMerge}) reads status first. The last three tests go through each call
- * site's own merge method ({@code ProjectRemote.merge}, {@code DataDirGitManager.pullMerge} and
+ * repository's pull, its Update from (a branch) and the delivery's sync timer
+ * ({@code SyncScheduler.mergeOrUndo}, in {@code SyncMergeTest}): the conflict list and the undo run
+ * under the merge's tree lock, so a list read never names the files of a merge that is then undone,
+ * and no status runs before it. The {@code Git} handed in records, at each {@code status()}, whether
+ * the lock is held; the undo ({@link ProjectScope#abortMerge}) reads status first. The undo leaves a
+ * file on a path both sides deleted. The last three tests go through each call site's own merge
+ * method ({@code ProjectRemote.merge}, {@code DataDirGitManager.pullMerge} and
  * {@code updateFromMerge}), so a call site that undoes the merge itself, outside the hold, fails.
  */
 class MergeInTreeTest {
@@ -54,16 +55,19 @@ class MergeInTreeTest {
         return git.commit().setMessage(msg).setAuthor("t", "t@x").setCommitter("t", "t@x").call();
     }
 
-    /** Ours and theirs both change V; theirs also adds N. Returns theirs; HEAD is ours. */
+    /** Ours and theirs both change V and delete D; theirs also adds N. Returns theirs; HEAD is ours. */
     RevCommit conflicting() throws Exception {
         git = Git.init().setDirectory(dir.toFile()).call();
         write("views/V/view.json", "{\"v\":1}");
+        write("views/D/view.json", "{\"d\":1}");
         RevCommit base = commit("init");
         write("views/V/view.json", "{\"v\":2}");
         write("views/N/view.json", "{\"n\":1}");
+        git.rm().addFilepattern("views/D/view.json").call();
         RevCommit theirs = commit("theirs");
         git.reset().setMode(ResetCommand.ResetType.HARD).setRef(base.getName()).call();
         write("views/V/view.json", "{\"v\":3}");
+        git.rm().addFilepattern("views/D/view.json").call();
         commit("ours");
         return theirs;
     }
@@ -89,8 +93,8 @@ class MergeInTreeTest {
                 false, conflicts);
 
         assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
-        // The untracked set before the lock; the conflict list and the undo's status under it.
-        assertThat(held).containsExactly(false, true, true);
+        // No status before the lock; the conflict list and the undo's status under it.
+        assertThat(held).containsExactly(true, true);
         assertThat(conflicts).containsExactly("views/V/view.json");
         assertThat(Files.readString(dir.resolve("views/V/view.json"))).isEqualTo("{\"v\":3}");
         assertThat(dir.resolve("views/N/view.json")).doesNotExist();
@@ -108,23 +112,45 @@ class MergeInTreeTest {
                 false, null);
 
         assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
-        assertThat(held).containsExactly(false, true);
+        assertThat(held).containsExactly(true);
         assertThat(git.status().call().isClean()).isTrue();
     }
 
-    /** An untracked set handed in is used as it is: no status before the merge, only the undo's. */
+    /**
+     * Ignition saves a resource on a path both sides deleted, after the merge's status would have
+     * been read: the merge never wrote it (theirs has no file there), so the undo leaves it.
+     */
     @Test
-    void aGivenUntrackedSetIsNotReadAgain() throws Exception {
+    void theUndoLeavesAFileOnAPathBothSidesDeleted() throws Exception {
         RevCommit theirs = conflicting();
-        write("views/U/view.json", "{\"u\":1}");
+        write("views/D/view.json", "{\"mine\":1}");
 
         MergeResult m = GitManager.mergeInTree(probe(), theirs, MergeCommand.FastForwardMode.FF, "Merge",
-                false, null, java.util.Set.of("views/U/view.json"));
+                false, null);
 
         assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
-        assertThat(held).containsExactly(true);
-        assertThat(Files.readString(dir.resolve("views/U/view.json"))).isEqualTo("{\"u\":1}");
+        assertThat(Files.readString(dir.resolve("views/D/view.json"))).isEqualTo("{\"mine\":1}");
+        assertThat(Files.readString(dir.resolve("views/V/view.json"))).isEqualTo("{\"v\":3}");
         assertThat(dir.resolve("views/N/view.json")).doesNotExist();
+        assertThat(git.getRepository().readMergeHeads()).isNull();
+    }
+
+    /**
+     * Why no untracked set is read first: an untracked file where theirs has one fails the merge
+     * before it writes anything, so there is no undo to take it.
+     */
+    @Test
+    void anUntrackedFileWhereTheirsHasOneFailsTheMergeAndStays() throws Exception {
+        RevCommit theirs = conflicting();
+        write("views/N/view.json", "{\"mine\":1}");
+
+        MergeResult m = GitManager.mergeInTree(probe(), theirs, MergeCommand.FastForwardMode.FF, "Merge",
+                false, new ArrayList<>());
+
+        assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.FAILED);
+        assertThat(held).isEmpty();
+        assertThat(Files.readString(dir.resolve("views/N/view.json"))).isEqualTo("{\"mine\":1}");
+        assertThat(Files.readString(dir.resolve("views/V/view.json"))).isEqualTo("{\"v\":3}");
         assertThat(git.getRepository().readMergeHeads()).isNull();
     }
 
@@ -153,7 +179,7 @@ class MergeInTreeTest {
                 false, new ArrayList<>());
 
         assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.ABORTED);
-        assertThat(held).containsExactly(false);
+        assertThat(held).isEmpty();
         assertThat(git.status().call().isClean()).isTrue();
     }
 
@@ -176,7 +202,7 @@ class MergeInTreeTest {
         MergeResult m = ProjectRemote.merge(probe(), theirs, false, "Merge", false, files);
 
         assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
-        assertThat(held).containsExactly(false, true, true);
+        assertThat(held).containsExactly(true, true);
         assertThat(files).containsExactly("views/V/view.json");
         undone(ours);
     }
@@ -191,22 +217,18 @@ class MergeInTreeTest {
         MergeResult m = DataDirGitManager.pullMerge(probe(), theirs, "Merge", false, conflicts);
 
         assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
-        assertThat(held).containsExactly(false, true, true);
+        assertThat(held).containsExactly(true, true);
         assertThat(conflicts).containsExactly("views/V/view.json");
         undone(ours);
     }
 
-    /**
-     * Update from (DataDirGitManager.updateFromBranch) hands in the untracked set of the status it
-     * already read: no second status before the merge, and the undo's under the lock.
-     */
+    /** Update from (DataDirGitManager.updateFromBranch) undoes a conflict under the lock. */
     @Test
-    void updateFromUndoesAConflictUnderTheTreeLockWithItsOwnUntrackedSet() throws Exception {
+    void updateFromUndoesAConflictUnderTheTreeLock() throws Exception {
         RevCommit theirs = conflicting();
         Object ours = git.getRepository().resolve("HEAD");
 
-        MergeResult m = DataDirGitManager.updateFromMerge(probe(), theirs, "Merge",
-                git.status().call().getUntracked());
+        MergeResult m = DataDirGitManager.updateFromMerge(probe(), theirs, "Merge");
 
         assertThat(m.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
         assertThat(held).containsExactly(true);

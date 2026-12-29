@@ -2138,12 +2138,15 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     private Object handleAbortMerge(RequestContext req, HttpServletResponse resp) {
         try {
-            DataDirGitManager.abortOpenMerge();
+            PageMerge.Aborted a = DataDirGitManager.abortOpenMerge(actor(req));
             String[] hb = DataDirGitManager.headAndBranch();
             GitEvents.fire(GitEvent.of(GitEvent.PULL).config().user(actor(req))
                     .branch(hb[1]).commit(hb[0]).message("Aborted the merge left open in the gateway repository")
                     .success());
-            return ok();
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("backup", a.backup());
+            return o.toString();
         } catch (Exception e) {
             return error(resp, e);
         }
