@@ -343,12 +343,13 @@ class RevertSafetyTest {
         write(view, "{\"v\":3}");
         commit("three");
 
-        assertThatThrownBy(() -> ProjectScope.revert(savingDuring(() -> save(other, "{\"mine\":1}")), repo,
-                c.getName(), "alice", "")).hasMessageContaining("Nothing was changed");
+        Throwable t = org.assertj.core.api.Assertions.catchThrowable(() -> ProjectScope.revert(
+                savingDuring(() -> save(other, "{\"mine\":1}")), repo, c.getName(), "alice", ""));
 
         assertThat(read(other)).isEqualTo("{\"mine\":1}");
         assertThat(read(view)).isEqualTo("{\"v\":3}");
         assertThat(git.getRepository().readRevertHead()).isNull();
+        assertThat(t).hasMessageContaining("Nothing was changed");
     }
 
     /**
