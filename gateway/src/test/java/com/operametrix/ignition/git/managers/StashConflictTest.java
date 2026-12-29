@@ -159,6 +159,8 @@ class StashConflictTest {
         assertThat(read(X)).isEqualTo("{\"saved\":1}");
         assertThat(git.stashList().call()).hasSize(1);
         assertThat(note).contains("would overwrite 1 uncommitted change(s) (first: " + X + ")")
+                .contains("Stash or discard them first; committing them makes it conflict.")
+                .doesNotContain("Commit, stash or discard")
                 .contains("kept in the repository's stash")
                 .contains("Discard the uncommitted change(s) to the files it names (first: " + X + "), then apply"
                         + " it from the Versioning page's History tab: the stash in the sidebar › Actions › Apply.")

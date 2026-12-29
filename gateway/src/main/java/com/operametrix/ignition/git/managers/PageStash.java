@@ -185,7 +185,7 @@ public final class PageStash {
         }
         if (!busy.isEmpty()) {
             throw new Refusal(name + " would overwrite " + busy.size() + " uncommitted change(s) (first: "
-                    + show.apply(busy.get(0)) + "). Commit, stash or discard them first.");
+                    + show.apply(busy.get(0)) + "). Stash or discard them first; committing them makes it conflict.");
         }
         List<String> written = new ArrayList<>();
         List<String> loose = new ArrayList<>();
