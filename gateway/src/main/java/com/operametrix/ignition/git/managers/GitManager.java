@@ -149,6 +149,36 @@ public class GitManager {
         }
     }
 
+    /**
+     * Merges {@code tip} under {@link #inTree}. On a conflict its files go into {@code conflicts}
+     * (sorted; null to skip) and, unless {@code keepOpen}, the merge is undone
+     * ({@link ProjectScope#abortMerge}) under the same hold, so a list read never sees the conflicted
+     * files of a merge that is then undone. {@code ff} null leaves the repository's own setting.
+     */
+    public static MergeResult mergeInTree(Git git, ObjectId tip, MergeCommand.FastForwardMode ff, String message,
+                                          boolean keepOpen, List<String> conflicts) throws Exception {
+        return inTree(git, () -> {
+            // Read under the hold: a tree step outside it (a branch switch's stash, a reset) could change which
+            // files are untracked before the merge, and the undo would keep a merged file or delete one of theirs.
+            java.util.Set<String> untracked = new java.util.HashSet<>(git.status().call().getUntracked());
+            MergeCommand mc = git.merge().include(tip).setMessage(message);
+            if (ff != null) {
+                mc.setFastForward(ff);
+            }
+            MergeResult m = mc.call();
+            // A merge that failed outright wrote nothing; only a conflict left files to undo.
+            if (m.getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {
+                if (conflicts != null) {
+                    conflicts.addAll(new java.util.TreeSet<>(git.status().call().getConflicting()));
+                }
+                if (!keepOpen) {
+                    ProjectScope.abortMerge(git, tip, untracked);
+                }
+            }
+            return m;
+        });
+    }
+
     /** One lock per Separate repository, so two Designers on one project take turns. */
     private static final java.util.concurrent.ConcurrentHashMap<Path, Object> REPO_LOCKS =
             new java.util.concurrent.ConcurrentHashMap<>();

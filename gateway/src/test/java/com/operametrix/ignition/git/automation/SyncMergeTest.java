@@ -82,4 +82,39 @@ class SyncMergeTest {
         assertThat(o.value().getMergeStatus().isSuccessful()).isTrue();
         assertThat(git.getRepository().resolve("HEAD")).isEqualTo(theirs.getId());
     }
+
+    /**
+     * The undo runs under the merge's tree lock, so a list read cannot list the conflicted files of a
+     * merge that is then undone. {@code abortMerge} reads {@code status()} first, so a Git whose
+     * {@code status()} records whether the lock is held shows where the undo ran.
+     */
+    @Test
+    void aConflictIsUndoneUnderTheTreeLock() throws Exception {
+        git = Git.init().setDirectory(dir.toFile()).call();
+        write("views/V/view.json", "{\"v\":1}");
+        RevCommit base = commit("init");
+        write("views/V/view.json", "{\"v\":2}");
+        RevCommit theirs = commit("theirs");
+        git.reset().setMode(ResetCommand.ResetType.HARD).setRef(base.getName()).call();
+        write("views/V/view.json", "{\"v\":3}");
+        RevCommit ours = commit("ours");
+        Object lock = com.operametrix.ignition.git.managers.GitManager.treeLockFor(dir);
+        java.util.List<Boolean> held = new java.util.ArrayList<>();
+        Git probe = new Git(git.getRepository()) {
+            @Override
+            public org.eclipse.jgit.api.StatusCommand status() {
+                held.add(Thread.holdsLock(lock));
+                return super.status();
+            }
+        };
+
+        MergeResult merge = SyncScheduler.mergeOrUndo(probe, theirs, "Merge");
+
+        assertThat(merge.getMergeStatus()).isEqualTo(MergeResult.MergeStatus.CONFLICTING);
+        // The untracked set before the merge, then the undo's own status: both under the lock.
+        assertThat(held).containsExactly(true, true);
+        assertThat(Files.readString(dir.resolve("views/V/view.json"))).isEqualTo("{\"v\":3}");
+        assertThat(git.getRepository().resolve("HEAD")).isEqualTo(ours.getId());
+        assertThat(git.getRepository().readMergeHeads()).isNull();
+    }
 }

@@ -23,7 +23,6 @@ import org.eclipse.jgit.transport.RemoteRefUpdate;
 
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -193,21 +192,9 @@ public final class ProjectRemote {
                 ProjectScope.restoreReformatted(git, tip);
                 boolean ffOnly = GitPolicyRecord.get().fastForwardOnly();
                 List<String> files = new ArrayList<>();
-                // The conflict list and the undo happen under the same tree lock as the merge, so a list
-                // read never sees the conflicted files of a merge that is then undone.
-                MergeResult merge = GitManager.inTree(git, () -> {
-                    Set<String> untracked = new HashSet<>(git.status().call().getUntracked());
-                    MergeResult m = git.merge().include(tip)
-                            .setFastForward(ffOnly ? MergeCommand.FastForwardMode.FF_ONLY : MergeCommand.FastForwardMode.FF)
-                            .setMessage(PolicyGate.trailer("Merge " + t.remote() + "/" + upstream)).call();
-                    if (m.getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {
-                        files.addAll(git.status().call().getConflicting());
-                        if (!keepConflicts) {
-                            ProjectScope.abortMerge(git, tip, untracked);
-                        }
-                    }
-                    return m;
-                });
+                MergeResult merge = GitManager.mergeInTree(git, tip,
+                        ffOnly ? MergeCommand.FastForwardMode.FF_ONLY : MergeCommand.FastForwardMode.FF,
+                        PolicyGate.trailer("Merge " + t.remote() + "/" + upstream), keepConflicts, files);
                 MergeResult.MergeStatus st = merge.getMergeStatus();
                 if (ffOnly && st == MergeResult.MergeStatus.ABORTED) {
                     throw new Refusal("Not pulled: Pull only fast-forwards (Git policy), and " + branch + " has commits "

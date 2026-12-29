@@ -2170,13 +2170,15 @@ async function sep3() {
     remoteCommit('dev', 'gateway', 'echo remote > config/regtest-c.md && git add -A && git commit -qm "remote c"');
     const u3 = await api('POST', '/config-update-from', { branch: 'main' });
     const clean = cgit('.', 'status --porcelain').trim() === '';
-    const listedC = (await listedFiles('repo=config')).includes('config/regtest-c.md');
+    // The read itself must answer: a failed call lists nothing, and !listedC would pass on it.
+    const listRead = await api('GET', '/uncommitted?repo=config');
+    const listedC = (listRead.json.changes || []).flatMap((c) => c.files).includes('config/regtest-c.md');
     const mid = (await api('GET', '/status')).json.midOperation;
     const refusedUnpushed = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x' });
     const refusedCurrent = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x', force: true });
     return pass(ok(sw) && sw.json.ok && ok(u1) && u1.json.kind === 'merge' && second === mainTip
       && ok(u2) && u2.json.kind === 'up-to-date'
-      && u3.json.kind === 'conflict' && u3.json.files.includes('config/regtest-c.md') && clean && !listedC && !mid && cgit('.', 'rev-parse HEAD') === head
+      && u3.json.kind === 'conflict' && u3.json.files.includes('config/regtest-c.md') && clean && ok(listRead) && !listedC && !mid && cgit('.', 'rev-parse HEAD') === head
       && refusedUnpushed.json.ok === false && refusedUnpushed.json.kind === 'protected' && refusedCurrent.json.kind === 'protected',
     `switch ${sw.text.slice(0, 80)}; merge ${u1.text.slice(0, 120)} p2=${second === mainTip}; again ${u2.text.slice(0, 80)}; conflict ${u3.text.slice(0, 160)} clean=${clean} listed=${listedC} mid=${mid}; delete-current ${refusedUnpushed.text.slice(0, 100)}`);
   });

@@ -186,6 +186,7 @@ public final class SyncScheduler {
      */
     static MergeResult mergeOrUndo(Git git, ObjectId tracked, String message) throws Exception {
         return GitManager.inTree(git, () -> {
+            // Under the hold: read before it, a tree step in between could change what is untracked (INTERNALS).
             Set<String> untracked = new java.util.HashSet<>(git.status().call().getUntracked());
             MergeResult merge = git.merge().include(tracked).setMessage(message).call();
             if (merge.getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {

@@ -12,10 +12,22 @@ import { BASE } from "../config";
 // then attach it on mutations.
 let csrfToken: string | null = null;
 
-async function getCsrfToken(): Promise<string | null> {
+// A /csrf request already out, shared: two refusals together ask for the token once.
+let csrfAsking: Promise<string | null> | null = null;
+
+function getCsrfToken(): Promise<string | null> {
   if (csrfToken) {
-    return csrfToken;
+    return Promise.resolve(csrfToken);
   }
+  if (!csrfAsking) {
+    csrfAsking = askCsrfToken().finally(() => {
+      csrfAsking = null;
+    });
+  }
+  return csrfAsking;
+}
+
+async function askCsrfToken(): Promise<string | null> {
   try {
     const res = await fetch(`${BASE}/csrf`, {
       headers: { Accept: "application/json" },
