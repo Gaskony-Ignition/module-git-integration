@@ -80,7 +80,6 @@ import static com.operametrix.ignition.git.managers.GitManager.getGit;
 import static com.operametrix.ignition.git.managers.GitManager.getGitProjectConfigRecord;
 import static com.operametrix.ignition.git.managers.GitManager.getGitReposUserRecord;
 import static com.operametrix.ignition.git.managers.GitManager.getProjectFolderPath;
-import static com.operametrix.ignition.git.managers.GitManager.getRemoteCredentialsRecord;
 import static com.operametrix.ignition.git.managers.GitManager.layout;
 import static com.operametrix.ignition.git.managers.GitManager.setAuthentication;
 import static com.operametrix.ignition.git.managers.GitManager.setCommitAuthor;
@@ -91,8 +90,7 @@ import static com.operametrix.ignition.git.managers.GitThemeManager.exportTheme;
 // Declares GitScriptInterface directly (not just via AbstractScriptModule): the 8.3
 // RpcDelegate discovers @RpcInterface only on impl.getClass().getInterfaces() and does
 // not walk superclasses, so the interface must be on the concrete class itself.
-public class GatewayScriptModule extends AbstractScriptModule implements GitScriptInterface {
-    private final LoggerEx logger = LoggerEx.newBuilder().build(getClass());
+public class GatewayScriptModule extends UserCredentialScripts implements GitScriptInterface {
     private final GatewayContext context;
 
     GatewayScriptModule(GatewayContext context) {
@@ -123,29 +121,12 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
      * The RPC context of this call, or null when a gateway route called in directly. Only a
      * Designer session may make these calls: a Vision client or Perspective session is refused.
      */
-    private static RpcContext designerRpc() {
+    static RpcContext designerRpc() {
         RpcContext rpc = RpcDelegate.CURRENT_CONTEXT.get();
         if (rpc != null && (rpc.session() == null || !rpc.session().isDesigner())) {
             throw new SecurityException("Git Integration calls are only accepted from a Designer.");
         }
         return rpc;
-    }
-
-    /**
-     * The project a call may act on: a valid name of a project on this gateway and, over RPC, the
-     * project the Designer has open.
-     */
-    private String project(String projectName) {
-        SafePaths.projectName(projectName);
-        RpcContext rpc = designerRpc();
-        if (rpc != null && !projectName.equals(rpc.projectName())) {
-            throw new SecurityException("This Designer has project '" + rpc.projectName() + "' open, not '"
-                    + projectName + "'.");
-        }
-        if (!context.getProjectManager().getNames().contains(projectName)) {
-            throw new IllegalArgumentException("There is no project '" + projectName + "' on this gateway.");
-        }
-        return projectName;
     }
 
     /**
@@ -201,13 +182,40 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
     }
 
     /** Refuses a credential id that is not the caller's own; 0 means none. */
-    private static void requireOwnCredentials(String user, long sshKeyId, long httpsCredentialId) {
+    static void requireOwnCredentials(String user, long sshKeyId, long httpsCredentialId) {
         if (sshKeyId > 0 && GitUserSshKeyRecord.findByIdAndUser(sshKeyId, user) == null) {
             throw new IllegalArgumentException("SSH key " + sshKeyId + " is not one of your credentials.");
         }
         if (httpsCredentialId > 0 && GitUserHttpsCredentialRecord.findByIdAndUser(httpsCredentialId, user) == null) {
             throw new IllegalArgumentException("HTTPS credential " + httpsCredentialId
                     + " is not one of your credentials.");
+        }
+    }
+
+    /**
+     * The project a call may act on: a valid name of a project on this gateway and, over RPC, the
+     * project the Designer has open.
+     */
+    String project(String projectName) {
+        SafePaths.projectName(projectName);
+        RpcContext rpc = designerRpc();
+        if (rpc != null && !projectName.equals(rpc.projectName())) {
+            throw new SecurityException("This Designer has project '" + rpc.projectName() + "' open, not '"
+                    + projectName + "'.");
+        }
+        if (!context.getProjectManager().getNames().contains(projectName)) {
+            throw new IllegalArgumentException("There is no project '" + projectName + "' on this gateway.");
+        }
+        return projectName;
+    }
+
+    /** The remote's URL, so a trigger can derive owner/repo; falls back to its name. */
+    String remoteUrlQuietly(String projectName, String remoteName) {
+        try {
+            String url = GitManager.getRemoteUrl(root(projectName), remoteName);
+            return url == null || url.isBlank() ? remoteName : url;
+        } catch (Exception e) {
+            return remoteName;
         }
     }
 
@@ -286,16 +294,6 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
             return head == null ? "" : head.getName();
         } catch (Exception e) {
             return "";
-        }
-    }
-
-    /** The remote's URL, so a trigger can derive owner/repo; falls back to its name. */
-    private String remoteUrlQuietly(String projectName, String remoteName) {
-        try {
-            String url = GitManager.getRemoteUrl(root(projectName), remoteName);
-            return url == null || url.isBlank() ? remoteName : url;
-        } catch (Exception e) {
-            return remoteName;
         }
     }
 
@@ -1903,229 +1901,5 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
 
     private Path getProjectFolderPath(String projectName) {
         return GitManager.getProjectFolderPath(projectName);
-    }
-
-    // ── User-level SSH key management ─────────────────────────────────
-
-    @Override
-    protected boolean saveUserSshKeyImpl(String ignitionUser, String keyName, String sshKey) {
-        ignitionUser = caller(ignitionUser);
-        try {
-            // Update an existing key with the same name in place, otherwise create a new one.
-            GitUserSshKeyRecord record = GitUserSshKeyRecord.findByUserAndKeyName(ignitionUser, keyName);
-            boolean added = record == null;
-            if (added) {
-                record = new GitUserSshKeyRecord();
-                record.setIgnitionUser(ignitionUser);
-                record.setKeyName(keyName);
-            }
-            record.setSSHKey(sshKey);
-            record.save();
-            if (added) {
-                GitAudit.record(GitAudit.CREDENTIAL_ADDED, ignitionUser, null, null, null,
-                        "SSH key '" + keyName + "'; from the Designer");
-            }
-            return true;
-        } catch (Exception e) {
-            logger.error("Error saving user SSH key", e);
-            return false;
-        }
-    }
-
-    @Override
-    protected boolean deleteUserSshKeyImpl(String ignitionUser, long keyId) {
-        ignitionUser = caller(ignitionUser);
-        try {
-            GitUserSshKeyRecord record = GitUserSshKeyRecord.findByIdAndUser(keyId, ignitionUser);
-            if (record == null) {
-                return false;
-            }
-
-            // Clear FK references in remote credential records pointing to this key
-            List<GitRemoteCredentialsRecord> refs = GitRemoteCredentialsRecord.listBySshKeyId(keyId);
-            for (GitRemoteCredentialsRecord ref : refs) {
-                ref.setSshKeyId(0);
-                ref.save();
-            }
-
-            record.delete();
-            GitAudit.record(GitAudit.CREDENTIAL_REMOVED, ignitionUser, null, null, null,
-                    "SSH key '" + record.getKeyName() + "'; from the Designer");
-            return true;
-        } catch (Exception e) {
-            logger.error("Error deleting user SSH key", e);
-            return false;
-        }
-    }
-
-    @Override
-    protected Dataset listUserSshKeysImpl(String ignitionUser) {
-        ignitionUser = caller(ignitionUser);
-        try {
-            List<GitUserSshKeyRecord> keys = GitUserSshKeyRecord.listByUser(ignitionUser);
-            DatasetBuilder builder = new DatasetBuilder();
-            builder.colNames("id", "keyName");
-            builder.colTypes(Long.class, String.class);
-            for (GitUserSshKeyRecord key : keys) {
-                builder.addRow(key.getId(), key.getKeyName());
-            }
-            return builder.build();
-        } catch (Exception e) {
-            logger.error("Error listing user SSH keys", e);
-            return new BasicDataset();
-        }
-    }
-
-    // ── User-level HTTPS credential management ────────────────────────
-
-    @Override
-    protected boolean saveUserHttpsCredentialImpl(String ignitionUser, String hostPattern,
-                                                   String userName, String password) {
-        ignitionUser = caller(ignitionUser);
-        if (!PolicyGate.isHostPattern(hostPattern)) {
-            throw new IllegalArgumentException("Set the host this credential belongs to, such as github.com:"
-                    + " it is only ever sent there.");
-        }
-        try {
-            // Check if a credential already exists for this user+host
-            GitUserHttpsCredentialRecord existing =
-                    GitUserHttpsCredentialRecord.findByUserAndHostPattern(ignitionUser, hostPattern);
-            if (existing != null) {
-                existing.setUserName(userName);
-                if (password != null && !password.isEmpty()) {
-                    existing.setPassword(password);
-                }
-                existing.save();
-            } else {
-                GitUserHttpsCredentialRecord record = new GitUserHttpsCredentialRecord();
-                record.setIgnitionUser(ignitionUser);
-                record.setHostPattern(hostPattern);
-                record.setUserName(userName);
-                record.setPassword(password);
-                record.save();
-                GitAudit.record(GitAudit.CREDENTIAL_ADDED, ignitionUser, null, null, null,
-                        "HTTPS credential " + userName + "@" + hostPattern + "; from the Designer");
-            }
-            return true;
-        } catch (Exception e) {
-            logger.error("Error saving user HTTPS credential", e);
-            return false;
-        }
-    }
-
-    @Override
-    protected boolean deleteUserHttpsCredentialImpl(String ignitionUser, long credentialId) {
-        ignitionUser = caller(ignitionUser);
-        try {
-            GitUserHttpsCredentialRecord record =
-                    GitUserHttpsCredentialRecord.findByIdAndUser(credentialId, ignitionUser);
-            if (record == null) {
-                return false;
-            }
-
-            // Clear FK references in remote credential records pointing to this credential
-            List<GitRemoteCredentialsRecord> refs =
-                    GitRemoteCredentialsRecord.listByHttpsCredentialId(credentialId);
-            for (GitRemoteCredentialsRecord ref : refs) {
-                ref.setHttpsCredentialId(0);
-                ref.save();
-            }
-
-            record.delete();
-            GitAudit.record(GitAudit.CREDENTIAL_REMOVED, ignitionUser, null, null, null,
-                    "HTTPS credential " + record.getUserName() + "@" + record.getHostPattern() + "; from the Designer");
-            return true;
-        } catch (Exception e) {
-            logger.error("Error deleting user HTTPS credential", e);
-            return false;
-        }
-    }
-
-    @Override
-    protected Dataset listUserHttpsCredentialsImpl(String ignitionUser) {
-        ignitionUser = caller(ignitionUser);
-        try {
-            List<GitUserHttpsCredentialRecord> creds =
-                    GitUserHttpsCredentialRecord.listByUser(ignitionUser);
-            DatasetBuilder builder = new DatasetBuilder();
-            builder.colNames("id", "hostPattern", "userName");
-            builder.colTypes(Long.class, String.class, String.class);
-            for (GitUserHttpsCredentialRecord cred : creds) {
-                builder.addRow(cred.getId(), cred.getHostPattern(), cred.getUserName());
-            }
-            return builder.build();
-        } catch (Exception e) {
-            logger.error("Error listing user HTTPS credentials", e);
-            return new BasicDataset();
-        }
-    }
-
-    // ── Remote credential association ─────────────────────────────────
-
-    @Override
-    protected boolean setRemoteCredentialRefImpl(String projectName, String remoteName,
-                                                  String ignitionUser, long sshKeyId,
-                                                  long httpsCredentialId) {
-        projectName = project(projectName);
-        ignitionUser = caller(ignitionUser);
-        // Only the practice origin goes without; another remote the learner adds takes a credential.
-        if (PracticeProject.is(projectName) && PracticeProject.ownsRemote(GitManager.getDataFolderPath(), projectName,
-                List.of(remoteUrlQuietly(projectName, remoteName)))) {
-            throw new IllegalStateException(projectName + "'s origin is a folder on this gateway; it needs no"
-                    + " credential.");
-        }
-        if (GitManager.combinedFor(projectName)) {
-            throw new IllegalStateException("Project '" + projectName + "' has no credential of its own in"
-                    + " the Combined layout: every project uses the gateway repository's remote and"
-                    + " credential, set in Configure versioning.");
-        }
-        requireOwnCredentials(ignitionUser, sshKeyId, httpsCredentialId);
-        try {
-            GitRemoteCredentialsRecord creds = getRemoteCredentialsRecord(
-                    projectName, ignitionUser, remoteName);
-            if (creds == null) {
-                // Create a minimal record to hold the FK reference
-                GitProjectsConfigRecord projectRecord = getGitProjectConfigRecord(projectName);
-                creds = new GitRemoteCredentialsRecord();
-                creds.setProjectId(projectRecord.getId());
-                creds.setIgnitionUser(ignitionUser);
-                creds.setRemoteName(remoteName);
-            }
-            creds.setSshKeyId(sshKeyId);
-            creds.setHttpsCredentialId(httpsCredentialId);
-            creds.save();
-            return true;
-        } catch (Exception e) {
-            logger.error("Error setting remote credential reference", e);
-            return false;
-        }
-    }
-
-    @Override
-    protected Dataset getRemoteCredentialRefImpl(String projectName, String remoteName,
-                                                 String ignitionUser) {
-        projectName = project(projectName);
-        ignitionUser = caller(ignitionUser);
-        DatasetBuilder builder = new DatasetBuilder();
-        builder.colNames(List.of("sshKeyId", "httpsCredentialId"));
-        builder.colTypes(List.of(Long.class, Long.class));
-        try {
-            if (GitManager.combinedFor(projectName)) {
-                com.operametrix.ignition.git.records.GitConfigRemoteRecord gw =
-                        com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
-                builder.addRow(gw == null ? 0L : gw.getSshKeyId(), gw == null ? 0L : gw.getHttpsCredentialId());
-                return builder.build();
-            }
-            GitRemoteCredentialsRecord creds = getRemoteCredentialsRecord(
-                    projectName, ignitionUser, remoteName);
-            long sshKeyId = creds != null ? creds.getSshKeyId() : 0L;
-            long httpsCredentialId = creds != null ? creds.getHttpsCredentialId() : 0L;
-            builder.addRow(sshKeyId, httpsCredentialId);
-        } catch (Exception e) {
-            logger.error("Error getting remote credential reference", e);
-            builder.addRow(0L, 0L);
-        }
-        Dataset ds = builder.build();
-        return ds != null ? ds : new BasicDataset();
     }
 }
