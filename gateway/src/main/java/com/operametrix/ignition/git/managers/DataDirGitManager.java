@@ -65,7 +65,7 @@ public class DataDirGitManager {
     private static final Object DATA_DIR_LOCK = new Object();
 
     /**
-     * Held for reading by a fetch running outside {@link #DATA_DIR_LOCK} (so a slow remote does not
+     * Held for reading by a fetch or push outside {@link #DATA_DIR_LOCK} (so a slow remote does not
      * hold up auto-commits and Designers), for writing by Delete versioning: the delete waits for
      * fetches in flight and none starts while it runs, so none writes into a removed {@code .git}.
      * Never taken while holding {@link #DATA_DIR_LOCK}.
@@ -821,13 +821,7 @@ public class DataDirGitManager {
             // project file that is not a removal (a Git ignore exclusion's rm --cached) is
             // unstaged rather than committed. Not `commit --only`: that takes each path's
             // working-tree file, which would put an excluded file straight back.
-            for (String path : changed) {
-                if (conflicting.contains(path)) {
-                    continue;
-                }
-                git.add().addFilepattern(path).call();
-                git.add().setUpdate(true).addFilepattern(path).call();
-            }
+            ProjectScope.stage(git, changed.stream().filter(p -> !conflicting.contains(p)).toList());
             Status staged = git.status().call();
             for (Set<String> set : List.of(staged.getAdded(), staged.getChanged())) {
                 for (String path : set) {
@@ -1153,71 +1147,54 @@ public class DataDirGitManager {
     public record Pushed(String from, String to, List<String> tags) {
     }
 
+    /** One push at a time, so an earlier one never moves the tracking ref back; taken before {@link #DATA_DIR_LOCK}. */
+    private static final Object PUSH_LOCK = new Object();
+
+    /**
+     * The network runs outside {@link #DATA_DIR_LOCK}: a slow or unreachable remote (each step waits up
+     * to a minute) must not hold up auto-commits, commits and every Designer in Combined. What is sent
+     * is the commit HEAD was at when the push began; one made meanwhile goes with the next push.
+     */
     private static Pushed doPush(GitConfigRemoteRecord remote) {
-        synchronized (DATA_DIR_LOCK) {
-            try (Git git = GitManager.getGit(dataDir())) {
-                String local = git.getRepository().getBranch();
-                String target = ProjectScope.pushTarget(git.getRepository(), ORIGIN, remote.getBranch());
-                // Never push over a branch laid out another way or with unrelated history.
-                String layout = LayoutCheck.problem(git.getRepository(), fetchTipOrNull(git, remote, target),
-                        git.getRepository().resolve(Constants.HEAD), ORIGIN + "/" + target, GitManager.combined());
-                if (layout != null) {
-                    throw new RuntimeException(layout);
+        synchronized (PUSH_LOCK) {
+            try {
+                String local;
+                String target;
+                ObjectId head;
+                synchronized (DATA_DIR_LOCK) {
+                    try (Git git = GitManager.getGit(dataDir())) {
+                        local = git.getRepository().getBranch();
+                        target = ProjectScope.pushTarget(git.getRepository(), ORIGIN, remote.getBranch());
+                        head = git.getRepository().resolve(Constants.HEAD);
+                    }
+                    // The auto-commit would fold a change into this commit while it is on its way out,
+                    // and the branch would then have parted from the remote's.
+                    lastAutoCommit = null;
                 }
-                LsRemoteCommand ls = git.lsRemote().setRemote(ORIGIN).setTags(true);
-                authOrigin(git, ls, remote);
-                TagPush.Plan tags = TagPush.plan(git.getRepository(), git.getRepository().resolve(Constants.HEAD),
-                        TagPush.remoteTags(ls.call()));
-                if (!tags.conflicts().isEmpty()) {
-                    throw new Refusal(TagPush.refusal(tags.conflicts(), ORIGIN));
-                }
-                List<RefSpec> specs = new ArrayList<>();
-                specs.add(new RefSpec("refs/heads/" + local + ":refs/heads/" + target));
-                specs.addAll(TagPush.specs(tags.send()));
-                PushCommand push = git.push()
-                        .setRemote(ORIGIN)
-                        .setRefSpecs(specs)
-                        .setRefLeaseSpecs(TagPush.leases(tags.send()));
-                authOrigin(git, push, remote);
-                for (PushResult result : push.call()) {
-                    for (RemoteRefUpdate update : result.getRemoteUpdates()) {
-                        RemoteRefUpdate.Status st = update.getStatus();
-                        if (update.getRemoteName().startsWith(Constants.R_TAGS)
-                                && st != RemoteRefUpdate.Status.OK && st != RemoteRefUpdate.Status.UP_TO_DATE) {
-                            throw new Refusal(TagPush.refusal(
-                                    List.of(Repository.shortenRefName(update.getRemoteName())), ORIGIN));
+                List<String> tags = outsideLock(git -> send(git, remote, head, target));
+                BranchProtection.pushed(target);
+                synchronized (DATA_DIR_LOCK) {
+                    // Delete versioning may have run since, and a write now would make a .git again.
+                    requireInitialised();
+                    try (Git git = GitManager.getGit(dataDir())) {
+                        // Advance the local remote-tracking ref so the history can mark which commits are
+                        // on the remote (our refspec doesn't update it automatically).
+                        Repository repo = git.getRepository();
+                        if (head != null) {
+                            RefUpdate ru = repo.updateRef(trackingRef(target));
+                            ru.setNewObjectId(head);
+                            ru.setForceUpdate(true);
+                            ru.update();
                         }
-                        if (st != RemoteRefUpdate.Status.OK
-                                && st != RemoteRefUpdate.Status.UP_TO_DATE) {
-                            BranchProtection.pushRefused(target, update.getMessage() + " " + result.getMessages());
-                            if (st == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
-                                throw new RuntimeException("Push rejected: the remote branch '"
-                                        + target + "' has commits this gateway doesn't "
-                                        + "have (non-fast-forward). Reconcile them before pushing — "
-                                        + "bring the remote's commits into this gateway, or reset the "
-                                        + "remote branch if its history isn't needed (e.g. it was "
-                                        + "seeded with a README).");
-                            }
-                            throw new RuntimeException("Push rejected: " + st
-                                    + (update.getMessage() != null ? " — " + update.getMessage() : ""));
+                        // setUpstream is the checked-out branch's: not another one's, switched to meanwhile.
+                        if (local.equals(repo.getBranch())) {
+                            ProjectScope.setUpstream(repo, ORIGIN, target);
                         }
                     }
                 }
-                BranchProtection.pushed(target);
-                // Advance the local remote-tracking ref so the history can mark which commits are
-                // on the remote (our refspec doesn't update it automatically).
-                Repository repo = git.getRepository();
-                ObjectId head = repo.resolve("HEAD");
-                if (head != null) {
-                    RefUpdate ru = repo.updateRef(trackingRef(target));
-                    ru.setNewObjectId(head);
-                    ru.setForceUpdate(true);
-                    ru.update();
-                }
-                ProjectScope.setUpstream(repo, ORIGIN, target);
                 lastPushTime = System.currentTimeMillis();
                 lastPushError = null;
-                return new Pushed(local, target, tags.send());
+                return new Pushed(local, target, tags);
             } catch (PolicyGate.Refused | Refusal e) {
                 lastPushTime = System.currentTimeMillis();
                 lastPushError = e.getMessage();
@@ -1230,6 +1207,57 @@ public class DataDirGitManager {
                 throw new RuntimeException(friendly, e);
             }
         }
+    }
+
+    /** The push itself: {@code head} to {@code target} with its tags, once checked against the remote. */
+    private static List<String> send(Git git, GitConfigRemoteRecord remote, ObjectId head, String target)
+            throws Exception {
+        // Never push over a branch laid out another way or with unrelated history.
+        String layout = LayoutCheck.problem(git.getRepository(), fetchTipOrNull(git, remote, target),
+                head, ORIGIN + "/" + target, GitManager.combined());
+        if (layout != null) {
+            throw new RuntimeException(layout);
+        }
+        LsRemoteCommand ls = git.lsRemote().setRemote(ORIGIN).setTags(true);
+        authOrigin(git, ls, remote);
+        TagPush.Plan tags = TagPush.plan(git.getRepository(), head,
+                TagPush.remoteTags(ls.call()));
+        if (!tags.conflicts().isEmpty()) {
+            throw new Refusal(TagPush.refusal(tags.conflicts(), ORIGIN));
+        }
+        List<RefSpec> specs = new ArrayList<>();
+        specs.add(new RefSpec(head.name() + ":refs/heads/" + target));
+        specs.addAll(TagPush.specs(tags.send()));
+        PushCommand push = git.push()
+                .setRemote(ORIGIN)
+                .setRefSpecs(specs)
+                .setRefLeaseSpecs(TagPush.leases(tags.send()));
+        authOrigin(git, push, remote);
+        for (PushResult result : push.call()) {
+            for (RemoteRefUpdate update : result.getRemoteUpdates()) {
+                RemoteRefUpdate.Status st = update.getStatus();
+                if (update.getRemoteName().startsWith(Constants.R_TAGS)
+                        && st != RemoteRefUpdate.Status.OK && st != RemoteRefUpdate.Status.UP_TO_DATE) {
+                    throw new Refusal(TagPush.refusal(
+                            List.of(Repository.shortenRefName(update.getRemoteName())), ORIGIN));
+                }
+                if (st != RemoteRefUpdate.Status.OK
+                        && st != RemoteRefUpdate.Status.UP_TO_DATE) {
+                    BranchProtection.pushRefused(target, update.getMessage() + " " + result.getMessages());
+                    if (st == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
+                        throw new RuntimeException("Push rejected: the remote branch '"
+                                + target + "' has commits this gateway doesn't "
+                                + "have (non-fast-forward). Reconcile them before pushing — "
+                                + "bring the remote's commits into this gateway, or reset the "
+                                + "remote branch if its history isn't needed (e.g. it was "
+                                + "seeded with a README).");
+                    }
+                    throw new RuntimeException("Push rejected: " + st
+                            + (update.getMessage() != null ? " — " + update.getMessage() : ""));
+                }
+            }
+        }
+        return tags.send();
     }
 
     /** Map a raw push failure (transport/auth/JGit) to a concise, user-facing message. */

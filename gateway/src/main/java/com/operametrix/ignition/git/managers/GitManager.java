@@ -20,6 +20,8 @@ import com.inductiveautomation.ignition.common.util.DatasetBuilder;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 import org.apache.commons.io.FileUtils;
 import org.eclipse.jgit.api.*;
+import org.eclipse.jgit.dircache.DirCache;
+import org.eclipse.jgit.dircache.DirCacheEntry;
 import org.eclipse.jgit.lib.*;
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
 import org.eclipse.jgit.revwalk.RevCommit;
@@ -1527,24 +1529,88 @@ public class GitManager {
     }
 
     /**
-     * Resolve a single conflicting file by accepting "ours" or "theirs" stage.
-     * After checkout, marks the file as resolved by adding it to the index.
+     * Every file the open merge conflicted in, resolved since or not: the files in conflict now and
+     * those git listed in MERGE_MSG when the merge stopped. Empty when nothing is in conflict and no
+     * merge is open.
+     */
+    public static Set<String> mergeConflicts(Path projectFolderPath) {
+        try (Git git = getGit(projectFolderPath)) {
+            return mergeConflicts(git);
+        } catch (Exception e) {
+            logger.error("Error listing the merge's conflicts", e);
+            return new java.util.TreeSet<>();
+        }
+    }
+
+    private static Set<String> mergeConflicts(Git git) throws Exception {
+        Set<String> out = new java.util.TreeSet<>(git.status().call().getConflicting());
+        Repository r = git.getRepository();
+        String msg = r.resolve("MERGE_HEAD") == null ? null : r.readMergeCommitMsg();
+        if (msg != null) {
+            boolean listed = false;
+            for (String line : msg.split("\n")) {
+                if (line.matches("#? ?Conflicts:")) {
+                    listed = true;
+                } else if (listed && line.matches("#?\t.+")) {
+                    out.add(line.substring(line.indexOf('\t') + 1));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Resolve a single conflicting file by accepting "ours" or "theirs", and stage it. A side that
+     * deleted the file leaves no file. The other side can be taken afterwards, until the merge is
+     * finished: the first take cleared the index's stages, so that one is read from HEAD (ours) or
+     * MERGE_HEAD (theirs). A file the merge did not conflict in is refused.
      *
      * @param stage "OURS" or "THEIRS"
      */
     public static boolean resolveConflict(Path projectFolderPath, String filePath, String stage) {
         SafePaths.repoPath(filePath);
+        boolean ours = "OURS".equals(stage);
         try (Git git = getGit(projectFolderPath)) {
-            CheckoutCommand.Stage checkoutStage = "OURS".equals(stage)
-                    ? CheckoutCommand.Stage.OURS
-                    : CheckoutCommand.Stage.THEIRS;
-            git.checkout().setStage(checkoutStage).addPath(filePath).call();
-            git.add().addFilepattern(filePath).call();
+            Repository r = git.getRepository();
+            boolean onSide;
+            CheckoutCommand take = git.checkout().addPath(filePath);
+            if (git.status().call().getConflicting().contains(filePath)) {
+                onSide = hasStage(r, filePath, ours ? DirCacheEntry.STAGE_2 : DirCacheEntry.STAGE_3);
+                take.setStage(ours ? CheckoutCommand.Stage.OURS : CheckoutCommand.Stage.THEIRS);
+            } else if (mergeConflicts(git).contains(filePath)) {
+                ObjectId side = r.resolve(ours ? "HEAD" : "MERGE_HEAD");
+                try (RevWalk walk = new RevWalk(r);
+                     TreeWalk at = TreeWalk.forPath(r, filePath, walk.parseCommit(side).getTree())) {
+                    onSide = at != null;
+                }
+                take.setStartPoint(side.name());
+            } else {
+                throw new Refusal("'" + filePath + "' is not in conflict.");
+            }
+            if (onSide) {
+                take.call();
+                git.add().addFilepattern(filePath).call();
+            } else {
+                git.rm().addFilepattern(filePath).call();
+                java.nio.file.Files.deleteIfExists(SafePaths.resolve(r.getWorkTree().toPath(), filePath));
+            }
             return true;
+        } catch (Refusal e) {
+            throw e;
         } catch (Exception e) {
             logger.error("Error resolving conflict for " + filePath, e);
             throw new RuntimeException("Failed to resolve conflict: " + e.getMessage());
         }
+    }
+
+    private static boolean hasStage(Repository r, String path, int stage) throws IOException {
+        DirCache index = r.readDirCache();
+        for (int i = 0; i < index.getEntryCount(); i++) {
+            if (index.getEntry(i).getStage() == stage && index.getEntry(i).getPathString().equals(path)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

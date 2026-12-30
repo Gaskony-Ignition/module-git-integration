@@ -220,54 +220,11 @@ module.exports = (h) => {
   }
 
   // ── the Designer session ───────────────────────────────────────────────────────────────────
-  const gwPort = new URL(GW).port;
+  // The gateway's address as the container reaches it, and any ssh forward that takes (designer-reach.js).
+  const { designerUrl, cancelForwards } = require('./designer-reach.js')({ E, GW, C, DENV });
   let gwForDesigner;
   let user = 'admin';
   let mainTitle;
-  function containerGateway() {
-    const j = JSON.parse(dk(['inspect', C, '--format', '{{json .NetworkSettings.Networks}}']));
-    return Object.values(j)[0].Gateway;
-  }
-  function reachable(url) {
-    return spawnSync('docker', ['exec', C, 'curl', '-s', '-m6', url + '/StatusPing'], { encoding: 'utf8', env: DENV }).stdout.includes('RUNNING');
-  }
-  const forwards = [];
-  function cancelForwards() {
-    while (forwards.length) spawnSync('ssh', forwards.pop(), { encoding: 'utf8', env: DENV });
-  }
-  // An interrupted run (Ctrl-C, run.sh's trap, a kill) ends the forward too; 'exit' covers a crash.
-  let onExit = false;
-  function cancelOnExit() {
-    if (onExit) return;
-    onExit = true;
-    process.once('exit', cancelForwards);
-    for (const [sig, n] of [['SIGINT', 2], ['SIGTERM', 15], ['SIGHUP', 1]]) {
-      process.once(sig, () => { cancelForwards(); process.exit(128 + n); });
-    }
-  }
-  function designerUrl() {
-    // A win rig slot is on SERVER-PC's own address, which the Designer container reaches as this machine does.
-    if (!/^(127\.|localhost)/.test(new URL(GW).hostname) && reachable(GW)) return GW;
-    const host = E.DESIGNER_FORWARD_SSH ? 'host.docker.internal' : containerGateway();
-    const url = `http://${host}:${gwPort}`;
-    if (!E.LOCAL && !reachable(url)) {
-      // A rig slot is forwarded to this machine's loopback only; add a forward on the container's
-      // bridge through the same ssh master `rig up` opened. A container on another engine cannot
-      // reach this machine (Docker Desktop's VM has no route to it), so the forward goes the other
-      // way, onto that host's loopback, which its containers reach as host.docker.internal; it
-      // rides the ssh master DESIGNER_DOCKER_HOST's commands already opened.
-      const fwd = E.DESIGNER_FORWARD_SSH
-        ? ['-O', 'forward', '-R', `${gwPort}:127.0.0.1:${gwPort}`, E.DESIGNER_FORWARD_SSH]
-        : ['-S', path.join(process.env.HOME, '.cache/rig', `${E.RIG_NAME}.sock`), '-O', 'forward',
-          '-L', `${host}:${gwPort}:127.0.0.1:${gwPort}`, 'rig'];
-      const r = spawnSync('ssh', fwd, { encoding: 'utf8', env: DENV });
-      // Cancelled when the phase ends, pass, fail or interrupted (cancelForwards): a -R forward
-      // otherwise stays on the host's loopback for as long as the ssh master lives.
-      if (r.status === 0) { forwards.push(fwd.map((a) => (a === 'forward' ? 'cancel' : a))); cancelOnExit(); }
-    }
-    if (!reachable(url)) throw new Error(`the Designer container cannot reach ${url}`);
-    return url;
-  }
   function buildProbe() {
     const out = path.join(E.STATE_DIR, 'dprobe');
     const jar = path.join(out, 'dprobe.jar');

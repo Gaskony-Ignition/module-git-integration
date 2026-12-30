@@ -259,4 +259,41 @@ class ProjectScopeTest {
         git.checkout().setName(home).call();
         assertThat(ProjectScope.pushTarget(r, "origin", "main")).isEqualTo("main");
     }
+
+    private interface Commit {
+        RevCommit of(List<String> resources) throws Exception;
+    }
+
+    /** How often the index is written to commit {@code n} new resource folders under {@code root}. */
+    private int indexWrites(int n, String root, Commit commit) throws Exception {
+        List<String> resources = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            String r = "n" + n + "/r" + i;
+            write(data, root + r + "/resource.json", "{}");
+            write(data, root + r + "/code.py", "x = " + i);
+            resources.add(r);
+        }
+        int[] writes = {0};
+        var on = git.getRepository().getListenerList().addIndexChangedListener(e -> writes[0]++);
+        try {
+            assertThat(filesIn(commit.of(resources))).hasSize(2 * n);
+        } finally {
+            on.remove();
+        }
+        return writes[0];
+    }
+
+    /** Each write is of the whole index: one per resource made a commit of a few hundred take seconds. */
+    @Test
+    void aCommitOfManyResourcesWritesTheIndexAsOftenAsACommitOfTwo() throws Exception {
+        Commit designer = r -> ProjectScope.commit(git, a, r, "designer", false, "t", "");
+        Commit page = r -> PageCommit.commit(git, a, r, "page", false, "t", "");
+        Commit auto = r -> DataDirGitManager.commitConfig(git, r.stream().map(x -> "config/" + x).toList(), "auto", "t", true);
+
+        assertThat(indexWrites(40, "projects/A/d", r -> designer.of(r.stream().map(x -> "d" + x).toList())))
+                .isEqualTo(indexWrites(2, "projects/A/d", r -> designer.of(r.stream().map(x -> "d" + x).toList())));
+        assertThat(indexWrites(40, "projects/A/p", r -> page.of(r.stream().map(x -> "p" + x).toList())))
+                .isEqualTo(indexWrites(2, "projects/A/p", r -> page.of(r.stream().map(x -> "p" + x).toList())));
+        assertThat(indexWrites(40, "config/", auto)).isEqualTo(indexWrites(2, "config/", auto));
+    }
 }

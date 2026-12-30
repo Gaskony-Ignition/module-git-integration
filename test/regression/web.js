@@ -3249,6 +3249,48 @@ with zipfile.ZipFile(out, 'w') as z:
       `said "${(said || '').replace(/\n/g, ' ')}" state ${JSON.stringify(stateFit)} listed=${listed} open=${open} rows ${rows}; once=${once} sides ${JSON.stringify(sides).slice(0, 300)}; fit ${JSON.stringify(fit)} edit ${JSON.stringify(editFit)} markers=${markers}; took ${viewTook} ${codeTook} ${mfTook}; merge ${m} ${JSON.stringify(done)} panel gone=${panelGone}; last action ${JSON.stringify(cmds)} want ${JSON.stringify(want)} ${await toastText()}`);
     });
 
+    // The Designer's dialog keeps a resolved file's row, so there the other side can be taken after the
+    // first (suite.js, by its call). The page drops the resource once its list is read again: until
+    // then the other button is still there, and what it says must be what happened.
+    await check('History › Conflicts (project) › Take ours then Take theirs on the same resource before the list is read again, and the reverse: the second is refused and says so, the file and the index keep the first, and the resource then leaves the list', async () => {
+      const T = `${RUN}t`;
+      const view0 = cgit(RA, `show HEAD:${VIEW}`);
+      const code0 = cgit(RA, `show HEAD:${CODE}`) + '\n';
+      const tip = remoteFiles('dev', 'example-a', { [VIEW]: viewText(view0, `theirs ${T}`), [CODE]: code0 + `# theirs ${T}\n` }, `web theirs ${T}`);
+      const ours = commitFiles(RA, { [VIEW]: viewText(view0, `ours ${T}`), [CODE]: code0 + `# ours ${T}\n` }, `web ours ${T}`);
+      const LIST = /\/data\/git-config\/conflicts\?/;
+      const index = (f) => cgit(RA, `ls-files -s -- ${f}`).split('\n').map((l) => l.split(/\s+/).slice(1, 3).join(':')).join(',');
+      const o = {};
+      try {
+        await api('POST', '/project-fetch', { project: PA });
+        await graph(PA, ours);
+        o.listed = (await pullToResolve(button('Pull', toolbar()))).listed;
+        for (const [group, f, first, then, side] of [[UG, CODE, 'Take ours', 'Take theirs', ours], [VG, VIEW, 'Take theirs', 'Take ours', tip]]) {
+          const r = o[f === CODE ? 'code' : 'view'] = {};
+          await openConflict(group);
+          // The list's reads wait here, as on a slow gateway, until the second button has been pressed.
+          let release;
+          const go = new Promise((done) => { release = done; });
+          await pg.route(LIST, async (route) => { await go; await route.continue().catch(() => {}); });
+          const posted = () => pg.waitForResponse((x) => x.url().includes('/data/git-config/resolve-conflict'), { timeout: 30000 }).then((x) => x.status());
+          try {
+            const one = posted(); await button(first, cview()).click(); r.first = await one;
+            const two = posted(); await button(then, cview()).click(); r.second = await two;
+            r.said = await pg.getByText('is not in conflict (it may have been resolved already)').first().waitFor({ timeout: 15000 }).then(() => true, () => false);
+          } finally { release(); await pg.unroute(LIST); }
+          r.disk = catIn(`${RA}/${f}`).trim() === cgit(RA, `show ${side}:${f}`).trim();
+          r.index = index(f) === `${cgit(RA, `rev-parse ${side}:${f}`)}:0`;
+          r.left = !!(await until(async () => (await conflictRow(group).count()) === 0, 30000, 500));
+        }
+      } finally {
+        // Ends the merge (git merge --abort can refuse here) and levels with the remote again.
+        cgit(RA, 'reset -q --hard origin/main');
+        await plat('POST', '/scan/projects');
+      }
+      return pass(o.listed && ['code', 'view'].every((k) => o[k].first === 200 && o[k].second === 409 && o[k].said && o[k].disk && o[k].index && o[k].left),
+        `${JSON.stringify(o)} ${await toastText()}`);
+    });
+
     await check('History › Conflicts (project) › Finish merge is off with Commits off and Abort merge… with Reset and undo off, each saying why; Abort merge… › Cancel leaves it open; Abort merge puts HEAD and the files back and keeps the merge in a backup', async () => {
       const T = `${RUN}a`;
       const code0 = cgit(RA, `show HEAD:${CODE}`) + '\n';

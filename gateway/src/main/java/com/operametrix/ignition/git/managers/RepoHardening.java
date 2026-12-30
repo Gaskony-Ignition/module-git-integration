@@ -265,6 +265,7 @@ public final class RepoHardening {
             return;
         }
         Path gitignore = DataDirGitManager.dataDir().resolve(".gitignore");
+        boolean changed;
         synchronized (DataDirGitManager.lock()) {
             String before = Files.exists(gitignore) ? Files.readString(gitignore, StandardCharsets.UTF_8) : "";
             String after = IgnoreRules.withDenyBlock(before);
@@ -284,9 +285,7 @@ public final class RepoHardening {
                         + " Earlier commits still hold them; rotate those keys if the repository left this"
                         + " gateway.", untracked.size(), String.join(", ", untracked));
             }
-            if (!after.equals(before) || !untracked.isEmpty()) {
-                DataDirGitManager.commitAllIfDirty("Never version keys, certificates or local config");
-            }
+            changed = !after.equals(before) || !untracked.isEmpty();
             if (untracked.stream().anyMatch(p -> p.endsWith("/users.json") && p.contains("/user-source/"))) {
                 String msg = "Stopped versioning internal users' password hashes; older commits still contain"
                         + " them — rotate those passwords if the repository was shared.";
@@ -294,6 +293,11 @@ public final class RepoHardening {
                 com.operametrix.ignition.git.automation.GitEvents.fire(
                         com.operametrix.ignition.git.automation.GitEvent.of("ignore").config().warning(msg));
             }
+        }
+        // After the lock: it asks the host whether the branch is protected, which a start has never
+        // done yet, and under the lock that counts as protected, so nothing was committed here.
+        if (changed) {
+            DataDirGitManager.commitAllIfDirty("Never version keys, certificates or local config");
         }
     }
 

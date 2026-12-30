@@ -64,6 +64,26 @@ public final class ProjectScope {
     }
 
     /**
+     * Stages {@code paths}, files and folders: what is on disk, then what was deleted. Every path in one
+     * pass: each {@code git add} rewrites the whole index, so one per path took seconds for a few hundred
+     * resources and four times as long for twice as many.
+     */
+    public static void stage(Git git, java.util.Collection<String> paths)
+            throws org.eclipse.jgit.api.errors.GitAPIException {
+        if (paths.isEmpty()) {
+            return;
+        }
+        org.eclipse.jgit.api.AddCommand there = git.add();
+        org.eclipse.jgit.api.AddCommand gone = git.add().setUpdate(true);
+        for (String p : paths) {
+            there.addFilepattern(p);
+            gone.addFilepattern(p);
+        }
+        there.call();
+        gone.call();
+    }
+
+    /**
      * Stage and commit the given project-relative paths. In Combined the commit holds only those
      * paths ({@code git commit --only}), whatever else is staged; an amend that would rewrite a
      * commit touching anything outside the project is refused.
@@ -77,10 +97,9 @@ public final class ProjectScope {
             if (!repo.contains(p)) {
                 throw new IllegalArgumentException("'" + change + "' is outside this project.");
             }
-            git.add().addFilepattern(p).call();
-            git.add().setUpdate(true).addFilepattern(p).call();
             paths.add(p);
         }
+        stage(git, paths);
         CommitCommand commit = git.commit().setMessage(PolicyGate.trailer(message));
         if (amend) {
             commit.setAmend(true);

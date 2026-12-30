@@ -35,7 +35,8 @@ public final class BranchProtection {
     private record Seen(long at, boolean value) {}
 
     private static final Map<String, Seen> hostSays = new ConcurrentHashMap<>();
-    private static final Map<String, Boolean> asking = new ConcurrentHashMap<>();
+    /** The ask under way for a branch: a second caller that may wait, waits for the same answer. */
+    private static final Map<String, java.util.concurrent.Future<?>> asking = new ConcurrentHashMap<>();
     private static final ExecutorService pool = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "git-branch-protection");
         t.setDaemon(true);
@@ -120,10 +121,7 @@ public final class BranchProtection {
 
 
     private static void ask(String branch, boolean wait) {
-        if (asking.putIfAbsent(branch, true) != null) {
-            return;
-        }
-        java.util.concurrent.Future<?> f = pool.submit(() -> {
+        java.util.concurrent.Future<?> f = asking.computeIfAbsent(branch, b -> pool.submit(() -> {
             boolean answered = false;
             try {
                 GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
@@ -146,9 +144,10 @@ public final class BranchProtection {
                 if (!answered) {
                     hostSays.putIfAbsent(branch, new Seen(System.currentTimeMillis(), false));
                 }
+                // Waits for computeIfAbsent to have put this ask in, should it end that soon.
                 asking.remove(branch);
             }
-        });
+        }));
         if (wait) {
             try {
                 f.get(FIRST_ASK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);

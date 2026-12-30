@@ -161,20 +161,49 @@ public final class ProjectRemote {
                 message, keepConflicts, files);
     }
 
+    /** The outcome of {@link #pullUnderLock}; {@code merge} is null only for a pull that rebased. */
+    public record DesignerPull(boolean ok, org.eclipse.jgit.api.MergeResult merge) {
+    }
+
     /**
-     * The Designer's Separate pull under the project's writers' {@code lock}: HEAD's bytes back for
-     * the reformatted files the pull would change ({@link ProjectScope#restoreReformatted}), then
-     * {@code pull}. Its own method so a test can hand it a {@code Git} that records where status runs.
+     * The Designer's Separate pull under the project's writers' {@code lock}, once {@code remote} has
+     * been fetched: HEAD's bytes back for the reformatted files the pull would change
+     * ({@link ProjectScope#restoreReformatted}), then the merge {@code git pull} makes of what was
+     * fetched, with its message and its {@code pull.ff} setting. It does not go to the network, so a
+     * slow remote does not hold up the project's commits; only a branch set to rebase, or one JGit has
+     * to refuse, goes to {@code pull} itself, which fetches again. Its own method so a test can hand it
+     * a {@code Git} that records where status runs.
      */
-    public static org.eclipse.jgit.api.PullResult pullUnderLock(Git git, org.eclipse.jgit.api.PullCommand pull,
-                                                                 Object lock) throws Exception {
+    public static DesignerPull pullUnderLock(Git git, String remote, org.eclipse.jgit.api.PullCommand pull,
+                                             Object lock) throws Exception {
         synchronized (lock) {
-            BranchTrackingStatus tracking = BranchTrackingStatus.of(git.getRepository(),
-                    git.getRepository().getBranch());
+            Repository r = git.getRepository();
+            String branch = r.getBranch();
+            BranchTrackingStatus tracking = BranchTrackingStatus.of(r, branch);
             if (tracking != null) {
-                ProjectScope.restoreReformatted(git, git.getRepository().resolve(tracking.getRemoteTrackingBranch()));
+                ProjectScope.restoreReformatted(git, r.resolve(tracking.getRemoteTrackingBranch()));
             }
-            return pull.call();
+            org.eclipse.jgit.lib.StoredConfig config = r.getConfig();
+            String merge = config.getString("branch", branch, "merge");
+            String theirs = Repository.shortenRefName(merge == null ? branch : merge);
+            String url = config.getString("remote", remote, "url");
+            ObjectId tip = r.resolve(Constants.R_REMOTES + remote + "/" + theirs);
+            boolean rebase = new org.eclipse.jgit.lib.BranchConfig(config, branch).getRebaseMode()
+                    != org.eclipse.jgit.lib.BranchConfig.BranchRebaseMode.NONE;
+            if (tip == null || url == null || rebase
+                    || r.getRepositoryState() != org.eclipse.jgit.lib.RepositoryState.SAFE) {
+                org.eclipse.jgit.api.PullResult p = pull.call();
+                return new DesignerPull(p.isSuccessful(), p.getMergeResult());
+            }
+            org.eclipse.jgit.api.MergeCommand m = git.merge()
+                    .include("branch '" + theirs + "' of " + url, tip);
+            MergeCommand.FastForwardMode.Merge ff = config.getEnum(MergeCommand.FastForwardMode.Merge.values(),
+                    "pull", null, "ff", null);
+            if (ff != null) {
+                m.setFastForward(MergeCommand.FastForwardMode.valueOf(ff));
+            }
+            org.eclipse.jgit.api.MergeResult result = m.call();
+            return new DesignerPull(result.getMergeStatus().isSuccessful(), result);
         }
     }
 

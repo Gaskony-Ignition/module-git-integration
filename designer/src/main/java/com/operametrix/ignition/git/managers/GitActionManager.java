@@ -831,6 +831,16 @@ public class GitActionManager {
         }
     }
 
+    /**
+     * Take ours or Take theirs for every file the dialog lists, the ones already resolved the other
+     * way too: the dialog then shows that side on every row.
+     */
+    static void takeForAll(String projectName, List<String> files, String stage) {
+        for (String filePath : files) {
+            rpc.resolveConflict(projectName, filePath, stage);
+        }
+    }
+
     public static void showMergeConflictPopup(String projectName, String userName,
                                                 List<String> conflictingFiles) {
         new MergeConflictPopup(conflictingFiles, context.getFrame()) {
@@ -854,10 +864,7 @@ public class GitActionManager {
             public void onResolveAllConflicts(String stage) {
                 new Thread(() -> {
                     try {
-                        List<String> remaining = rpc.getConflictingFiles(projectName);
-                        for (String filePath : remaining) {
-                            rpc.resolveConflict(projectName, filePath, stage);
-                        }
+                        takeForAll(projectName, conflictingFiles, stage);
                         SwingUtilities.invokeLater(() -> markAllResolved(stage));
                     } catch (Exception e) {
                         logger.error("Error resolving all conflicts", e);

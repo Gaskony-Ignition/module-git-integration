@@ -381,4 +381,15 @@ class GitActionManagerTest {
             f.set(null, null);
         }
     }
+
+    @Test
+    void takeForAllTakesThatSideForFilesAlreadyResolvedToo() {
+        // The gateway's list of what is still in conflict no longer names views/A, taken as ours before.
+        doReturn(List.of("views/B")).when(fx.rpc).getConflictingFiles(PROJECT);
+
+        GitActionManager.takeForAll(PROJECT, List.of("views/A", "views/B"), "THEIRS");
+
+        verify(fx.rpc).resolveConflict(PROJECT, "views/A", "THEIRS");
+        verify(fx.rpc).resolveConflict(PROJECT, "views/B", "THEIRS");
+    }
 }

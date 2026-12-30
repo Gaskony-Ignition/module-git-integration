@@ -3,6 +3,30 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [Unreleased]
+
+### Fixed
+- Designer, Merge Conflicts: Take theirs after Take ours on the same file (or the reverse) left the
+  first side in the file and in the merge while the dialog showed the second. The side taken last is
+  now the one kept, until Finish merge. Take ours on a file this gateway had deleted kept the incoming
+  file; it now leaves it deleted. Take ours for all and Take theirs for all take every listed file, not
+  only those still unresolved, as the dialog shows. A file the merge did not conflict in is refused.
+- Push (gateway repository) no longer holds the repository lock while it waits on the remote: with a
+  slow or unreachable remote every commit, auto-commit and Designer in Combined waited with it, up to a
+  minute for each step. A commit made meanwhile goes with the next push.
+- The Designer's Pull on a project of its own repository holds the project's lock for the merge only, not
+  for a second fetch, so a slow remote does not hold up that project's commits.
+- A commit of many resources stages them in one pass over the index instead of two per resource (the
+  Commit panel in the Designer and on the page, and the auto-commit in Combined): 500 resources took
+  about 4 s, and each doubling four times as long.
+- A Pull or a branch switch started while the gateway was already asking the host whether the branch is
+  protected did not wait for the answer and took the branch as protected: the Pull was refused as "only
+  fast-forwards", the switch left the config change pending. It now waits for that same answer.
+- At start-up, taking tracked keys and certificates out of the repository is committed at once with its
+  own message; it was left to the auto-commit's next sweep.
+- Tests: the `designer` phase says when the Designer container does not exist or is not running, and
+  prints ssh's error when the forward fails.
+
 ## [4.12.0] - 2026-12-24
 
 ### Changed
