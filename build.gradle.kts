@@ -6,7 +6,7 @@ plugins {
 }
 
 // SDK jars to compile against (latest stable 8.3.x on IA Nexus).
-val sdk_version = "8.3.6"
+val sdk_version = "8.3.11"
 extra["sdk_version"] = sdk_version
 
 // Minimum gateway the module installs on. Decoupled from sdk_version: the migration

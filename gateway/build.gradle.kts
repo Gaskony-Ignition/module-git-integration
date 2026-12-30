@@ -22,9 +22,9 @@ dependencies {
     modlImplementation("org.eclipse.jgit:org.eclipse.jgit.ssh.apache:7.8.1.202611041320-r")
     // JGit's transitive pins lag their own releases; these lift them to the latest stable.
     // sshd brings jcl-over-slf4j 1.7.x, built for the slf4j 1.x API; aligned with slf4j-api 2.x.
-    modlImplementation("org.apache.sshd:sshd-osgi:2.20.1")
+    modlImplementation("org.apache.sshd:sshd-osgi:2.21.0")
     // As JGit declares it: sshd-osgi already holds sshd-core and sshd-common.
-    modlImplementation("org.apache.sshd:sshd-sftp:2.20.1") {
+    modlImplementation("org.apache.sshd:sshd-sftp:2.21.0") {
         exclude(group = "org.apache.sshd", module = "sshd-core")
         exclude(group = "org.apache.sshd", module = "sshd-common")
     }
@@ -37,10 +37,10 @@ dependencies {
 
     // Tests run outside a Gateway: JGit only, for the pure branch logic.
     testImplementation("org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r")
-    testImplementation("org.junit.jupiter:junit-jupiter-api:5.14.4")
+    testImplementation("org.junit.jupiter:junit-jupiter-api:6.1.3")
     testImplementation("org.assertj:assertj-core:3.27.7")
-    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.14.4")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.4")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:6.1.3")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
     testRuntimeOnly("org.slf4j:slf4j-simple:2.0.20")
     // IgnitionReformat parses JSON with the platform's shaded Gson; ModeStoreSingletonTest builds
     // real resources and codecs against a stand-in ConfigurationManager.
@@ -71,10 +71,10 @@ val test2027Set = sourceSets.create("test2027") {
 dependencies {
     "test2027Implementation"("com.inductiveautomation.ignitionsdk:ignition-common:$sdk2027")
     "test2027Implementation"("com.inductiveautomation.ignitionsdk:gateway-api:$sdk2027")
-    "test2027Implementation"("org.junit.jupiter:junit-jupiter-api:5.14.4")
+    "test2027Implementation"("org.junit.jupiter:junit-jupiter-api:6.1.3")
     "test2027Implementation"("org.assertj:assertj-core:3.27.7")
-    "test2027RuntimeOnly"("org.junit.jupiter:junit-jupiter-engine:5.14.4")
-    "test2027RuntimeOnly"("org.junit.platform:junit-platform-launcher:1.14.4")
+    "test2027RuntimeOnly"("org.junit.jupiter:junit-jupiter-engine:6.1.3")
+    "test2027RuntimeOnly"("org.junit.platform:junit-platform-launcher:6.1.3")
     "test2027RuntimeOnly"("org.slf4j:slf4j-simple:2.0.20")
 }
 val test2027 = tasks.register<Test>("test2027") {

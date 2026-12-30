@@ -18,7 +18,7 @@ java {
 val projectOutput = layout.buildDirectory.dir("generated-resources")
 
 node {
-    version.set("24.22.3")
+    version.set("26.15.1")
     yarnVersion.set("1.22.22")
     npmVersion.set("12.2.3")
     download.set(true)

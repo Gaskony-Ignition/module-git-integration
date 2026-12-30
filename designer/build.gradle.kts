@@ -25,11 +25,11 @@ dependencies {
     testImplementation("com.inductiveautomation.ignitionsdk:ignition-common:${rootProject.extra["sdk_version"]}")
     testImplementation("com.inductiveautomation.ignitionsdk:client-api:${rootProject.extra["sdk_version"]}")
     testImplementation("com.inductiveautomation.ignitionsdk:designer-api:${rootProject.extra["sdk_version"]}")
-    testImplementation("org.junit.jupiter:junit-jupiter-api:5.14.4")
+    testImplementation("org.junit.jupiter:junit-jupiter-api:6.1.3")
     testImplementation("org.assertj:assertj-core:3.27.7")
     testImplementation("org.mockito:mockito-core:5.25.0")
-    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.14.4")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.4")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:6.1.3")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
 }
 
 // Headless, as Gradle starts test JVMs (and this VM's JDK has no X11 AWT): panels and tables are
