@@ -32,6 +32,27 @@ allprojects {
     tasks.withType<Javadoc>().configureEach { options.encoding = "UTF-8" }
 }
 
+// Checkstyle, as the other Gaskony modules run it (config/checkstyle/checkstyle.xml), wired into `check`.
+subprojects {
+    plugins.withType<JavaPlugin> {
+        apply(plugin = "checkstyle")
+        configure<CheckstyleExtension> {
+            toolVersion = "14.4.0"
+            configFile = rootProject.file("config/checkstyle/checkstyle.xml")
+            isIgnoreFailures = false
+            // The rules report at "warning" severity, which fails a build only with no warnings tolerated.
+            maxWarnings = 0
+        }
+        // Checkstyle 11+ runs only on Java 21+. Compilation and the shipped bytecode stay on Java 17.
+        val checkstyleLauncher = the<JavaToolchainService>().launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(21))
+        }
+        tasks.withType<Checkstyle>().configureEach {
+            javaLauncher.set(checkstyleLauncher)
+        }
+    }
+}
+
 ignitionModule {
     name.set("Git Integration")
     fileName.set("GitIntegration-$releaseVersion" + (if (target2027) "-ignition2027" else "") + ".modl")
