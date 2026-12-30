@@ -1234,7 +1234,7 @@ async function sep1() {
     const tip = remoteCommit('dev', 'example-a', `echo theirs > NOTES-repl-${T}.md && git add -A && git commit -qm "replace over local work"`);
     const mine = commitFiles(R, { [`NOTES-mine-${T}.md`]: 'local only\n' }, `local only ${T}`);
     dexec(`echo unsaved >> ${DATA}/${R}/NOTES-mine-${T}.md`);
-    const refs = () => cgit(R, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-sync-replace$/.test(r));
+    const refs = () => cgit(R, "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-sync-replace(-\d+)?$/.test(r));
     const before = refs();
     const d = await api('POST', '/delivery', { project: 'Example_A', delivery: 'sync-replace', branch: 'main', intervalSeconds: 3600 });
     const s = await api('POST', '/sync-now', { project: 'Example_A' });
@@ -2243,7 +2243,7 @@ async function sep3() {
     const taskTip = cgit('.', 'rev-parse task-x');
     const forced = await api('POST', '/branch-delete', { repo: 'config', branch: 'task-x', force: true });
     // The forced-away commits are kept: a backup ref on top of the old tip, named in the answer.
-    const kept = cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-delete-task-x$/.test(r)).pop() || '';
+    const kept = cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-delete-task-x(-\d+)?$/.test(r)).pop() || '';
     const keptTip = kept ? cgit('.', `rev-parse ${kept}^`) : '';
     remoteCommit('dev', 'gateway', 'git checkout -qb done-1 && echo d > config/regtest-d.md && git add -A && git commit -qm "done 1"', 'git push -q origin done-1');
     remoteCommit('dev', 'gateway', 'git merge -q --ff-only origin/done-1', 'git push -q origin HEAD:main');
@@ -3007,7 +3007,7 @@ chmod +x $H; echo ${on ? 'on' : 'off'} > ${FLAG}`);
     const T = Date.now();
     const tip = remoteCommit('dev', 'gateway', `echo theirs > config/regtest-repl-theirs-${T}.txt && git add -A && git commit -qm "replace over a local commit"`);
     const mine = commitFiles('.', { [`config/regtest-repl-${T}.txt`]: 'local only\n' }, `local only ${T}`);
-    const refs = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-sync-replace$/.test(r));
+    const refs = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-sync-replace(-\d+)?$/.test(r));
     const before = refs();
     const d = await api('POST', '/config-delivery', { mode: 'replace', branch: 'main', intervalSeconds: 3600 });
     const s = await api('POST', '/config-sync-now', {});

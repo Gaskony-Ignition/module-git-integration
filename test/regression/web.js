@@ -1078,7 +1078,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await api('POST', '/commit-hold', { repo: 'config' });
       const f = `config/zz-web-mdirty-${RUN}.txt`;
       dexec(`echo unsaved > ${DATA}/${f} && chown 2003:2003 ${DATA}/${f}`);
-      const refs = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-match-remote$/.test(r));
+      const refs = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-match-remote(-\d+)?$/.test(r));
       const before = refs();
       await open();
       await button('Match remote…', toolbar()).click();
@@ -1157,7 +1157,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       await api('POST', '/config-fetch', {});
       rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -c user.name=regtest -c user.email=r@example.com -C ${DATA} merge origin/main`, { allowFail: true });
       const mid = (await status()).midOperation;
-      const backups = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-merge-abort$/.test(r));
+      const backups = () => cgit('.', "for-each-ref --format='%(refname)' refs/gitcfg/backup/").split('\n').filter((r) => /-merge-abort(-\d+)?$/.test(r));
       const before = backups();
       await open();
       await button('Abort merge…', pg.locator('.gitcfg-header-actions')).click();
