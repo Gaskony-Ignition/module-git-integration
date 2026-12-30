@@ -3,7 +3,34 @@ package com.operametrix.ignition.git;
 import com.operametrix.ignition.git.automation.GitAudit;
 import com.operametrix.ignition.git.automation.GitEvent;
 import com.operametrix.ignition.git.automation.GitEvents;
-import com.operametrix.ignition.git.managers.*;
+import com.operametrix.ignition.git.managers.BranchHygiene;
+import com.operametrix.ignition.git.managers.ConfigAutoCommitter;
+import com.operametrix.ignition.git.managers.ConfigSync;
+import com.operametrix.ignition.git.managers.DataDirGitManager;
+import com.operametrix.ignition.git.managers.DesignerDiscard;
+import com.operametrix.ignition.git.managers.GitHubMerged;
+import com.operametrix.ignition.git.managers.GitImageManager;
+import com.operametrix.ignition.git.managers.GitManager;
+import com.operametrix.ignition.git.managers.GitProjectManager;
+import com.operametrix.ignition.git.managers.GitTagManager;
+import com.operametrix.ignition.git.managers.GitThemeManager;
+import com.operametrix.ignition.git.managers.IgnitionReformat;
+import com.operametrix.ignition.git.managers.LayoutCheck;
+import com.operametrix.ignition.git.managers.MasterRename;
+import com.operametrix.ignition.git.managers.PageMerge;
+import com.operametrix.ignition.git.managers.PageReset;
+import com.operametrix.ignition.git.managers.PageUndo;
+import com.operametrix.ignition.git.managers.PolicyGate;
+import com.operametrix.ignition.git.managers.PracticeProject;
+import com.operametrix.ignition.git.managers.ProjectBackup;
+import com.operametrix.ignition.git.managers.ProjectLink;
+import com.operametrix.ignition.git.managers.ProjectRecords;
+import com.operametrix.ignition.git.managers.ProjectRemote;
+import com.operametrix.ignition.git.managers.ProjectScope;
+import com.operametrix.ignition.git.managers.PullGuard;
+import com.operametrix.ignition.git.managers.RepoHardening;
+import com.operametrix.ignition.git.managers.RepoLocator;
+import com.operametrix.ignition.git.managers.SafePaths;
 import com.operametrix.ignition.git.records.GitSyncRecord;
 import com.operametrix.ignition.git.records.GitProjectsConfigRecord;
 import com.operametrix.ignition.git.records.GitRemoteCredentialsRecord;
@@ -23,7 +50,15 @@ import com.inductiveautomation.ignition.gateway.model.GatewaySystemProperties;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 import com.inductiveautomation.ignition.gateway.rpc.RpcContext;
 import com.inductiveautomation.ignition.gateway.rpc.RpcDelegate;
-import org.eclipse.jgit.api.*;
+import org.eclipse.jgit.api.CommitCommand;
+import org.eclipse.jgit.api.CreateBranchCommand;
+import org.eclipse.jgit.api.FetchCommand;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.LsRemoteCommand;
+import org.eclipse.jgit.api.PullCommand;
+import org.eclipse.jgit.api.PullResult;
+import org.eclipse.jgit.api.PushCommand;
+import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.MergeResult;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Ref;
@@ -41,7 +76,15 @@ import java.util.Map;
 import java.util.Set;
 
 import static com.operametrix.ignition.git.managers.GitImageManager.exportImages;
-import static com.operametrix.ignition.git.managers.GitManager.*;
+import static com.operametrix.ignition.git.managers.GitManager.getGit;
+import static com.operametrix.ignition.git.managers.GitManager.getGitProjectConfigRecord;
+import static com.operametrix.ignition.git.managers.GitManager.getGitReposUserRecord;
+import static com.operametrix.ignition.git.managers.GitManager.getProjectFolderPath;
+import static com.operametrix.ignition.git.managers.GitManager.getRemoteCredentialsRecord;
+import static com.operametrix.ignition.git.managers.GitManager.layout;
+import static com.operametrix.ignition.git.managers.GitManager.setAuthentication;
+import static com.operametrix.ignition.git.managers.GitManager.setCommitAuthor;
+import static com.operametrix.ignition.git.managers.GitManager.uncommittedChangesBuilder;
 import static com.operametrix.ignition.git.managers.GitTagManager.exportTag;
 import static com.operametrix.ignition.git.managers.GitThemeManager.exportTheme;
 
@@ -1894,7 +1937,9 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         ignitionUser = caller(ignitionUser);
         try {
             GitUserSshKeyRecord record = GitUserSshKeyRecord.findByIdAndUser(keyId, ignitionUser);
-            if (record == null) return false;
+            if (record == null) {
+                return false;
+            }
 
             // Clear FK references in remote credential records pointing to this key
             List<GitRemoteCredentialsRecord> refs = GitRemoteCredentialsRecord.listBySshKeyId(keyId);
@@ -1974,7 +2019,9 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         try {
             GitUserHttpsCredentialRecord record =
                     GitUserHttpsCredentialRecord.findByIdAndUser(credentialId, ignitionUser);
-            if (record == null) return false;
+            if (record == null) {
+                return false;
+            }
 
             // Clear FK references in remote credential records pointing to this credential
             List<GitRemoteCredentialsRecord> refs =

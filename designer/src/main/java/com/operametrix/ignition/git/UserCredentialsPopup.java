@@ -4,11 +4,38 @@ import com.inductiveautomation.ignition.client.icons.VectorIcons;
 import com.inductiveautomation.ignition.common.Dataset;
 import com.inductiveautomation.ignition.designer.gui.CommonUI;
 
-import javax.swing.*;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.Icon;
+import javax.swing.JButton;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPasswordField;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
+import javax.swing.WindowConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
-import java.awt.*;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.HashMap;
@@ -196,9 +223,15 @@ public class UserCredentialsPopup extends JDialog {
                 String hint = HTTPS_HINTS.get(host);
                 hintLabel.setText(hint != null ? hint : " ");
             }
-            @Override public void insertUpdate(DocumentEvent e) { update(); }
-            @Override public void removeUpdate(DocumentEvent e) { update(); }
-            @Override public void changedUpdate(DocumentEvent e) { update(); }
+            @Override public void insertUpdate(DocumentEvent e) {
+                update();
+            }
+            @Override public void removeUpdate(DocumentEvent e) {
+                update();
+            }
+            @Override public void changedUpdate(DocumentEvent e) {
+                update();
+            }
         });
 
         gbc.gridy = 2; gbc.gridwidth = 1;
@@ -288,9 +321,13 @@ public class UserCredentialsPopup extends JDialog {
             }
 
             private void handlePopup(MouseEvent e) {
-                if (!e.isPopupTrigger()) return;
+                if (!e.isPopupTrigger()) {
+                    return;
+                }
                 int row = table.rowAtPoint(e.getPoint());
-                if (row < 0) return;
+                if (row < 0) {
+                    return;
+                }
                 table.setRowSelectionInterval(row, row);
 
                 JPopupMenu menu = new JPopupMenu();

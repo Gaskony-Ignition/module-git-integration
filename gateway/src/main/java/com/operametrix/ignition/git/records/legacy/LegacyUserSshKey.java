@@ -12,10 +12,10 @@ import com.inductiveautomation.ignition.gateway.localdb.persistence.StringField;
 public class LegacyUserSshKey extends PersistentRecord {
     static final RecordMeta<LegacyUserSshKey> META =
             new RecordMeta<>(LegacyUserSshKey.class, "GitUserSshKeyRecord");
-    static final IdentityField Id = new IdentityField(META);
-    static final StringField IgnitionUser = new StringField(META, "IgnitionUser");
-    static final StringField KeyName = new StringField(META, "KeyName");
-    static final StringField SSHKey = new StringField(META, "SSHKey");
+    static final IdentityField ID = new IdentityField(META);
+    static final StringField IGNITION_USER = new StringField(META, "IgnitionUser");
+    static final StringField KEY_NAME = new StringField(META, "KeyName");
+    static final StringField SSH_KEY = new StringField(META, "SSHKey");
 
     @Override
     public RecordMeta<?> getMeta() {

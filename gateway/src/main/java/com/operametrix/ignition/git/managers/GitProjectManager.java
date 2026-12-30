@@ -23,7 +23,15 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.AbstractMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.Stack;
 import java.util.stream.Collectors;
 
 import static com.operametrix.ignition.git.GatewayHook.getContext;
@@ -361,8 +369,9 @@ public class GitProjectManager {
         HashMap<String, byte[]> dataMap = new HashMap<>();
         listOfFileNodes.forEach(e -> {
             String filename = StringUtils.substringAfterLast(e.getKey(), "/");
-            if (allowedFiles.contains(filename))
+            if (allowedFiles.contains(filename)) {
                 dataMap.put(filename, e.getValue());
+            }
         });
         return dataMap;
     }

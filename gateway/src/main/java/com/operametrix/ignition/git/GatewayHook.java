@@ -88,7 +88,7 @@ import java.util.List;
 import java.util.Optional;
 
 public class GatewayHook extends AbstractGatewayModuleHook {
-    static public String MODULE_NAME = "Git";
+    public static final String MODULE_NAME = "Git";
 
     /** Alias for both the mounted JS bundle (/res/<alias>/…) and the data routes (/data/<alias>/…). */
     private static final String MOUNT_ALIAS = "git-config";
@@ -317,20 +317,40 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         }
         SyncScheduler.shutdown();
         CredentialCheck.shutdown();
-        if (runnerHandler != null) runnerHandler.shutdown();
-        if (policyHandler != null) policyHandler.shutdown();
-        if (auditHandler != null) auditHandler.shutdown();
-        if (syncHandler != null) syncHandler.shutdown();
+        if (runnerHandler != null) {
+            runnerHandler.shutdown();
+        }
+        if (policyHandler != null) {
+            policyHandler.shutdown();
+        }
+        if (auditHandler != null) {
+            auditHandler.shutdown();
+        }
+        if (syncHandler != null) {
+            syncHandler.shutdown();
+        }
         if (autoCommitter != null) {
             context.getConfigurationManager().removeListener(autoCommitter);
             autoCommitter.shutdown();
         }
-        if (configRemoteHandler != null) configRemoteHandler.shutdown();
-        if (remoteCredHandler != null) remoteCredHandler.shutdown();
-        if (httpsCredHandler != null) httpsCredHandler.shutdown();
-        if (sshKeyHandler != null) sshKeyHandler.shutdown();
-        if (repoUserHandler != null) repoUserHandler.shutdown();
-        if (projectHandler != null) projectHandler.shutdown();
+        if (configRemoteHandler != null) {
+            configRemoteHandler.shutdown();
+        }
+        if (remoteCredHandler != null) {
+            remoteCredHandler.shutdown();
+        }
+        if (httpsCredHandler != null) {
+            httpsCredHandler.shutdown();
+        }
+        if (sshKeyHandler != null) {
+            sshKeyHandler.shutdown();
+        }
+        if (repoUserHandler != null) {
+            repoUserHandler.shutdown();
+        }
+        if (projectHandler != null) {
+            projectHandler.shutdown();
+        }
         logger.info("shutdown()");
     }
 

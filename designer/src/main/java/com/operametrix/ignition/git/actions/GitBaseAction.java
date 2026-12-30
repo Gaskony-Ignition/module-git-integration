@@ -11,7 +11,9 @@ import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.swing.*;
+import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -19,8 +21,17 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 
-import static com.operametrix.ignition.git.DesignerHook.*;
-import static com.operametrix.ignition.git.managers.GitActionManager.*;
+import static com.operametrix.ignition.git.DesignerHook.context;
+import static com.operametrix.ignition.git.DesignerHook.instance;
+import static com.operametrix.ignition.git.DesignerHook.projectName;
+import static com.operametrix.ignition.git.DesignerHook.rpc;
+import static com.operametrix.ignition.git.DesignerHook.userName;
+import static com.operametrix.ignition.git.managers.GitActionManager.backupsQuietly;
+import static com.operametrix.ignition.git.managers.GitActionManager.gatewayWide;
+import static com.operametrix.ignition.git.managers.GitActionManager.newBackup;
+import static com.operametrix.ignition.git.managers.GitActionManager.showBackup;
+import static com.operametrix.ignition.git.managers.GitActionManager.showBranchPopup;
+import static com.operametrix.ignition.git.managers.GitActionManager.showMergeConflictPopup;
 
 public class GitBaseAction {
     private static final Logger logger = LoggerFactory.getLogger(GitBaseAction.class);
@@ -793,7 +804,9 @@ public class GitBaseAction {
         try {
             BranchDeleteResult refused = BranchDeleteResult.parse(
                     offEdt("Deleting " + branchName, () -> rpc.deleteBranch(projectName, branchName, false)));
-            if (refused == null) return;
+            if (refused == null) {
+                return;
+            }
             if (refused.kind().equals("unmerged") || refused.kind().equals("unpushed")) {
                 String what = refused.kind().equals("unmerged")
                         ? "not merged into the current branch" : "not on any remote";
@@ -927,7 +940,9 @@ public class GitBaseAction {
                         + "This will create a new commit that undoes the changes.",
                 "Revert Commit", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
 
-        if (choice != JOptionPane.YES_OPTION) return;
+        if (choice != JOptionPane.YES_OPTION) {
+            return;
+        }
 
         try {
             offEdt("Reverting " + shortHash, () -> rpc.revertCommit(projectName, userName, commitHash));

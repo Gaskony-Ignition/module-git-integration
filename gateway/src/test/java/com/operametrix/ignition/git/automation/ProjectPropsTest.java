@@ -39,14 +39,22 @@ class ProjectPropsTest {
     /** Stand-ins for 2027's GlobalProps.getIdps() and its ProjectIdentityProvider. */
     public static final class Idp {
         private final String name;
-        Idp(String name) { this.name = name; }
-        public String getName() { return name; }
+        Idp(String name) {
+            this.name = name;
+        }
+        public String getName() {
+            return name;
+        }
     }
 
     public static final class Props2027 {
         private final java.util.List<Idp> idps;
-        Props2027(java.util.List<Idp> idps) { this.idps = idps; }
-        public java.util.List<Idp> getIdps() { return idps; }
+        Props2027(java.util.List<Idp> idps) {
+            this.idps = idps;
+        }
+        public java.util.List<Idp> getIdps() {
+            return idps;
+        }
     }
 
     @Test

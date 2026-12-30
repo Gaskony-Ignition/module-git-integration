@@ -21,8 +21,9 @@ import com.inductiveautomation.ignition.common.Dataset;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.swing.*;
-import java.awt.*;
+import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.ArrayList;
@@ -30,7 +31,16 @@ import java.util.List;
 
 import static com.operametrix.ignition.git.DesignerHook.context;
 import static com.operametrix.ignition.git.DesignerHook.rpc;
-import static com.operametrix.ignition.git.actions.GitBaseAction.*;
+import static com.operametrix.ignition.git.actions.GitBaseAction.handleCheckoutAction;
+import static com.operametrix.ignition.git.actions.GitBaseAction.handleCommitAction;
+import static com.operametrix.ignition.git.actions.GitBaseAction.handleCreateBranchAction;
+import static com.operametrix.ignition.git.actions.GitBaseAction.handleDeleteBranchAction;
+import static com.operametrix.ignition.git.actions.GitBaseAction.handleFetchAction;
+import static com.operametrix.ignition.git.actions.GitBaseAction.handlePullAction;
+import static com.operametrix.ignition.git.actions.GitBaseAction.handlePushAction;
+import static com.operametrix.ignition.git.actions.GitBaseAction.handleRevertCommitAction;
+import static com.operametrix.ignition.git.actions.GitBaseAction.offEdt;
+import static com.operametrix.ignition.git.actions.GitBaseAction.pullProjectFromGateway;
 public class GitActionManager {
 
     static PullPopup pullPopup;
@@ -266,7 +276,9 @@ public class GitActionManager {
                                         return;
                                     }
                                     List<String> picked = popup.promptCleanup(candidates);
-                                    if (picked.isEmpty()) return;
+                                    if (picked.isEmpty()) {
+                                        return;
+                                    }
                                     Dataset result = offEdt("Deleting branches",
                                             () -> rpc.cleanupBranches(projectName, picked));
                                     StringBuilder sb = new StringBuilder();
@@ -280,7 +292,9 @@ public class GitActionManager {
                                     }
                                     String summary = "Deleted " + deleted + " of " + picked.size() + " branch"
                                             + (picked.size() == 1 ? "" : "es") + ".";
-                                    if (sb.length() > 0) summary += "\n\nNot deleted:" + sb;
+                                    if (sb.length() > 0) {
+                                        summary += "\n\nNot deleted:" + sb;
+                                    }
                                     JOptionPane.showMessageDialog(popup, summary, "Clean Up Branches",
                                             sb.length() > 0 ? JOptionPane.WARNING_MESSAGE : JOptionPane.INFORMATION_MESSAGE);
                                     popup.onRefresh();
@@ -334,7 +348,9 @@ public class GitActionManager {
 
     private static void fetchAllRemotes(String projectName, String userName, InitProgressDialog progress)
             throws Exception {
-        if (!rpc.hasRemoteRepository(projectName)) return;
+        if (!rpc.hasRemoteRepository(projectName)) {
+            return;
+        }
         Dataset remotes = rpc.listRemotes(projectName);
         for (int i = 0; i < remotes.getRowCount(); i++) {
             String remoteName = (String) remotes.getValueAt(i, "name");
@@ -421,7 +437,9 @@ public class GitActionManager {
     }
 
     private static void refreshUserCredentialsPopup(String userName) {
-        if (userCredentialsPopup == null) return;
+        if (userCredentialsPopup == null) {
+            return;
+        }
         Dataset[] creds = readCredentials(userName);
         if (creds[0] == null && creds[1] == null) {
             // The read failed (and said so): keep the list on screen rather than blank it.
@@ -459,7 +477,9 @@ public class GitActionManager {
      * callback when the popup is closed, then removes itself.
      */
     private static void addCredentialsCloseListener(String userName, Runnable onClose) {
-        if (userCredentialsPopup == null) return;
+        if (userCredentialsPopup == null) {
+            return;
+        }
         userCredentialsPopup.addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent e) {
@@ -589,7 +609,9 @@ public class GitActionManager {
                         try {
                             Dataset ref = offEdt("Reading the credential",
                                     () -> rpc.getRemoteCredentialRef(projectName, remoteName, userName));
-                            if (ref == null || ref.getRowCount() == 0) return 0;
+                            if (ref == null || ref.getRowCount() == 0) {
+                                return 0;
+                            }
                             String col = isHttps ? "httpsCredentialId" : "sshKeyId";
                             Object val = ref.getValueAt(0, col);
                             return val instanceof Number ? ((Number) val).longValue() : 0;
@@ -874,7 +896,9 @@ public class GitActionManager {
                 int confirm = JOptionPane.showConfirmDialog(this,
                         "Abort the merge? All changes from the pull will be discarded.",
                         "Abort merge", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-                if (confirm != JOptionPane.YES_OPTION || !GitBaseAction.noUnsavedChanges("Abort merge")) return;
+                if (confirm != JOptionPane.YES_OPTION || !GitBaseAction.noUnsavedChanges("Abort merge")) {
+                    return;
+                }
 
                 new Thread(() -> {
                     try {

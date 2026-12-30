@@ -5,8 +5,11 @@ import com.inductiveautomation.ignition.common.util.LoggerEx;
 import com.inductiveautomation.ignition.gateway.images.ImageManager;
 import com.inductiveautomation.ignition.gateway.images.ImageResource;
 
-import javax.swing.*;
-import java.awt.*;
+import javax.swing.ImageIcon;
+import java.awt.Component;
+import java.awt.Image;
+import java.awt.MediaTracker;
+import java.awt.Toolkit;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -62,7 +65,7 @@ public class GitImageManager {
                 .endsWith(".gif") || lName
                 .endsWith(".jpg") || lName
                 .endsWith(".jpeg") || lName
-                .endsWith(".svg"))
+                .endsWith(".svg")) {
             try {
                 String ext = lName.substring(lName.lastIndexOf(".") + 1);
                 ImageFormat format = ImageFormat.forExtension(ext).orElse(null);
@@ -103,6 +106,7 @@ public class GitImageManager {
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
+        }
     }
 
 
@@ -258,7 +262,7 @@ class PathIcon extends ImageIcon {
             return true;
         } else {
             int id;
-            synchronized(COMP) {
+            synchronized (COMP) {
                 id = nextId++;
             }
 

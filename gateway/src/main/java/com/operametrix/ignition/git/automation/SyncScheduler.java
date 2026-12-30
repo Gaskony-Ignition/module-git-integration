@@ -54,7 +54,7 @@ public final class SyncScheduler {
     private static ScheduledExecutorService executor;
 
     /** Repositories with a sync in flight — one pull per repository at a time. */
-    private static final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+    private static final Set<String> IN_FLIGHT = ConcurrentHashMap.newKeySet();
 
     /** Guards {@link #inFlight} for a Sync now waiting on a run in flight; every removal notifies it. */
     private static final Object CLAIMS = new Object();
@@ -66,7 +66,7 @@ public final class SyncScheduler {
     public static final int SYNC_NOW_WAIT_SECONDS = 60;
 
     /** Project name to epoch-second of its last attempt. */
-    private static final Map<String, Long> lastRun = new ConcurrentHashMap<>();
+    private static final Map<String, Long> LAST_RUN = new ConcurrentHashMap<>();
 
     private SyncScheduler() {
     }
@@ -97,10 +97,10 @@ public final class SyncScheduler {
         }
         executor = null;
         synchronized (CLAIMS) {
-            inFlight.clear();
+            IN_FLIGHT.clear();
             CLAIMS.notifyAll();
         }
-        lastRun.clear();
+        LAST_RUN.clear();
     }
 
     private static void tick() {
@@ -119,11 +119,11 @@ public final class SyncScheduler {
                     com.operametrix.ignition.git.managers.ProjectRecords.reconcile();
                     continue;
                 }
-                Long last = lastRun.get(cfg.getProject());
+                Long last = LAST_RUN.get(cfg.getProject());
                 if (last != null && now - last < cfg.getIntervalSeconds()) {
                     continue;
                 }
-                lastRun.put(cfg.getProject(), now);
+                LAST_RUN.put(cfg.getProject(), now);
                 syncNow(cfg);
             }
         } catch (Throwable t) {
@@ -138,12 +138,12 @@ public final class SyncScheduler {
      * is pulling into it would leave neither intact, so both go through the same set.
      */
     public static boolean acquire(String project) {
-        return inFlight.add(project);
+        return IN_FLIGHT.add(project);
     }
 
     public static void release(String project) {
         synchronized (CLAIMS) {
-            inFlight.remove(project);
+            IN_FLIGHT.remove(project);
             CLAIMS.notifyAll();
         }
     }
@@ -152,10 +152,10 @@ public final class SyncScheduler {
     private static boolean claim(String project, int waitSeconds) throws InterruptedException {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
         synchronized (CLAIMS) {
-            if (waitSeconds > 0 && inFlight.contains(project)) {
+            if (waitSeconds > 0 && IN_FLIGHT.contains(project)) {
                 logger.info("Sync now for project '{}' waits for the sync already running.", project);
             }
-            while (!inFlight.add(project)) {
+            while (!IN_FLIGHT.add(project)) {
                 long left = end - System.nanoTime();
                 if (left <= 0) {
                     return false;

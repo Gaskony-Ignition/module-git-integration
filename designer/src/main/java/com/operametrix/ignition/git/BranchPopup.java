@@ -7,8 +7,36 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.imageio.ImageIO;
-import javax.swing.*;
-import java.awt.*;
+import javax.swing.AbstractButton;
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.DefaultListModel;
+import javax.swing.Icon;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
+import javax.swing.WindowConstants;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GridLayout;
+import java.awt.Insets;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
@@ -25,9 +53,15 @@ public class BranchPopup extends JDialog {
         /** The list text: the name plus what is worth knowing before deleting it. */
         String label(boolean current) {
             StringBuilder sb = new StringBuilder(name);
-            if (gone) sb.append("  [gone]");
-            if (merged && !current) sb.append("  [merged]");
-            if (ahead > 0) sb.append("  \u2191").append(ahead);
+            if (gone) {
+                sb.append("  [gone]");
+            }
+            if (merged && !current) {
+                sb.append("  [merged]");
+            }
+            if (ahead > 0) {
+                sb.append("  \u2191").append(ahead);
+            }
             if (protectedReason != null && !"current".equals(protectedReason)) {
                 sb.append("  (").append(protectedReason).append(")");
             }
@@ -174,9 +208,13 @@ public class BranchPopup extends JDialog {
             }
 
             private void handlePopup(MouseEvent e) {
-                if (!e.isPopupTrigger()) return;
+                if (!e.isPopupTrigger()) {
+                    return;
+                }
                 int index = localBranchList.locationToIndex(e.getPoint());
-                if (index < 0) return;
+                if (index < 0) {
+                    return;
+                }
                 localBranchList.setSelectedIndex(index);
                 Row row = localModel.getElementAt(index);
                 String branch = row.name();
@@ -241,12 +279,18 @@ public class BranchPopup extends JDialog {
             }
 
             private void handlePopup(MouseEvent e) {
-                if (!e.isPopupTrigger()) return;
+                if (!e.isPopupTrigger()) {
+                    return;
+                }
                 int index = remoteBranchList.locationToIndex(e.getPoint());
-                if (index < 0) return;
+                if (index < 0) {
+                    return;
+                }
                 remoteBranchList.setSelectedIndex(index);
                 String branch = remoteModel.getElementAt(index);
-                if (branch == null) return;
+                if (branch == null) {
+                    return;
+                }
 
                 JPopupMenu menu = new JPopupMenu();
                 JMenuItem checkoutItem = new JMenuItem(PolicyRefusals.label("Switch", "BRANCH_SWITCH"));
@@ -388,7 +432,9 @@ public class BranchPopup extends JDialog {
         List<String> picked = new ArrayList<>();
         if (choice == 0) {
             for (int i = 0; i < boxes.size(); i++) {
-                if (boxes.get(i).isSelected()) picked.add(candidates.get(i).name());
+                if (boxes.get(i).isSelected()) {
+                    picked.add(candidates.get(i).name());
+                }
             }
         }
         return picked;
@@ -396,7 +442,9 @@ public class BranchPopup extends JDialog {
 
     public List<Row> localRows() {
         List<Row> out = new ArrayList<>();
-        for (int i = 0; i < localModel.size(); i++) out.add(localModel.get(i));
+        for (int i = 0; i < localModel.size(); i++) {
+            out.add(localModel.get(i));
+        }
         return out;
     }
 

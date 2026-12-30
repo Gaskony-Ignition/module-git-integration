@@ -4,11 +4,36 @@ import com.inductiveautomation.ignition.client.icons.VectorIcons;
 import com.inductiveautomation.ignition.common.Dataset;
 import com.inductiveautomation.ignition.designer.gui.CommonUI;
 
-import javax.swing.*;
+import javax.swing.BorderFactory;
+import javax.swing.Icon;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
+import javax.swing.WindowConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
-import java.awt.*;
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -120,9 +145,13 @@ public class RemotesPopup extends JDialog {
             }
 
             private void handlePopup(MouseEvent e) {
-                if (!e.isPopupTrigger()) return;
+                if (!e.isPopupTrigger()) {
+                    return;
+                }
                 int row = remotesTable.rowAtPoint(e.getPoint());
-                if (row < 0) return;
+                if (row < 0) {
+                    return;
+                }
                 remotesTable.setRowSelectionInterval(row, row);
 
                 JPopupMenu menu = new JPopupMenu();
@@ -226,11 +255,17 @@ public class RemotesPopup extends JDialog {
         urlField = new JTextField(30);
         urlField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
-            public void insertUpdate(DocumentEvent e) { updateFormAuthType(); }
+            public void insertUpdate(DocumentEvent e) {
+                updateFormAuthType();
+            }
             @Override
-            public void removeUpdate(DocumentEvent e) { updateFormAuthType(); }
+            public void removeUpdate(DocumentEvent e) {
+                updateFormAuthType();
+            }
             @Override
-            public void changedUpdate(DocumentEvent e) { updateFormAuthType(); }
+            public void changedUpdate(DocumentEvent e) {
+                updateFormAuthType();
+            }
         });
         formPanel.add(urlField, gbc);
 
@@ -377,7 +412,9 @@ public class RemotesPopup extends JDialog {
 
     private void showFormForEdit() {
         int row = remotesTable.getSelectedRow();
-        if (row < 0) return;
+        if (row < 0) {
+            return;
+        }
         formIsEdit = true;
         dropdownIsHttps = null;
         String name = (String) tableModel.getValueAt(row, 0);
@@ -393,7 +430,9 @@ public class RemotesPopup extends JDialog {
     /** Select the dropdown entry matching the credential currently saved for this remote. */
     private void preselectSavedCredential(String remoteName, boolean isHttps) {
         long savedId = getSavedCredentialId(remoteName, isHttps);
-        if (savedId <= 0) return;
+        if (savedId <= 0) {
+            return;
+        }
         int idx = credentialIds.indexOf(savedId);
         if (idx >= 0) {
             credentialDropdown.setSelectedIndex(idx);
@@ -454,7 +493,9 @@ public class RemotesPopup extends JDialog {
 
     private void handleRemove() {
         int row = remotesTable.getSelectedRow();
-        if (row < 0) return;
+        if (row < 0) {
+            return;
+        }
         String name = (String) tableModel.getValueAt(row, 0);
         int confirm = JOptionPane.showConfirmDialog(this,
                 "Remove remote '" + name + "'?", "Confirm Remove",

@@ -3,12 +3,20 @@ package com.operametrix.ignition.git.components;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.swing.*;
+import javax.swing.BorderFactory;
+import javax.swing.JCheckBox;
+import javax.swing.JTable;
+import javax.swing.UIManager;
 import javax.swing.event.TableModelEvent;
 import javax.swing.event.TableModelListener;
-import javax.swing.table.*;
-import java.awt.*;
-import java.awt.event.*;
+import javax.swing.table.JTableHeader;
+import javax.swing.table.TableCellRenderer;
+import javax.swing.table.TableColumnModel;
+import javax.swing.table.TableModel;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 
 public class SelectAllHeader extends JCheckBox implements TableCellRenderer {
     private final JTable table;
@@ -34,7 +42,7 @@ public class SelectAllHeader extends JCheckBox implements TableCellRenderer {
         this.applyUI();
         header.addMouseListener(new MouseHandler());
         setBorderPainted(true);
-        setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1,new Color(-4143670)));
+        setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, new Color(-4143670)));
         tableModel.addTableModelListener(new ModelHandler());
 
         syncCheckboxToModel();

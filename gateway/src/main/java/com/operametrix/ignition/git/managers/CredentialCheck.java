@@ -83,7 +83,7 @@ public final class CredentialCheck {
     /** Seconds. A dead host must not hold a request thread, or the Check button looks hung. */
     private static final int NET_TIMEOUT = 10;
 
-    private static final Map<String, Result> results = new ConcurrentHashMap<>();
+    private static final Map<String, Result> RESULTS = new ConcurrentHashMap<>();
     private static ScheduledExecutorService executor;
 
     private CredentialCheck() {
@@ -114,7 +114,7 @@ public final class CredentialCheck {
             Thread.currentThread().interrupt();
         }
         executor = null;
-        results.clear();
+        RESULTS.clear();
     }
 
     private static String key(String type, long id) {
@@ -122,7 +122,7 @@ public final class CredentialCheck {
     }
 
     public static Result get(String type, long id) {
-        return results.get(key(type, id));
+        return RESULTS.get(key(type, id));
     }
 
     /** Queues a check, for a credential just added. */
@@ -157,14 +157,14 @@ public final class CredentialCheck {
         if (ssh) {
             GitUserSshKeyRecord k = GitUserSshKeyRecord.findById(id);
             if (k == null) {
-                results.remove(key(type, id));
+                RESULTS.remove(key(type, id));
                 return null;
             }
             sshKey = k.getSSHKey();
         } else {
             GitUserHttpsCredentialRecord c = GitUserHttpsCredentialRecord.findById(id);
             if (c == null) {
-                results.remove(key(type, id));
+                RESULTS.remove(key(type, id));
                 return null;
             }
             user = c.getUserName();
@@ -188,7 +188,7 @@ public final class CredentialCheck {
         Result result = github
                 ? askGitHub(password, reach)
                 : new Result(System.currentTimeMillis(), null, null, false, null, null, reach);
-        results.put(key(type, id), result);
+        RESULTS.put(key(type, id), result);
         return result;
     }
 
@@ -426,7 +426,7 @@ public final class CredentialCheck {
      */
     public static String issueFor(String projectName) {
         String soon = null;
-        for (Result r : results.values()) {
+        for (Result r : RESULTS.values()) {
             Optional<Reach> mine = r.reach().stream()
                     .filter(x -> x.target().equals(projectName)).findFirst();
             if (mine.isEmpty()) {

@@ -43,7 +43,7 @@ public final class GitHubMerged {
     private static volatile List<WebFlowSignature.TrustedKey> keys;
 
     /** The last tip refused per repository, so a poll does not log the same refusal again. */
-    private static final Map<String, String> refusedTip = new ConcurrentHashMap<>();
+    private static final Map<String, String> REFUSED_TIP = new ConcurrentHashMap<>();
 
     private GitHubMerged() {
     }
@@ -138,6 +138,6 @@ public final class GitHubMerged {
      * so a poll every few minutes does not fill the Logs tab with one refusal.
      */
     public static boolean firstRefusal(String repoKey, ObjectId tip) {
-        return !tip.getName().equals(refusedTip.put(repoKey, tip.getName()));
+        return !tip.getName().equals(REFUSED_TIP.put(repoKey, tip.getName()));
     }
 }

@@ -13,9 +13,9 @@ import com.inductiveautomation.ignition.gateway.localdb.persistence.StringField;
 public class LegacyReposUsers extends PersistentRecord {
     static final RecordMeta<LegacyReposUsers> META =
             new RecordMeta<>(LegacyReposUsers.class, "GitReposUsersRecord");
-    static final IdentityField Id = new IdentityField(META);
-    static final LongField ProjectId = new LongField(META, "ProjectId");
-    static final StringField IgnitionUser = new StringField(META, "IgnitionUser");
+    static final IdentityField ID = new IdentityField(META);
+    static final LongField PROJECT_ID = new LongField(META, "ProjectId");
+    static final StringField IGNITION_USER = new StringField(META, "IgnitionUser");
 
     @Override
     public RecordMeta<?> getMeta() {

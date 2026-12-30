@@ -557,7 +557,9 @@ public final class ProjectScope {
      * hold other projects' staged work; this touches no index or working tree.
      */
     public static void reauthorHead(Git git, String userName, String email) throws java.io.IOException {
-        if (userName == null || userName.isEmpty()) return;
+        if (userName == null || userName.isEmpty()) {
+            return;
+        }
         Repository repo = git.getRepository();
         try (RevWalk walk = new RevWalk(repo); org.eclipse.jgit.lib.ObjectInserter ins = repo.newObjectInserter()) {
             RevCommit head = walk.parseCommit(repo.resolve(Constants.HEAD));

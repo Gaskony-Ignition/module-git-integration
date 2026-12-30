@@ -3,10 +3,30 @@ package com.operametrix.ignition.git;
 import com.inductiveautomation.ignition.common.Dataset;
 import com.inductiveautomation.ignition.designer.gui.CommonUI;
 
-import javax.swing.*;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.WindowConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import java.awt.*;
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.GridLayout;
+import java.awt.Insets;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -135,11 +155,17 @@ public class InitRepoPopup extends JDialog {
         repoUriField = new JTextField(30);
         repoUriField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
-            public void insertUpdate(DocumentEvent e) { updateAuthType(); }
+            public void insertUpdate(DocumentEvent e) {
+                updateAuthType();
+            }
             @Override
-            public void removeUpdate(DocumentEvent e) { updateAuthType(); }
+            public void removeUpdate(DocumentEvent e) {
+                updateAuthType();
+            }
             @Override
-            public void changedUpdate(DocumentEvent e) { updateAuthType(); }
+            public void changedUpdate(DocumentEvent e) {
+                updateAuthType();
+            }
         });
         formPanel.add(repoUriField, gbc);
 
@@ -304,7 +330,9 @@ public class InitRepoPopup extends JDialog {
     // ── Actions ─────────────────────────────────────────────────────────
 
     private void handleInitialize() {
-        if (!validateRemoteFields()) return;
+        if (!validateRemoteFields()) {
+            return;
+        }
 
         String repoUri = repoUriField.getText().trim();
         boolean isHttps = repoUri.toLowerCase().startsWith("http");

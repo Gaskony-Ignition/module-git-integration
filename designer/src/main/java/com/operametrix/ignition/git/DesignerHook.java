@@ -17,13 +17,18 @@ import com.jidesoft.docking.DockContext;
 import com.jidesoft.docking.DockableFrame;
 import com.jidesoft.docking.DockingManager;
 
-import javax.swing.*;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
-import java.awt.*;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.Insets;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.util.*;
-import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -119,7 +124,7 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         }).start();
     }
 
-    private void initStatusBar(){
+    private void initStatusBar() {
         StatusBar statusBar = context.getStatusBar();
         gitStatusBar = new JPanel();
 
@@ -357,9 +362,13 @@ public class DesignerHook extends AbstractDesignerModuleHook {
     private boolean hasUserCredentials(String userName) {
         try {
             Dataset sshKeys = rpc.listUserSshKeys(userName);
-            if (sshKeys != null && sshKeys.getRowCount() > 0) return true;
+            if (sshKeys != null && sshKeys.getRowCount() > 0) {
+                return true;
+            }
             Dataset httpsCreds = rpc.listUserHttpsCredentials(userName);
-            if (httpsCreds != null && httpsCreds.getRowCount() > 0) return true;
+            if (httpsCreds != null && httpsCreds.getRowCount() > 0) {
+                return true;
+            }
         } catch (Exception e) {
             // ignore
         }
@@ -453,7 +462,9 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         // Not all workspaces fire JIDE docking events for custom frames,
         // so we poll at a short interval and only act when needed.
         panelVisibilityTimer = new Timer(1000, e -> {
-            if (!commitFrameInitialized && !historyFrameInitialized) return;
+            if (!commitFrameInitialized && !historyFrameInitialized) {
+                return;
+            }
             DockingManager dm = context.getDockingManager();
             boolean needsRestore = false;
             if (commitFrameInitialized && commitFrame != null) {
@@ -461,11 +472,15 @@ public class DesignerHook extends AbstractDesignerModuleHook {
                 // isHidden() catches JIDE's logical hidden state; !isDisplayable()
                 // catches frames removed from the Swing hierarchy by workspace switches
                 // (some workspaces detach frames without using JIDE's hidden API)
-                if (f == null || f.isHidden() || !f.isDisplayable()) needsRestore = true;
+                if (f == null || f.isHidden() || !f.isDisplayable()) {
+                    needsRestore = true;
+                }
             }
             if (historyFrameInitialized && historyFrame != null) {
                 DockableFrame f = dm.getFrame(historyFrame.getKey());
-                if (f == null || f.isHidden() || !f.isDisplayable()) needsRestore = true;
+                if (f == null || f.isHidden() || !f.isDisplayable()) {
+                    needsRestore = true;
+                }
             }
             if (needsRestore) {
                 ensurePanelsVisible();
@@ -485,7 +500,9 @@ public class DesignerHook extends AbstractDesignerModuleHook {
     }
 
     public void refreshBranchLabel() {
-        if (branchButton == null) return;
+        if (branchButton == null) {
+            return;
+        }
         new Thread(() -> {
             try {
                 String branch = rpc.getCurrentBranch(projectName);
@@ -497,7 +514,9 @@ public class DesignerHook extends AbstractDesignerModuleHook {
     }
 
     public void refreshCommitPanel() {
-        if (commitPanel == null) return;
+        if (commitPanel == null) {
+            return;
+        }
         new Thread(() -> {
             PolicyRefusals.refresh();
             try {
@@ -563,7 +582,9 @@ public class DesignerHook extends AbstractDesignerModuleHook {
     }
 
     public void refreshHistoryPanel() {
-        if (historyPanel == null) return;
+        if (historyPanel == null) {
+            return;
+        }
         new Thread(() -> {
             try {
                 Dataset ds = rpc.getCommitHistory(projectName, 0, HistoryPanel.PAGE_SIZE);
@@ -575,7 +596,9 @@ public class DesignerHook extends AbstractDesignerModuleHook {
     }
 
     private void ensurePanelsVisible() {
-        if (!commitFrameInitialized && !historyFrameInitialized) return;
+        if (!commitFrameInitialized && !historyFrameInitialized) {
+            return;
+        }
         DockingManager dm = context.getDockingManager();
         DockableFrame projectBrowser = dm.getFrame(PROJECT_BROWSER_KEY);
 
@@ -628,7 +651,7 @@ public class DesignerHook extends AbstractDesignerModuleHook {
     }
 
     @Override
-    public void notifyProjectSaveDone(){
+    public void notifyProjectSaveDone() {
         super.notifyProjectSaveDone();
         // Saving is when the change list changes, so refresh then rather than leaving it to the
         // 15-second poll. Twice: the first pass catches the common case immediately, and the

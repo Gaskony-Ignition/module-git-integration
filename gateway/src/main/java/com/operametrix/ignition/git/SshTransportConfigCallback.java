@@ -123,8 +123,12 @@ public class SshTransportConfigCallback implements TransportConfigCallback {
             if (recorded.isEmpty()) {
                 // The database asks before adding a host and before creating the file; answer yes.
                 return known.accept(connectAddress, remoteAddress, serverKey, config, new CredentialsProvider() {
-                    @Override public boolean isInteractive() { return false; }
-                    @Override public boolean supports(CredentialItem... items) { return true; }
+                    @Override public boolean isInteractive() {
+                        return false;
+                    }
+                    @Override public boolean supports(CredentialItem... items) {
+                        return true;
+                    }
                     @Override public boolean get(URIish uri, CredentialItem... items) {
                         for (CredentialItem i : items) {
                             if (i instanceof CredentialItem.YesNoType) {

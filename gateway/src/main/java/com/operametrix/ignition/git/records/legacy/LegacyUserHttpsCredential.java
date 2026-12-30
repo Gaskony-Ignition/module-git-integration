@@ -15,11 +15,11 @@ import com.inductiveautomation.ignition.gateway.localdb.persistence.StringField;
 public class LegacyUserHttpsCredential extends PersistentRecord {
     static final RecordMeta<LegacyUserHttpsCredential> META =
             new RecordMeta<>(LegacyUserHttpsCredential.class, "GitUserHttpsCredentialRecord");
-    static final IdentityField Id = new IdentityField(META);
-    static final StringField IgnitionUser = new StringField(META, "IgnitionUser");
-    static final StringField HostPattern = new StringField(META, "HostPattern");
-    static final StringField UserName = new StringField(META, "UserName");
-    static final EncodedStringField Password = new EncodedStringField(META, "Password");
+    static final IdentityField ID = new IdentityField(META);
+    static final StringField IGNITION_USER = new StringField(META, "IgnitionUser");
+    static final StringField HOST_PATTERN = new StringField(META, "HostPattern");
+    static final StringField USER_NAME = new StringField(META, "UserName");
+    static final EncodedStringField PASSWORD = new EncodedStringField(META, "Password");
 
     @Override
     public RecordMeta<?> getMeta() {

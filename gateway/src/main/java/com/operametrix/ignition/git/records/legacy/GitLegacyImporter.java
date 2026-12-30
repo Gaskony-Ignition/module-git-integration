@@ -118,7 +118,7 @@ public final class GitLegacyImporter {
     private static int migrateProjects(GatewayContext ctx) {
         int n = 0;
         for (LegacyProjectsConfig r : safeQuery(ctx, LegacyProjectsConfig.META)) {
-            long id = r.getLong(LegacyProjectsConfig.Id);
+            long id = r.getLong(LegacyProjectsConfig.ID);
             String name = String.valueOf(id);
             try {
                 if (GitProjectsConfigRecord.handler().findResource(name).isEmpty()) {
@@ -126,7 +126,7 @@ public final class GitLegacyImporter {
                     // source of truth for remotes, so the record only carries identity.
                     GitProjectsConfigRecord.handler().create(name,
                             new GitProjectsConfigRecord.Config(id,
-                                    r.getString(LegacyProjectsConfig.ProjectName), "")).join();
+                                    r.getString(LegacyProjectsConfig.PROJECT_NAME), "")).join();
                     n++;
                 }
                 deleteLegacy(ctx, r);
@@ -140,14 +140,14 @@ public final class GitLegacyImporter {
     private static int migrateRepoUsers(GatewayContext ctx) {
         int n = 0;
         for (LegacyReposUsers r : safeQuery(ctx, LegacyReposUsers.META)) {
-            long id = r.getLong(LegacyReposUsers.Id);
+            long id = r.getLong(LegacyReposUsers.ID);
             String name = String.valueOf(id);
             try {
                 if (GitReposUsersRecord.handler().findResource(name).isEmpty()) {
                     GitReposUsersRecord.handler().create(name,
                             new GitReposUsersRecord.Config(id,
-                                    r.getLong(LegacyReposUsers.ProjectId),
-                                    r.getString(LegacyReposUsers.IgnitionUser))).join();
+                                    r.getLong(LegacyReposUsers.PROJECT_ID),
+                                    r.getString(LegacyReposUsers.IGNITION_USER))).join();
                     n++;
                 }
                 deleteLegacy(ctx, r);
@@ -161,18 +161,18 @@ public final class GitLegacyImporter {
     private static int migrateSshKeys(GatewayContext ctx) {
         int n = 0;
         for (LegacyUserSshKey r : safeQuery(ctx, LegacyUserSshKey.META)) {
-            long id = r.getLong(LegacyUserSshKey.Id);
+            long id = r.getLong(LegacyUserSshKey.ID);
             String name = String.valueOf(id);
             try {
                 if (GitUserSshKeyRecord.handler().findResource(name).isEmpty()) {
                     // Encrypt at migration time (symmetric with the HTTPS path) so the key is
                     // never written to the resource JSON in clear. The legacy plaintext component
                     // stays null; getSSHKey() decrypts the embedded SecretConfig.
-                    String plainKey = r.getString(LegacyUserSshKey.SSHKey);
+                    String plainKey = r.getString(LegacyUserSshKey.SSH_KEY);
                     GitUserSshKeyRecord.handler().create(name,
                             new GitUserSshKeyRecord.Config(id,
-                                    r.getString(LegacyUserSshKey.IgnitionUser),
-                                    r.getString(LegacyUserSshKey.KeyName),
+                                    r.getString(LegacyUserSshKey.IGNITION_USER),
+                                    r.getString(LegacyUserSshKey.KEY_NAME),
                                     null,
                                     GitUserSshKeyRecord.encrypt(plainKey))).join();
                     n++;
@@ -188,18 +188,18 @@ public final class GitLegacyImporter {
     private static int migrateHttpsCreds(GatewayContext ctx) {
         int n = 0;
         for (LegacyUserHttpsCredential r : safeQuery(ctx, LegacyUserHttpsCredential.META)) {
-            long id = r.getLong(LegacyUserHttpsCredential.Id);
+            long id = r.getLong(LegacyUserHttpsCredential.ID);
             String name = String.valueOf(id);
             try {
                 if (GitUserHttpsCredentialRecord.handler().findResource(name).isEmpty()) {
                     // EncodedStringField.getString decodes the stored value to plaintext;
                     // re-encrypt it into an 8.3 embedded SecretConfig.
-                    String plain = r.getString(LegacyUserHttpsCredential.Password);
+                    String plain = r.getString(LegacyUserHttpsCredential.PASSWORD);
                     GitUserHttpsCredentialRecord.handler().create(name,
                             new GitUserHttpsCredentialRecord.Config(id,
-                                    r.getString(LegacyUserHttpsCredential.IgnitionUser),
-                                    r.getString(LegacyUserHttpsCredential.HostPattern),
-                                    r.getString(LegacyUserHttpsCredential.UserName),
+                                    r.getString(LegacyUserHttpsCredential.IGNITION_USER),
+                                    r.getString(LegacyUserHttpsCredential.HOST_PATTERN),
+                                    r.getString(LegacyUserHttpsCredential.USER_NAME),
                                     GitUserHttpsCredentialRecord.encrypt(plain))).join();
                     n++;
                 }
@@ -214,17 +214,17 @@ public final class GitLegacyImporter {
     private static int migrateRemoteCreds(GatewayContext ctx) {
         int n = 0;
         for (LegacyRemoteCredentials r : safeQuery(ctx, LegacyRemoteCredentials.META)) {
-            long id = r.getLong(LegacyRemoteCredentials.Id);
+            long id = r.getLong(LegacyRemoteCredentials.ID);
             String name = String.valueOf(id);
             try {
                 if (GitRemoteCredentialsRecord.handler().findResource(name).isEmpty()) {
                     GitRemoteCredentialsRecord.handler().create(name,
                             new GitRemoteCredentialsRecord.Config(id,
-                                    r.getLong(LegacyRemoteCredentials.ProjectId),
-                                    r.getString(LegacyRemoteCredentials.IgnitionUser),
-                                    r.getString(LegacyRemoteCredentials.RemoteName),
-                                    r.getLong(LegacyRemoteCredentials.SshKeyId),
-                                    r.getLong(LegacyRemoteCredentials.HttpsCredentialId))).join();
+                                    r.getLong(LegacyRemoteCredentials.PROJECT_ID),
+                                    r.getString(LegacyRemoteCredentials.IGNITION_USER),
+                                    r.getString(LegacyRemoteCredentials.REMOTE_NAME),
+                                    r.getLong(LegacyRemoteCredentials.SSH_KEY_ID),
+                                    r.getLong(LegacyRemoteCredentials.HTTPS_CREDENTIAL_ID))).join();
                     n++;
                 }
                 deleteLegacy(ctx, r);

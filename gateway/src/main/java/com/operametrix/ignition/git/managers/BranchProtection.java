@@ -34,9 +34,9 @@ public final class BranchProtection {
 
     private record Seen(long at, boolean value) {}
 
-    private static final Map<String, Seen> hostSays = new ConcurrentHashMap<>();
-    private static final Map<String, Boolean> asking = new ConcurrentHashMap<>();
-    private static final ExecutorService pool = Executors.newSingleThreadExecutor(r -> {
+    private static final Map<String, Seen> HOST_SAYS = new ConcurrentHashMap<>();
+    private static final Map<String, Boolean> ASKING = new ConcurrentHashMap<>();
+    private static final ExecutorService POOL = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "git-branch-protection");
         t.setDaemon(true);
         return t;
@@ -92,7 +92,7 @@ public final class BranchProtection {
         if (refused != null && System.currentTimeMillis() - refused < LEARNED_MS) {
             return "the host refused a push to it";
         }
-        Seen s = hostSays.get(branch);
+        Seen s = HOST_SAYS.get(branch);
         if (s == null) {
             // Never asked: an auto-commit straight after a restart must not land on a protected
             // branch, so wait a moment for the host's answer this once. Never while holding the
@@ -104,7 +104,7 @@ public final class BranchProtection {
                 return NOT_YET_KNOWN;
             }
             ask(branch, true);
-            s = hostSays.get(branch);
+            s = HOST_SAYS.get(branch);
         } else if (System.currentTimeMillis() - s.at() > HOST_TTL_MS) {
             ask(branch, false);
         }
@@ -120,10 +120,10 @@ public final class BranchProtection {
 
 
     private static void ask(String branch, boolean wait) {
-        if (asking.putIfAbsent(branch, true) != null) {
+        if (ASKING.putIfAbsent(branch, true) != null) {
             return;
         }
-        java.util.concurrent.Future<?> f = pool.submit(() -> {
+        java.util.concurrent.Future<?> f = POOL.submit(() -> {
             boolean answered = false;
             try {
                 GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
@@ -133,7 +133,7 @@ public final class BranchProtection {
                         Boolean v = PullRequests.branchProtected(h.uri(), h.token(),
                                 ConfigSync.prLookup().apiBase(), GitPolicyRecord.get().gitHubHosts(), branch);
                         if (v != null) {
-                            hostSays.put(branch, new Seen(System.currentTimeMillis(), v));
+                            HOST_SAYS.put(branch, new Seen(System.currentTimeMillis(), v));
                             answered = true;
                         }
                     }
@@ -144,9 +144,9 @@ public final class BranchProtection {
                 // Not answered (no token, no access, offline): not protected as far as known, and not
                 // asked again for a minute.
                 if (!answered) {
-                    hostSays.putIfAbsent(branch, new Seen(System.currentTimeMillis(), false));
+                    HOST_SAYS.putIfAbsent(branch, new Seen(System.currentTimeMillis(), false));
                 }
-                asking.remove(branch);
+                ASKING.remove(branch);
             }
         });
         if (wait) {
@@ -177,7 +177,7 @@ public final class BranchProtection {
         if (m.remove(branch) != null) {
             save(m);
         }
-        hostSays.remove(branch);
+        HOST_SAYS.remove(branch);
     }
 
     private static Path file() {

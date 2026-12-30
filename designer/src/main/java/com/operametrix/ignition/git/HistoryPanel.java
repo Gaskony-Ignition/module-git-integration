@@ -3,11 +3,32 @@ package com.operametrix.ignition.git;
 import com.inductiveautomation.ignition.client.icons.VectorIcons;
 import com.inductiveautomation.ignition.common.Dataset;
 
-import javax.swing.*;
+import javax.swing.BorderFactory;
+import javax.swing.Icon;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.SwingUtilities;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableCellRenderer;
-import java.awt.*;
+import java.awt.AlphaComposite;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Insets;
+import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -52,7 +73,9 @@ public class HistoryPanel extends JPanel {
         // there is one place for them rather than a second set of unlabelled icons here.
         JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
         toolbar.add(createToolbarButton(VectorIcons.get("refresh"), "Refresh", () -> {
-            if (onRefreshRequested != null) onRefreshRequested.run();
+            if (onRefreshRequested != null) {
+                onRefreshRequested.run();
+            }
         }));
         add(toolbar, BorderLayout.NORTH);
 
@@ -144,7 +167,9 @@ public class HistoryPanel extends JPanel {
         JMenuItem revertItem = new JMenuItem(PolicyRefusals.label("Revert Commit", "DESIGNER_COMMIT"));
         revertItem.setEnabled(PolicyRefusals.reason("DESIGNER_COMMIT") == null);
         revertItem.addActionListener(ev -> {
-            if (onRevertRequested != null) onRevertRequested.accept(nodes.get(row));
+            if (onRevertRequested != null) {
+                onRevertRequested.accept(nodes.get(row));
+            }
         });
         menu.add(revertItem);
         return menu;
@@ -222,7 +247,7 @@ public class HistoryPanel extends JPanel {
     }
 
     private class HistoryTableModel extends AbstractTableModel {
-        private final String[] COLUMNS = {"Message", "Author", "Refs"};
+        private static final String[] COLUMNS = {"Message", "Author", "Refs"};
 
         @Override
         public int getRowCount() {
@@ -241,7 +266,9 @@ public class HistoryPanel extends JPanel {
 
         @Override
         public Object getValueAt(int rowIndex, int columnIndex) {
-            if (rowIndex >= nodes.size()) return "";
+            if (rowIndex >= nodes.size()) {
+                return "";
+            }
             CommitNode node = nodes.get(rowIndex);
             switch (columnIndex) {
                 case 0:
@@ -288,7 +315,9 @@ public class HistoryPanel extends JPanel {
         @Override
         protected void paintComponent(Graphics g) {
             super.paintComponent(g);
-            if (currentNode == null || currentNode.refs == null || currentNode.refs.length == 0) return;
+            if (currentNode == null || currentNode.refs == null || currentNode.refs.length == 0) {
+                return;
+            }
 
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);

@@ -5,11 +5,32 @@ import com.operametrix.ignition.git.utils.IconUtils;
 import com.inductiveautomation.ignition.client.icons.VectorIcons;
 import com.inductiveautomation.ignition.common.Dataset;
 
-import javax.swing.*;
+import javax.swing.BorderFactory;
+import javax.swing.Icon;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.JTextArea;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableColumn;
-import java.awt.*;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.Insets;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -54,14 +75,26 @@ public class CommitPanel extends JPanel {
         JPanel syncRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         syncRow.add(createSyncButton("Pull", "ic_pull.svg",
                 "Bring in the remote's new commits and load them into this project",
-                () -> { if (onPullRequested != null) onPullRequested.run(); }));
+                () -> {
+                    if (onPullRequested != null) {
+                        onPullRequested.run();
+                    }
+                }));
         JButton pushButton = createSyncButton("Push", "ic_push.svg",
                 "Send this branch's commits to the remote",
-                () -> { if (onPushRequested != null) onPushRequested.run(); });
+                () -> {
+                    if (onPushRequested != null) {
+                        onPushRequested.run();
+                    }
+                });
         syncRow.add(pushButton);
         syncRow.add(createSyncButton("Fetch", "ic_fetch.svg",
                 "Look at what the remote has, without changing any file here",
-                () -> { if (onFetchRequested != null) onFetchRequested.run(); }));
+                () -> {
+                    if (onFetchRequested != null) {
+                        onFetchRequested.run();
+                    }
+                }));
         // Disabled with the reason, not hidden, when the gateway's Git policy turns pushing off.
         PolicyRefusals.onChange(() -> {
             pushButton.setText(PolicyRefusals.label("Push", "PUSH"));
@@ -132,15 +165,31 @@ public class CommitPanel extends JPanel {
         Icon snapshotIcon = VectorIcons.get("project-update");
         JButton snapshotTagsButton = createHeaderTextButton(snapshotIcon, "Tags",
                 "Snapshot gateway tag-provider state into project files so changes appear in the list below",
-                () -> { if (onSnapshotTagsRequested != null) onSnapshotTagsRequested.run(); });
+                () -> {
+                    if (onSnapshotTagsRequested != null) {
+                        onSnapshotTagsRequested.run();
+                    }
+                });
         JButton snapshotThemesButton = createHeaderTextButton(snapshotIcon, "Themes",
                 "Snapshot gateway Perspective theme files into the project",
-                () -> { if (onSnapshotThemesRequested != null) onSnapshotThemesRequested.run(); });
+                () -> {
+                    if (onSnapshotThemesRequested != null) {
+                        onSnapshotThemesRequested.run();
+                    }
+                });
         JButton snapshotImagesButton = createHeaderTextButton(snapshotIcon, "Images",
                 "Snapshot gateway image manager state into the project",
-                () -> { if (onSnapshotImagesRequested != null) onSnapshotImagesRequested.run(); });
+                () -> {
+                    if (onSnapshotImagesRequested != null) {
+                        onSnapshotImagesRequested.run();
+                    }
+                });
         JButton refreshButton = createHeaderIconButton(VectorIcons.get("refresh"), "Refresh",
-                () -> { if (onRefreshRequested != null) onRefreshRequested.run(); });
+                () -> {
+                    if (onRefreshRequested != null) {
+                        onRefreshRequested.run();
+                    }
+                });
 
         JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
         headerButtons.add(snapshotTagsButton);
@@ -213,9 +262,13 @@ public class CommitPanel extends JPanel {
             }
 
             private void handlePopup(MouseEvent e) {
-                if (!e.isPopupTrigger()) return;
+                if (!e.isPopupTrigger()) {
+                    return;
+                }
                 int row = changesTable.rowAtPoint(e.getPoint());
-                if (row < 0) return;
+                if (row < 0) {
+                    return;
+                }
                 changesTable.setRowSelectionInterval(row, row);
 
                 String resource = (String) changesTable.getValueAt(row, 1);
@@ -225,7 +278,9 @@ public class CommitPanel extends JPanel {
 
                 JMenuItem viewDiff = new JMenuItem("View Diff");
                 viewDiff.addActionListener(a -> {
-                    if (onDiffRequested != null) onDiffRequested.accept(resource, type);
+                    if (onDiffRequested != null) {
+                        onDiffRequested.accept(resource, type);
+                    }
                 });
                 menu.add(viewDiff);
                 menu.addSeparator();

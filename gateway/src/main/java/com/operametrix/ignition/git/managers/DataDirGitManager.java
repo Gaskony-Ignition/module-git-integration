@@ -198,12 +198,24 @@ public class DataDirGitManager {
 
                 // Build path -> type with deletions taking precedence over modifications.
                 TreeMap<String, String> byPath = new TreeMap<>();
-                for (String p : s.getUntracked()) byPath.put(p, "UNTRACKED");
-                for (String p : s.getAdded()) byPath.put(p, "ADDED");
-                for (String p : s.getModified()) byPath.put(p, "MODIFIED");
-                for (String p : s.getChanged()) byPath.put(p, "MODIFIED");
-                for (String p : s.getMissing()) byPath.put(p, "DELETED");
-                for (String p : s.getRemoved()) byPath.put(p, "DELETED");
+                for (String p : s.getUntracked()) {
+                    byPath.put(p, "UNTRACKED");
+                }
+                for (String p : s.getAdded()) {
+                    byPath.put(p, "ADDED");
+                }
+                for (String p : s.getModified()) {
+                    byPath.put(p, "MODIFIED");
+                }
+                for (String p : s.getChanged()) {
+                    byPath.put(p, "MODIFIED");
+                }
+                for (String p : s.getMissing()) {
+                    byPath.put(p, "DELETED");
+                }
+                for (String p : s.getRemoved()) {
+                    byPath.put(p, "DELETED");
+                }
 
                 Set<String> survivors = GitManager.filterJsonOrderingChanges(repo, dataDir(), byPath.keySet());
                 for (Map.Entry<String, String> e : byPath.entrySet()) {
@@ -2998,8 +3010,8 @@ public class DataDirGitManager {
         if (selfExcluded) {
             return "EXCLUDED";
         }
-        int[] budget = { ROLLUP_BUDGET };
-        boolean[] seen = { false, false }; // included, excluded
+        int[] budget = {ROLLUP_BUDGET};
+        boolean[] seen = {false, false}; // included, excluded
         boolean complete = walkRollUp(dir, path, rules, budget, seen);
         if (!complete) {
             return "UNKNOWN";

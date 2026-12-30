@@ -25,7 +25,7 @@ final class ProjectProps {
     static final String KEPT = "kept this gateway's project properties";
 
     /** Project to the incoming file last warned about, so a sync every 300 s warns once. */
-    private static final Map<String, String> warned = new ConcurrentHashMap<>();
+    private static final Map<String, String> WARNED = new ConcurrentHashMap<>();
 
     private ProjectProps() {
     }
@@ -50,7 +50,7 @@ final class ProjectProps {
         Files.write(props, kept);
         if (incoming != null) {
             String w = idpWarning(project, kept, incoming, from);
-            if (w != null && !sha(incoming).equals(warned.put(project, sha(incoming)))) {
+            if (w != null && !sha(incoming).equals(WARNED.put(project, sha(incoming)))) {
                 logger.warn(w);
                 GitEvents.fire(event.warning(w));
             }

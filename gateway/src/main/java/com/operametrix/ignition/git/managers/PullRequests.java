@@ -34,7 +34,7 @@ public final class PullRequests {
 
     private record Cached(long at, Result result) {}
 
-    private static final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    private static final Map<String, Cached> CACHE = new ConcurrentHashMap<>();
     private static final long TTL_MS = 60_000;
     private static final int NET_TIMEOUT = 10;
     private static final int MAX_CHECKED = 10;
@@ -170,7 +170,7 @@ public final class PullRequests {
                     + " and Commit statuses/Checks) and pick it here.", repo[1], Map.of());
         }
         String key = base + "|" + repo[1] + "|" + Integer.toHexString(token.hashCode());
-        Cached c = cache.get(key);
+        Cached c = CACHE.get(key);
         if (c != null && System.currentTimeMillis() - c.at() < TTL_MS) {
             return c.result();
         }
@@ -198,7 +198,7 @@ public final class PullRequests {
             r = new Result("Could not ask GitHub: " + (e.getMessage() == null ? e.toString() : e.getMessage()),
                     repo[1], Map.of());
         }
-        cache.put(key, new Cached(System.currentTimeMillis(), r));
+        CACHE.put(key, new Cached(System.currentTimeMillis(), r));
         return r;
     }
 

@@ -13,8 +13,8 @@ import com.inductiveautomation.ignition.gateway.localdb.persistence.StringField;
 public class LegacyProjectsConfig extends PersistentRecord {
     static final RecordMeta<LegacyProjectsConfig> META =
             new RecordMeta<>(LegacyProjectsConfig.class, "GitProjectsConfigRecord");
-    static final IdentityField Id = new IdentityField(META);
-    static final StringField ProjectName = new StringField(META, "ProjectName");
+    static final IdentityField ID = new IdentityField(META);
+    static final StringField PROJECT_NAME = new StringField(META, "ProjectName");
     static final StringField URI = new StringField(META, "URI");
 
     @Override

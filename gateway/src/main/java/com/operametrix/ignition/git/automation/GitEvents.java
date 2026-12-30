@@ -25,10 +25,10 @@ public final class GitEvents {
 
     private static final int RECENT_CAPACITY = 50;
 
-    private static final Deque<GitEvent> recent = new ArrayDeque<>(RECENT_CAPACITY);
+    private static final Deque<GitEvent> RECENT = new ArrayDeque<>(RECENT_CAPACITY);
 
-    private static final AtomicLong fired = new AtomicLong();
-    private static final AtomicLong failures = new AtomicLong();
+    private static final AtomicLong FIRED = new AtomicLong();
+    private static final AtomicLong FAILURES = new AtomicLong();
 
     private GitEvents() {
     }
@@ -39,15 +39,15 @@ public final class GitEvents {
             if (event == null) {
                 return;
             }
-            fired.incrementAndGet();
+            FIRED.incrementAndGet();
             if (event.failed()) {
-                failures.incrementAndGet();
+                FAILURES.incrementAndGet();
             }
-            synchronized (recent) {
-                if (recent.size() >= RECENT_CAPACITY) {
-                    recent.removeLast();
+            synchronized (RECENT) {
+                if (RECENT.size() >= RECENT_CAPACITY) {
+                    RECENT.removeLast();
                 }
-                recent.addFirst(event);
+                RECENT.addFirst(event);
             }
         } catch (Throwable t) {
             // The log itself must never be able to fail the git operation that called it.
@@ -57,8 +57,8 @@ public final class GitEvents {
 
     /** Most recent first. */
     public static List<GitEvent> recent() {
-        synchronized (recent) {
-            return new ArrayList<>(recent);
+        synchronized (RECENT) {
+            return new ArrayList<>(RECENT);
         }
     }
 
@@ -67,10 +67,10 @@ public final class GitEvents {
      * them as a lifetime total made "2 events" sit above an empty table.
      */
     public static void clearLog() {
-        synchronized (recent) {
-            recent.clear();
-            fired.set(0);
-            failures.set(0);
+        synchronized (RECENT) {
+            RECENT.clear();
+            FIRED.set(0);
+            FAILURES.set(0);
         }
     }
 
@@ -105,6 +105,6 @@ public final class GitEvents {
     public record Stats(long fired, long failures) {}
 
     public static Stats stats() {
-        return new Stats(fired.get(), failures.get());
+        return new Stats(FIRED.get(), FAILURES.get());
     }
 }

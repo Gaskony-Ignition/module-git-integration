@@ -58,7 +58,7 @@ public final class ConfigSync {
 
     private static volatile LastRun lastRun;
     private static volatile long lastAttempt;
-    private static final Semaphore running = new Semaphore(1);
+    private static final Semaphore RUNNING = new Semaphore(1);
 
     private ConfigSync() {
     }
@@ -216,11 +216,11 @@ public final class ConfigSync {
             throw new RuntimeException("Branch follow is off.");
         }
         try {
-            boolean free = running.tryAcquire();
+            boolean free = RUNNING.tryAcquire();
             if (!free && waitSeconds > 0) {
                 logger.info("Sync now for the gateway repository waits for the sync already running.");
             }
-            if (!free && !running.tryAcquire(waitSeconds, TimeUnit.SECONDS)) {
+            if (!free && !RUNNING.tryAcquire(waitSeconds, TimeUnit.SECONDS)) {
                 return waitSeconds == 0 ? "already running"
                         : "already running: another sync of the gateway repository was still running after "
                                 + waitSeconds + " s; this one did not run";
@@ -263,7 +263,7 @@ public final class ConfigSync {
             lastRun = new LastRun(System.currentTimeMillis(), false, reason, "");
             return "failed: " + reason;
         } finally {
-            running.release();
+            RUNNING.release();
         }
     }
 

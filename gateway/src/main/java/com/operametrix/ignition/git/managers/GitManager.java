@@ -19,8 +19,23 @@ import com.inductiveautomation.ignition.common.resourcecollection.ResourceType;
 import com.inductiveautomation.ignition.common.util.DatasetBuilder;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 import org.apache.commons.io.FileUtils;
-import org.eclipse.jgit.api.*;
-import org.eclipse.jgit.lib.*;
+import org.eclipse.jgit.api.CheckoutCommand;
+import org.eclipse.jgit.api.CommitCommand;
+import org.eclipse.jgit.api.CreateBranchCommand;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.ListBranchCommand;
+import org.eclipse.jgit.api.LogCommand;
+import org.eclipse.jgit.api.MergeCommand;
+import org.eclipse.jgit.api.MergeResult;
+import org.eclipse.jgit.api.Status;
+import org.eclipse.jgit.api.TransportCommand;
+import org.eclipse.jgit.lib.BranchConfig;
+import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.ObjectReader;
+import org.eclipse.jgit.lib.Ref;
+import org.eclipse.jgit.lib.RefUpdate;
+import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevTree;
@@ -386,7 +401,9 @@ public class GitManager {
                 try {
                     com.inductiveautomation.ignition.gateway.user.UserSourceProfile profile =
                             userSources.getProfile(source.name());
-                    if (profile == null) continue;
+                    if (profile == null) {
+                        continue;
+                    }
                     com.inductiveautomation.ignition.common.user.User user =
                             profile.getUser(userName).orElse(null);
                     if (user != null) {
@@ -516,9 +533,15 @@ public class GitManager {
         String resource = "";
         String[] paths = resourcePath.split("/");
 
-        if (paths.length > 0) moduleId = paths[0];
-        if (paths.length > 1) typeId = paths[1];
-        if (paths.length > 2) resource = resourcePath.replace(moduleId + "/" + typeId + "/", "");
+        if (paths.length > 0) {
+            moduleId = paths[0];
+        }
+        if (paths.length > 1) {
+            typeId = paths[1];
+        }
+        if (paths.length > 2) {
+            resource = resourcePath.replace(moduleId + "/" + typeId + "/", "");
+        }
 
         return new ResourcePath(new ResourceType(moduleId, typeId), resource);
     }
@@ -590,9 +613,13 @@ public class GitManager {
         // Group all changed files by parent directory (only for Ignition resource paths)
         Map<String, List<String>> dirToFiles = new HashMap<>();
         for (String file : allChangedFiles) {
-            if (!hasActor(file)) continue;
+            if (!hasActor(file)) {
+                continue;
+            }
             int lastSlash = file.lastIndexOf('/');
-            if (lastSlash < 0) continue;
+            if (lastSlash < 0) {
+                continue;
+            }
             String dir = file.substring(0, lastSlash);
             String filename = file.substring(lastSlash + 1);
             dirToFiles.computeIfAbsent(dir, k -> new ArrayList<>()).add(filename);
@@ -641,11 +668,17 @@ public class GitManager {
         Map<String, List<String>> dirToFilenames = new HashMap<>();
         for (String entry : files) {
             int colonIdx = entry.indexOf(':');
-            if (colonIdx < 0) continue;
+            if (colonIdx < 0) {
+                continue;
+            }
             String path = entry.substring(colonIdx + 1);
-            if (!hasActor(path)) continue;
+            if (!hasActor(path)) {
+                continue;
+            }
             int lastSlash = path.lastIndexOf('/');
-            if (lastSlash < 0) continue;
+            if (lastSlash < 0) {
+                continue;
+            }
             String dir = path.substring(0, lastSlash);
             String filename = path.substring(lastSlash + 1);
             dirToFilenames.computeIfAbsent(dir, k -> new ArrayList<>()).add(filename);
@@ -693,7 +726,9 @@ public class GitManager {
      * Returns the original content unchanged if it is not valid JSON.
      */
     public static String normalizeJson(String content) {
-        if (content == null || content.isEmpty()) return content;
+        if (content == null || content.isEmpty()) {
+            return content;
+        }
         try {
             Gson gson = new Gson();
             JsonElement element = gson.fromJson(content, JsonElement.class);

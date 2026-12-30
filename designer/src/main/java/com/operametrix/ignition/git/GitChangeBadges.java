@@ -100,10 +100,10 @@ public final class GitChangeBadges {
     /** Kept so the wrapper can be re-asserted if the Designer swaps the tree or its renderer. */
     private static volatile DesignerContext ctx;
     /** So a re-assert does not repeat the install line on every poll. */
-    private static final java.util.concurrent.atomic.AtomicBoolean announced =
+    private static final java.util.concurrent.atomic.AtomicBoolean ANNOUNCED =
             new java.util.concurrent.atomic.AtomicBoolean();
     /** Types the gateway emitted that we do not know about — logged once each, not per repaint. */
-    private static final java.util.Set<String> unknownTypes =
+    private static final java.util.Set<String> UNKNOWN_TYPES =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private GitChangeBadges() {}
@@ -251,7 +251,7 @@ public final class GitChangeBadges {
             t.setCellRenderer(installed);
             tree = t;
             t.repaint();
-            if (announced.compareAndSet(false, true)) {
+            if (ANNOUNCED.compareAndSet(false, true)) {
                 logger.info("Git change badges installed on the Project Browser");
             } else {
                 logger.debug("Git change badges re-asserted on the Project Browser");
@@ -275,7 +275,7 @@ public final class GitChangeBadges {
                 installed = null;
                 tree = null;
                 ctx = null;
-                announced.set(false);
+                ANNOUNCED.set(false);
                 state = Collections.emptyMap();
             }
         });
@@ -291,7 +291,7 @@ public final class GitChangeBadges {
             case CONTAINS_DELETED:
                 return DELETED;
             default:
-                if (!CONTAINS.equals(type) && !UNCOMMITTED.equals(type) && unknownTypes.add(type)) {
+                if (!CONTAINS.equals(type) && !UNCOMMITTED.equals(type) && UNKNOWN_TYPES.add(type)) {
                     // Not a failure: draw it as a change and say what we saw, so a new gateway type
                     // is a log line rather than a silently mislabelled dot.
                     logger.info("Unrecognised git change type '{}'; showing it as modified", type);

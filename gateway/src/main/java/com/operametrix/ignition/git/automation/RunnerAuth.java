@@ -24,7 +24,7 @@ public final class RunnerAuth {
     private static final Logger logger = LoggerFactory.getLogger(RunnerAuth.class);
 
     /** When each remote address last had a rejected token logged. */
-    private static final java.util.Map<String, Long> lastWarned = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, Long> LAST_WARNED = new java.util.concurrent.ConcurrentHashMap<>();
 
     private RunnerAuth() {
     }
@@ -46,12 +46,12 @@ public final class RunnerAuth {
                 // a caller guessing tokens cannot fill the gateway log.
                 String from = req.getRequest().getRemoteAddr();
                 long now = System.currentTimeMillis();
-                Long last = lastWarned.get(from);
+                Long last = LAST_WARNED.get(from);
                 if (last == null || now - last >= 60_000L) {
-                    if (lastWarned.size() > 1000) {
-                        lastWarned.clear();
+                    if (LAST_WARNED.size() > 1000) {
+                        LAST_WARNED.clear();
                     }
-                    lastWarned.put(from, now);
+                    LAST_WARNED.put(from, now);
                     logger.warn("Rejected a runner request with a bad or missing token from {}.", from);
                 }
                 resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

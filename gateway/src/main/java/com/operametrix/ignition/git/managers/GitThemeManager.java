@@ -13,7 +13,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-import static com.operametrix.ignition.git.managers.GitManager.*;
+import static com.operametrix.ignition.git.managers.GitManager.getDataFolderPath;
+import static com.operametrix.ignition.git.managers.GitManager.getProjectFolderPath;
 
 public class GitThemeManager {
     private final static LoggerEx logger = LoggerEx.newBuilder().build(GitThemeManager.class);
