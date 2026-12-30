@@ -82,6 +82,12 @@ deletes the resource types left over from removed features, both idempotent.
 
 ## Manager classes (gateway)
 
+Checkstyle caps a file at 2000 lines, so three classes carry part of their methods in parent classes:
+`GatewayHook` extends `GatewayProjectRoutes` → `GatewayRemoteRoutes` → `GatewayPageActionRoutes` →
+`GatewayRouteBase`; `DataDirGitManager` extends `DataDirRemoteSync` → `DataDirIgnoreTree`;
+`GatewayScriptModule` extends `UserCredentialScripts`, and still implements `GitScriptInterface`
+itself.
+
 | Class | Responsibility |
 | --- | --- |
 | `GitManager` | Core JGit operations: clone, fetch, pull, push, commit/amend, status, branch, checkout (branch switch), diff, history, discard, revert, remote list. Every remote op requires an explicit credential FK — there is no other auth path. The Designer's Separate branch switch stashes the branch's changes as `auto-stash: <branch>` and, after the checkout, applies the target branch's one through `PageStash.applyOnto` (the page's Apply): merged in memory, refused when it conflicts, when one of its files has an uncommitted change (saved since the checkout) or an untracked file of it exists again, and written only once those pass. A refused stash is kept, nothing is written, and `checkoutBranch` (and the RPC) returns the note naming it, which the Designer shows; "" when applied or there was none. The note (`GitManager.stashNote`) is one fixed message whatever the refusal: a branch on History at the stash's first parent (the commit it was saved on), a switch to it and Pop there, or, if History does not list that commit, `git stash branch <name> <sha>` in the project folder, then Drop. The Designer reads a `ClassCastException` from `checkoutBranch` or `discardChanges` as a gateway on another module version: it reloads the project and asks for a restart (`GitBaseAction.moduleMismatch`). |
@@ -160,7 +166,12 @@ the module.
 
 ## Libraries and packaging
 
-- JGit for all git operations, MINA sshd for SSH, Lombok in the Designer.
+- JGit 7.8.1 for all git operations, MINA sshd 2.21.0 for SSH, Lombok in the Designer. Compiled
+  against Ignition SDK 8.3.11, using no API newer than 8.3.0.
+- JGit stays on 7.x: JGit 8 needs Java 25, and an 8.3 gateway runs Java 17. `jython-ia` stays at
+  2.7.3.5, what an 8.3.0 gateway bundles.
+- ts-loader stays on 9 (ts-loader 10 needs TypeScript 7.1) and react-router on 7 (react-router-dom,
+  the gateway's external, has no 8).
 - React 18 + RTK Query + `@inductiveautomation/ignition-web-ui` — the
   `web-ui/` gateway page, bundled via `com.github.node-gradle.node` + webpack.
   React, react-redux and the IA packages are webpack externals (the gateway's copies);

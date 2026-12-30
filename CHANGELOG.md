@@ -3,6 +3,14 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
+## [Unreleased]
+
+### Changed
+- Libraries: Ignition SDK 8.3.11 (was 8.3.6; the module still installs on 8.3.0), Apache MINA sshd
+  2.21.0 (was 2.20.1, with its security fixes of 26/12/2026), JUnit 6.1.3, Gradle 9.9.4, Node 26.15.1,
+  and newer web-ui packages (webpack-cli 8, sass 2.3.0 and minor releases).
+- The build runs Checkstyle 14.4.0 in `check`. The code changes it asked for alter no behaviour.
+
 ## [4.12.0] - 2026-12-24
 
 ### Changed

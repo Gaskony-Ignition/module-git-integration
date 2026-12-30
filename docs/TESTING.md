@@ -19,6 +19,12 @@ Copy `gradle.template.properties` to `gradle.properties` and fill in the keystor
 
 `test/regression/shots.sh` retakes the Versioning page's pictures in the README.
 
+## Checkstyle
+
+`./gradlew check` (and so `build`) runs Checkstyle 14.4.0 over main and test sources with
+`config/checkstyle/checkstyle.xml`, and any warning fails it. Checkstyle runs on a Java 21 toolchain
+and the module compiles on 17; Gradle downloads a JDK the machine lacks.
+
 ## Designer unit tests
 
 ```bash
