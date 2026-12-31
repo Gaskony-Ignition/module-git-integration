@@ -152,6 +152,17 @@ module.exports = (h) => {
     await scope.getByRole('combobox', { name: label, exact: true }).click();
     await pg.getByRole('option', { name: option, exact: true }).first().click();
   }
+  // A list moves as it opens, and a forced click does not wait for that: it landed on the option beside.
+  async function still(loc) {
+    let last = '';
+    const at = await until(async () => {
+      const b = JSON.stringify(await loc.boundingBox());
+      const same = b === last;
+      last = b;
+      return same || null;
+    }, 5000, 150);
+    if (!at) throw new Error('the option never stopped moving');
+  }
   // The text of any error toast on screen, for a failing check's detail.
   const toastText = async () => (await pg.locator('body').innerText().catch(() => ''))
     .split('\n').filter((l) => /failed|Could not|refused|error/i.test(l)).slice(0, 3).join(' / ');
@@ -1433,6 +1444,7 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
         const disabled = (await opt.getAttribute('aria-disabled', { timeout: 10000 })) === 'true';
         await shot('versioning-policy-refused.png', { height: 640 });
         // Clicked anyway: a disabled option takes no pointer events, so force the click through.
+        await still(opt);
         await opt.click({ force: true });
         await pg.keyboard.press('Escape');
         const now = (await box.innerText()).trim();
@@ -2058,6 +2070,7 @@ with zipfile.ZipFile(out, 'w') as z:
         const opt = pg.getByRole('option', { name: 'Sync — replace (not allowed by policy)', exact: true });
         const disabled = (await opt.getAttribute('aria-disabled', { timeout: 10000 })) === 'true';
         // Clicked anyway: a disabled option takes no pointer events, so force the click through.
+        await still(opt);
         await opt.click({ force: true });
         await pg.keyboard.press('Escape');
         const now = (await box.innerText()).trim();
