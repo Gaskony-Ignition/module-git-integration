@@ -79,11 +79,14 @@ module.exports = (h) => {
   // A password or key reaches xdotool on stdin, never in argv (a key's newlines type as Return).
   const typeSecret = (text) => dk(['exec', '-i', ...xenv(), C, 'xdotool', 'type', '--delay', '20', '--file', '-'], text);
   const wm = (...args) => spawnSync('docker', ['exec', ...xenv(), C, 'wmctrl', ...args], { encoding: 'utf8', env: DENV });
-  // Raise a window by its exact title before clicking in it, so a click never lands on another.
-  // Callers pass a window's exact title or a pattern for it (rowMenu, choose, menu); wmctrl -F takes
-  // only the exact title, so a pattern is first matched to the open window it names. Passed as it
-  // was, a pattern raised nothing, and a row menu aimed at Branch Management, with the main frame in
-  // front, landed on the main frame.
+  // A window's X id by its exact title; null when there is none. wmctrl finds a title by reading every
+  // window the window manager lists, and fails on one that is gone but still listed (openbox can keep one
+  // for the rest of the session), so it is only ever given an id.
+  const winId = (title) => (spawnSync('docker', ['exec', ...xenv(), C, 'xdotool', 'search', '--onlyvisible', '--name', exact(title)],
+    { encoding: 'utf8', env: DENV }).stdout || '').trim().split('\n').pop() || null;
+  // Raise a window by its title before clicking in it, so a click never lands on another. Callers pass a
+  // window's exact title or a pattern for it (rowMenu, choose, menu); a pattern is first matched to the
+  // open window it names.
   const activate = (title) => {
     if (!title) return;
     let t = title;
@@ -91,9 +94,10 @@ module.exports = (h) => {
       const ws = windows();
       if (!ws.some((w) => w.title === title)) t = (ws.find((w) => new RegExp(title).test(w.title)) || {}).title || title;
     } catch (e) { /* probe busy: try the title as given */ }
-    wm('-F', '-a', t);
+    const id = winId(t);
+    if (id) wm('-i', '-a', id);
   };
-  const closeWin = (title) => wm('-F', '-c', title);
+  const closeWin = (title) => { const id = winId(title); if (id) wm('-i', '-c', id); };
 
   // ── the probe ──────────────────────────────────────────────────────────────────────────────
   function probe(...args) {
@@ -1696,6 +1700,8 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         return ok(r) && r.json.config && roles(r.json.config.writePermissions) === roles(want) ? true : null;
       }, 30000, 1000);
       if (!live) throw new Error(`write permission not ${withheld ? 'withheld' : 'restored'} after the scan`);
+      // An open merge holds back every commit but its own.
+      if (dexec(`test -f ${DATA}/.git/MERGE_HEAD && echo y || echo n`) === 'y') return;
       // The record change is config, and the auto-commit of it waits up to 2 minutes for config to
       // be quiet after a branch switch, so it could land inside the next check. Committed here
       // instead. Its answer is not the test: a sweep may have taken the change first. Without
