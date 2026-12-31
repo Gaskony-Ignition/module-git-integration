@@ -88,8 +88,9 @@ async function session(user, password, { on = browser, gw = GW } = {}) {
   // SHOTS (shots.sh): the pictures at twice the pixels, as the README's are.
   const ctx = await on.newContext({ ignoreHTTPSErrors: true, deviceScaleFactor: E.SHOTS ? 2 : 1 });
   // The Create token page is on the git server, which a rig keeps on its own docker network; the check is the URL the
-  // button opens, so serve a stub for that path where this browser cannot reach the server.
-  if (!E.LOCAL) await ctx.route(`https://${BR}:${PORT}/settings/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'token page' }));
+  // button opens, so serve a stub for that path where this browser cannot reach the server, or is the full Chromium
+  // (secureOriginLaunch), which shows the server's 401 as an error page of its own.
+  if (!E.LOCAL || secureOriginLaunch(GW).channel) await ctx.route(`https://${BR}:${PORT}/settings/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'token page' }));
   const pg = await ctx.newPage();
   await pg.goto(gw + '/web/home', { waitUntil: 'load', timeout: 90000 });
   const btn = pg.locator('text=Log In').first();
