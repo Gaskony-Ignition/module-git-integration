@@ -3,7 +3,7 @@
 # runner container on the host network, which gives that container root on the host: run it only
 # where that is acceptable). See docs/TESTING.md.
 #   test/regression/docker.sh [--ignition <version>] [--only <phase>[,<phase>]] [--keep] [--rebuild] [--refusal] [--modl <file>]
-# --ignition picks the gateway (8.3.10 unless given; 2027.2.0-beta4 builds and installs the 2027 file, -Ptarget2027).
+# --ignition picks the gateway (8.3.10 unless given; 2027.2.0-beta5 builds and installs the 2027 file, -Ptarget2027).
 # Builds three images (gitreg-gateway: Ignition 8.3.10 with git; gitreg-gitserver; gitreg-runner:
 # Node, Playwright, the docker CLI, JDK 17), rebuilding one whose Dockerfile changed. Builds the
 # module afresh, unsigned, in the runner (or takes the .modl --modl names), then runs

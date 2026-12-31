@@ -8,7 +8,7 @@ Git Integration ships two files per release, built from the same code (GAS-453):
 | `GitIntegration-<version>-ignition2027.modl` | Ignition 2027 | `2027.2.0` | `./gradlew build -Ptarget2027` |
 
 Ignition 2027 is a beta (pre-release) from Inductive Automation. The 2027 file is tested on
-2027.2.0-beta4 only, and may need rebuilding for the final 2027 release. Its Designer side has not been
+2027.2.0-beta5 only, and may need rebuilding for the final 2027 release. Its Designer side has not been
 run on 2027.
 
 ## Why two files
@@ -53,7 +53,7 @@ before; the 2027 form is used only when the 8.3 one is missing.
 - **Tag configuration read (`GitTagManager.readConfigs`).** 8.3's
   `getTagConfigsAsync(List, boolean, boolean)` became `getTagConfigsAsync(TagConfigQuery)`. The tag
   snapshot calls the 2027 form by reflection (the class is not in the 8.3 SDK) only when the 8.3
-  method is missing. `GitTagManager2027Test` runs that read against the 2027.2.0-beta4 SDK; the
+  method is missing. `GitTagManager2027Test` runs that read against the 2027.2.0-beta5 SDK; the
   Designer's tag snapshot itself has not been run on 2027.
 
 Nothing else differed: sign-in, the commissioning screen and the Versioning page work on both
@@ -64,7 +64,7 @@ versions unchanged.
 - Unit: `ProjectPropsTest` (2027's `getIdps()` list: one, several, blank names, none, and an object
   without the method) and `LegacyStoreTest` (present when the class loads, absent when it is missing,
   and the 8.3 SDK has the store). `GitTagManager2027Test` (`./gradlew :gateway:test2027`, needs a Java 25
-  toolchain) links the module's classes, built against 8.3, to the 2027.2.0-beta4 SDK with a stand-in
+  toolchain) links the module's classes, built against 8.3, to the 2027.2.0-beta5 SDK with a stand-in
   tag provider: the 8.3 call fails with `NoSuchMethodError` as on a 2027 gateway, and the query built
   by reflection must ask for the paths, recursive, local properties only.
 - Suites (`docs/TESTING.md`, "Ignition 2027"): `IGNITION=<version>` picks the gateway for `run.sh`
@@ -72,7 +72,7 @@ versions unchanged.
   gateway starts, `run.sh` reads `requiredIgnitionVersion` from the file's `module.xml` and stops if it
   is not the gateway's major; after a `--local` install it stops unless the module's row on the
   gateway's module list is `ACTIVE` (`module-state.js`). `regression2027` and `web2027` are the gateway
-  and web phases on 2027.2.0-beta4 with the 2027 file; `refusal` and `refusal2027` install the other
+  and web phases on 2027.2.0-beta5 with the 2027 file; `refusal` and `refusal2027` install the other
   version's file and pass only if the gateway does not run it and its log says why.
 - The ignored-changes check expects the platform's own actor form on 2027
   (`idp:<provider>:<path>:<name>`): that one is the platform's record, which the module reports as
