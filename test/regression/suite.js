@@ -3,7 +3,7 @@
 // `web` (web.js, the Versioning page in a browser) and `designer` (designer.js, the real Designer) are
 // not in that list: run each alone on a fresh gateway.
 // Nor is `scheduled` (the module's timers and start-up migrations; it restarts this suite's gateway).
-// Env from run.sh: GW_URL GW_PASS CONTAINER LOCAL RIG_TOOL RIG_NAME RIG_RIG GIT_PORT BR W_PW R_PW STATE_DIR.
+// Env from run.sh: GW_URL GW_PASS MODL CONTAINER LOCAL RIG_TOOL RIG_NAME RIG_RIG GIT_PORT BR W_PW R_PW STATE_DIR.
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
@@ -117,6 +117,9 @@ const plat = (m, p, b, h) => call(m, GW + '/data/api/v1' + p, b, h);
 const ok = (r) => r.status >= 200 && r.status < 300 && !r.json.error;
 const refused = (r) => r.status >= 400;
 const q = encodeURIComponent;
+
+// The Designer's own calls, as a signed-in Designer session (designer-rpc.js).
+const designerRpc = require('./designer-rpc.js')({ E, rsh });
 
 // ── results ────────────────────────────────────────────────────────────────────────────────────
 const rows = [];
@@ -1627,6 +1630,69 @@ async function conflictsSeparate() {
       && out.merging === false && gw,
     `resolve ${r.status} on disk=${resolved}; abort ${a.status} ${a.text.slice(0, 160)}; ${JSON.stringify(out)}; gateway has ours2=${!!gw}`);
   });
+  await check('Take ours then Take theirs on the same file, and the reverse, by the Designer\'s call (Separate): each leaves the side taken last on disk and in the index, a side that deleted the file leaves none, and the merge commit holds them', async () => {
+    try {
+      return await retakeByDesigner(R, '', (f) => f, `${T}s`, (F) => retakeMerge(R, 'dev', 'example-a', F,
+        () => api('POST', '/project-push', A), () => api('POST', '/project-pull', { ...A, resolve: true })));
+    } finally {
+      // Level with the remote, and no merge open, for the checks after, whatever happened above.
+      cgit(R, 'reset -q --hard origin/main');
+      await scanProjects();
+    }
+  });
+}
+
+// A side taken and then the other, on the same file, by the call the Designer's Merge Conflicts dialog
+// makes (it keeps every row, so a choice can be changed until Finish merge). f1 and f2 are edited on
+// both sides, taken in both orders; d1 and d2 are deleted by ours and edited by theirs, so taking ours is
+// no file at all. rel: the repository's folder; named: a file's path there as the Designer names it.
+async function retakeByDesigner(rel, dir, named, T, openMerge) {
+  const F = ['f1', 'f2', 'd1', 'd2'].map((n) => `${dir}rt-${n}-${T}.txt`);
+  const [f1, f2, d1, d2] = F;
+  const blob = (text) => text === null ? '' : cgit(rel, `rev-parse ${text}`);
+  const relp = rel === '.' ? '' : `${rel}/`;
+  // On disk, and every stage of the index: "ours" or "theirs" is that side's file, at stage 0 alone.
+  const state = (f) => {
+    const disk = dexec(`cat ${DATA}/${relp}${f} 2>/dev/null || echo none`);
+    const index = cgit(rel, `ls-files -s -- ${f}`).split('\n').filter(Boolean).map((l) => l.split(/\s+/).slice(1, 3).join(':'));
+    return { disk, index: index.join(',') };
+  };
+  const { ours, tip, error } = await openMerge(F);
+  if (error) return pass(false, error);
+  const want = (f, side) => {
+    const gone = side === 'OURS' && (f === d1 || f === d2);
+    return JSON.stringify(gone ? { disk: 'none', index: '' }
+      : { disk: `${side.toLowerCase()} ${path.basename(f)}`, index: `${blob(`${side === 'OURS' ? ours : tip}:${f}`)}:0` });
+  };
+  const bad = [];
+  for (const [f, first, then] of [[f1, 'OURS', 'THEIRS'], [f2, 'THEIRS', 'OURS'], [d1, 'OURS', 'THEIRS'], [d2, 'THEIRS', 'OURS']]) {
+    for (const side of [first, then]) {
+      const [a] = await designerRpc('Example_A', [['resolveConflict', 'Example_A', named(f), side]]);
+      const got = JSON.stringify(state(f));
+      if (a.value !== true || got !== want(f, side)) bad.push(`${path.basename(f)} ${side === first ? first : `${first} then ${then}`}: answered ${a.error || a.value}, ${got} want ${want(f, side)}`);
+    }
+  }
+  const [m] = await designerRpc('Example_A', [['completeMergeCommit', 'Example_A', 'admin']]);
+  const head = cgit(rel, 'rev-parse HEAD');
+  const inCommit = F.map((f) => cgit(rel, `ls-tree -r HEAD -- ${f}`).split(/\s+/)[2] || '').join(',');
+  const wantCommit = [blob(`${tip}:${f1}`), blob(`${ours}:${f2}`), blob(`${tip}:${d1}`), ''].join(',');
+  const parents = parentsOf(rel, head).join(',') === `${ours},${tip}`;
+  return pass(!bad.length && m.value === true && parents && inCommit === wantCommit,
+    `${bad.join('; ') || 'every take right'}; finish ${m.error || m.value} parents=${parents}; the merge holds ${inCommit} want ${wantCommit}`);
+}
+// The merge those files conflict in: a base pushed, theirs committed on the server, ours in the container.
+async function retakeMerge(rel, server, repo, F, push, pull) {
+  const text = (side, f) => `${side} ${path.basename(f)}\n`;
+  const all = (side, list) => Object.fromEntries(list.map((f) => [f, text(side, f)]));
+  commitFiles(rel, all('base', F), 'retake base');
+  const pushed = await push();
+  const tip = remoteFiles(server, repo, all('theirs', F), 'retake theirs');
+  commitFiles(rel, all('ours', F.slice(0, 2)), 'retake ours');
+  cgit(rel, `rm -q -- ${F[2]} ${F[3]}`);
+  cgit(rel, `commit -q -m "retake ours deletes" -- ${F[2]} ${F[3]}`);
+  const ours = cgit(rel, 'rev-parse HEAD');
+  const p = await pull();
+  return ok(pushed) && ok(p) && p.json.merging ? { ours, tip } : { error: `push ${pushed.status} ${pushed.text.slice(0, 160)}; pull ${p.status} ${p.text.slice(0, 200)}` };
 }
 
 // A second gateway user, a copy of admin with its password, signed in in a context of its own.
@@ -1944,6 +2010,124 @@ async function comb() {
       && outside.status === 400 && ok(r1) && ok(r2) && ok(f) && done.parents && done.meta === 'admin|Merge origin/main' && done.cc === 'theirs' && done.code
       && done.merge === '' && loaded && ok(pushed),
     `pull ${p.status} ${p.text.slice(0, 160)}; groups ${groups}; outside ${outside.status} ${outside.json.error}; resolves ${r1.status} ${r2.status}; finish ${f.status} ${f.text.slice(0, 120)} ${JSON.stringify(done)}; loaded ${!!loaded}; push ${pushed.status}`);
+  });
+  // Work on a branch the gateway has never asked the host about, the git server holding the host's first
+  // answer (hold-api) until a second after the work began. Asked before the repository lock, that
+  // answer ("not protected") is waited for and the lock is free meanwhile. Asked under it, either the
+  // lock is held for the wait (GET /status and the list read are slow) or the branch counts as
+  // protected (a pull only fast-forwards, a switch does not commit). The branch is one commit ahead and
+  // one behind. pre: an ask already under way when the work starts.
+  const firstAsk = async (work, { pre } = {}) => {
+    const T = Date.now().toString(36);
+    const B = `ask-${T}`;
+    await until(async () => cgit('.', 'status --porcelain') === '', 40000, 1000);
+    srv(`ln -sfn . ${D}/dev/web && git -C ${D}/dev/gateway.git branch -f ${B} main`);
+    const rem = await api('POST', '/remote', { uri: `${SRV.dev}/web/gateway.git`, branch: B, mode: 'inline', username: 'writer', password: E.W_PW });
+    const prs = await api('POST', '/branch-prs-settings', { provider: 'github', apiBase: `${SRV.dev}/api/v3`, credentialId: credId.writer });
+    await until(async () => cgit('.', 'status --porcelain') === '', 40000, 1000);
+    const theirs = remoteCommit('dev', 'gateway', `git checkout -q ${B} && echo theirs > config/regtest-ask-theirs-${T}.txt && git add -A && git commit -qm "ask theirs"`, `git push -q origin HEAD:${B}`);
+    const n = logLines().length;
+    const asked = () => logLines().slice(n).some((l) => l.includes(' HOLD ') && l.includes(`/branches/${B} `));
+    srv(`touch ${D}/hold-api`);
+    try {
+      cgit('.', `checkout -q -b ${B}`);
+      const ours = commitFiles('.', { [`config/regtest-ask-ours-${T}.txt`]: 'ours\n' }, 'ask ours');
+      const before = pre ? pre() : null;
+      if (pre) await until(async () => asked(), 15000, 100);
+      const going = work(T);
+      const held = !!(await until(async () => asked(), 15000, 100));
+      const t0 = Date.now();
+      const st = await api('GET', '/status');
+      const un = await api('GET', '/uncommitted?repo=config');
+      const waited = Date.now() - t0;
+      await sleep(Math.max(0, 1000 - waited));
+      srv(`rm -f ${D}/hold-api`);
+      const did = await going;
+      if (before) await before;
+      const head = cgit('.', `rev-parse ${B}`);
+      return { B, T, ours, theirs, did, head, parents: parentsOf('.', head).join(','), free: ok(rem) && ok(prs) && held && ok(st) && ok(un) && waited < 1500,
+        said: `remote ${rem.status} prs ${prs.status} asked=${held}; status and list took ${waited} ms while it was` };
+    } finally {
+      srv(`rm -f ${D}/hold-api`);
+      if (refAt('.', 'MERGE_HEAD')) cgit('.', 'merge --abort');
+      await until(async () => cgit('.', 'status --porcelain') === '', 20000, 1000);
+      if (cgit('.', 'rev-parse --abbrev-ref HEAD') !== 'main') await api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+      cgit('.', `branch -D ${B}`);
+      await api('POST', '/branch-prs-settings', { provider: 'github', apiBase: '', credentialId: 0 });
+      await api('POST', '/remote', { uri: `${SRV.dev}/gateway.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
+      srv(`rm -f ${D}/dev/web && git -C ${D}/dev/gateway.git branch -D ${B} >/dev/null 2>&1 || true`);
+    }
+  };
+  const designerPull = async () => (await designerRpc('Example_A', [['pull', 'Example_A', 'admin', 'origin', false, false, false]]))[0];
+  const merged = (r) => r.parents === `${r.ours},${r.theirs}`;
+  await check('The Designer\'s Pull (Combined) asks the host whether the branch is protected before taking the repository lock: a slow first answer holds nothing up, and the pull goes by it and merges', async () => {
+    const r = await firstAsk(designerPull);
+    return pass(r.free && r.did.value === true && merged(r), `${r.said}; pull ${r.did.error || r.did.value}; parents ${r.parents} want ${r.ours},${r.theirs}`);
+  });
+  await check('The Designer\'s Pull (Combined) while the page is already asking the host about the branch waits for that answer, and merges', async () => {
+    const r = await firstAsk(designerPull, { pre: () => api('GET', '/remote') });
+    return pass(r.free && r.did.value === true && merged(r), `${r.said}; pull ${r.did.error || r.did.value}; parents ${r.parents} want ${r.ours},${r.theirs}`);
+  });
+  await check('The page\'s Pull goes by the host\'s slow first answer, asked before the lock, and merges', async () => {
+    const r = await firstAsk(() => api('POST', '/config-pull', {}));
+    return pass(r.free && ok(r.did) && merged(r), `${r.said}; pull ${r.did.status} ${r.did.text.slice(0, 200)}; parents ${r.parents} want ${r.ours},${r.theirs}`);
+  });
+  await check('A branch switch goes by the host\'s slow first answer, asked before the lock, and commits the pending config change before it leaves', async () => {
+    const r = await firstAsk(async (T) => {
+      await api('POST', '/commit-hold', { repo: 'config' });
+      writeIn(`config/regtest-ask-pending-${T}.txt`, 'pending\n');
+      return api('POST', '/branch-checkout', { repo: 'config', branch: 'main' });
+    });
+    const last = cgit('.', `log -1 --format=%s ${r.head}`);
+    const files = cgit('.', `show --name-only --format= ${r.head}`);
+    const left = fileIn(`config/regtest-ask-pending-${r.T}.txt`);
+    return pass(r.free && r.did.json.ok && last === 'Config changes before switching branch' && files === `config/regtest-ask-pending-${r.T}.txt` && r.parents === r.ours && left === '',
+      `${r.said}; switch ${r.did.status} ${r.did.text.slice(0, 160)}; last commit "${last}" holds ${files}; still on main "${left}"`);
+  });
+  await check('A push waiting on a slow remote holds up no commit (Combined): the auto-commit\'s, the page\'s and the Designer\'s are made while it waits, and it sends what was there when it began', async () => {
+    const T = Date.now().toString(36);
+    // A check before this one may have held the auto-commit (45 s).
+    await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
+    await until(async () => cgit('.', 'status --porcelain') === '', 40000, 1000);
+    const first = await configChange();
+    const head = cgit('.', 'rev-parse HEAD');
+    const n = logLines().length;
+    srv(`touch ${D}/hold-gateway`);
+    let push = null, held = false, going, late = '';
+    const took = {}, made = {};
+    const timed = async (what, fn) => { const t0 = Date.now(); const r = await fn(); took[what] = Date.now() - t0; if (push) late += ` ${what}`; return r; };
+    try {
+      going = api('POST', '/push', {}).then((r) => { push = r; });
+      held = !!(await until(async () => logLines().slice(n).some((l) => / HOLD .*\/gateway\.git\//.test(l)), 20000, 200));
+      // One more file for the resource in the commit being sent, which an auto-commit would fold into it.
+      asGw(`echo late > ${DATA}/config/resources/core/ignition/holiday/${first.name}/late-${T}.txt`);
+      made.auto = await timed('auto-commit', async () => { try { return (await configChange()).commit.hash; } catch (e) { return ''; } });
+      await api('POST', '/commit-hold', { repo: 'config' });
+      writeIn(`config/regtest-slow-${T}.txt`, 'page\n');
+      made.page = await timed('page commit', () => api('POST', '/commit-changes', { repo: 'config', paths: [`config/regtest-slow-${T}.txt`], message: `slow page ${T}` }));
+      writeIn(`projects/Example_A/slow-${T}.txt`, 'designer\n');
+      made.designer = (await timed('Designer commit', () => designerRpc('Example_A', [['commit', 'Example_A', 'admin', [`slow-${T}.txt`], `slow designer ${T}`, 'false']])))[0];
+    } finally { srv(`rm -f ${D}/hold-gateway`); }
+    await going;
+    const sent = bareRev('dev', 'gateway', 'refs/heads/main');
+    const log = cgit('.', `log --format=%s ${head}..HEAD`).split('\n');
+    const kept = cgit('.', `merge-base --is-ancestor ${head} HEAD && echo y || echo n`) === 'y';
+    const ahead = (await api('GET', '/remote')).json.ahead;
+    const again = await api('POST', '/push', {});
+    return pass(held && !late && ok(push) && sent === head && kept && made.auto && ok(made.page) && made.designer.value === true && log.length === 3
+      && log[0] === `slow designer ${T}` && log[1] === `slow page ${T}` && ahead === 3 && ok(again) && bareRev('dev', 'gateway', 'refs/heads/main') === cgit('.', 'rev-parse HEAD'),
+    `held=${held}; took ms ${JSON.stringify(took)}; answered only after the push did:${late || ' none'}; push ${push && push.status} ${push && push.text.slice(0, 160)} sent ${sent.slice(0, 7)} want ${head.slice(0, 7)}, still in the branch=${kept}; since: ${JSON.stringify(log)} ahead=${ahead}; page ${made.page && made.page.status} designer ${JSON.stringify(made.designer)}; again ${again.status} ${again.text.slice(0, 120)}`);
+  });
+  await check('Take ours then Take theirs on the same file, and the reverse, by the Designer\'s call (Combined, files of the config, outside the project): each leaves the side taken last on disk and in the index', async () => {
+    await until(async () => cgit('.', 'status --porcelain') === '', 40000, 1000);
+    try {
+      return await retakeByDesigner('.', 'config/', (f) => `/${f}`, `${Date.now().toString(36).slice(-5)}c`, (F) => retakeMerge('.', 'dev', 'gateway', F,
+        () => api('POST', '/push', {}), () => api('POST', '/config-pull', { resolve: true })));
+    } finally {
+      // Level with the remote, and no merge open, for the checks after, whatever happened above.
+      if (refAt('.', 'MERGE_HEAD')) cgit('.', 'reset -q --hard origin/main');
+      await api('POST', '/push', {});
+    }
   });
   await check('Abort merge with a project in Combined puts the gateway repository\'s HEAD and files back and keeps the merge in a backup ref', async () => {
     const T = Date.now().toString(36).slice(-5);
@@ -3327,6 +3511,11 @@ async function scheduled() {
   dexec(`cp /tmp/older.gitignore ${DATA}/.gitignore && echo root > ${DATA}/${rootFile} && chown 2003:2003 ${DATA}/.gitignore ${DATA}/${rootFile}`);
   cgit('.', `add -f .gitignore ${rootFile}`);
   cgit('.', 'commit -q -m "an older repository"');
+  // A certificate the repository tracks, as one from before the never-versioned paths can.
+  const cert = `config/regtest-${T}.pem`;
+  asGw(`echo not-a-key > ${DATA}/${cert}`);
+  cgit('.', `add -f ${cert}`);
+  cgit('.', 'commit -q -m "a tracked certificate"');
   dexec(`rm -f ${DATA}/.git-module-root-denied ${DATA}/.git-module-policy-versioned ${DATA}/.git-module-legacy-migrated`);
   // A resource of a type retired in 3.0.0, with what one could hold: a token in a header.
   const RET = `${DATA}/config/resources/core/com.operametrix.ignition.git/git-trigger/regtest-${T}`;
@@ -3363,6 +3552,14 @@ async function scheduled() {
     const ev = (await events()).find((e) => /^Only config\/ is versioned by default/.test(e.message || ''));
     return pass(lines.includes('/*') && lines.includes('!/config/') && !tracked && fileIn(rootFile).trim() === 'root' && msg && marker === 'y' && ev,
       `rules=${lines.includes('/*')} tracked=${!!tracked} commit=${msg} marker=${marker} event=${ev ? ev.message.slice(0, 80) : 'none'}`);
+  });
+
+  await check('a certificate the repository tracks is taken out at start-up, in a commit that says so, and stays on disk', async () => {
+    const msg = cgit('.', `log -1 --diff-filter=D --format=%s -- ${cert}`);
+    const tracked = cgit('.', `ls-files -- ${cert}`);
+    const disk = fileIn(cert).trim();
+    dexec(`rm -f ${DATA}/${cert}`);
+    return pass(msg === 'Never version keys, certificates or local config' && !tracked && disk === 'not-a-key', `removed by "${msg}" tracked=${!!tracked} on disk="${disk}"`);
   });
 
   await check('versionPolicyOnce: the 3.10 records rule is rewritten so the Git policy is versioned', async () => {

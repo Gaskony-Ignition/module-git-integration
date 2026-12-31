@@ -205,10 +205,7 @@ public final class PageCommit {
                 }
             }
         }
-        for (String p : paths) {
-            git.add().addFilepattern(p).call();
-            git.add().setUpdate(true).addFilepattern(p).call();
-        }
+        ProjectScope.stage(git, paths);
         CommitCommand cmd = git.commit().setMessage(PolicyGate.trailer(message.strip()))
                 .setAmend(amend).setAuthor(authorName, authorEmail == null ? "" : authorEmail);
         paths.forEach(cmd::setOnly);

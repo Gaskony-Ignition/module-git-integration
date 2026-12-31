@@ -132,6 +132,68 @@ class PageMergeTest {
         assertThatThrownBy(() -> PageMerge.abort(git, "alice")).isInstanceOf(Refusal.class);
     }
 
+    /** The index's entries of a file, "stage:blob". */
+    private List<String> index(String path) throws Exception {
+        List<String> out = new java.util.ArrayList<>();
+        var dc = git.getRepository().readDirCache();
+        for (int i = 0; i < dc.getEntryCount(); i++) {
+            if (dc.getEntry(i).getPathString().equals(path)) {
+                out.add(dc.getEntry(i).getStage() + ":" + dc.getEntry(i).getObjectId().name());
+            }
+        }
+        return out;
+    }
+
+    private String staged(ObjectId commit, String path) throws Exception {
+        return "0:" + TreeWalkHelper.blob(git, commit.name(), path).name();
+    }
+
+    @Test
+    void theDesignersOtherSideCanBeTakenAfterTheFirst() throws Exception {
+        String py = "projects/A/res/code.py";
+        String cfg = "config/c.txt";
+
+        GitManager.resolveConflict(tmp, py, "OURS");
+        assertThat(read(py)).isEqualTo("x = 2\n");
+        GitManager.resolveConflict(tmp, py, "THEIRS");
+        assertThat(read(py)).isEqualTo("x = 3\n");
+        assertThat(index(py)).containsExactly(staged(theirs, py));
+
+        GitManager.resolveConflict(tmp, cfg, "THEIRS");
+        assertThat(read(cfg)).isEqualTo("c theirs\n");
+        GitManager.resolveConflict(tmp, cfg, "OURS");
+        assertThat(read(cfg)).isEqualTo("c mine\n");
+        assertThat(index(cfg)).containsExactly(staged(mine, cfg));
+    }
+
+    @Test
+    void theDesignerNamesAResolvedFileOutsideTheProjectAndNothingTheMergeDidNotConflictIn() {
+        GitManager.resolveConflict(tmp, "config/c.txt", "OURS");
+
+        assertThat(GitManager.mergeConflicts(tmp)).containsExactly("config/c.txt", "projects/A/res/code.py",
+                "projects/A/res/resource.json");
+        assertThatThrownBy(() -> GitManager.resolveConflict(tmp, "projects/A/new.txt", "OURS"))
+                .isInstanceOf(Refusal.class);
+    }
+
+    @Test
+    void aSideThatDeletedTheFileLeavesNoFileAndTheOtherSideBringsItBack() throws Exception {
+        git.reset().setMode(org.eclipse.jgit.api.ResetCommand.ResetType.HARD).setRef(mine.name()).call();
+        String py = "projects/A/res/code.py";
+        git.rm().addFilepattern(py).call();
+        git.commit().setMessage("mine deletes").setAuthor("t", "t@example.com").setCommitter("t", "t@example.com").call();
+        assertThat(git.merge().include(theirs).setMessage("Merge other").call().getConflicts()).containsKey(py);
+
+        GitManager.resolveConflict(tmp, py, "OURS");
+        assertThat(read(py)).isNull();
+        assertThat(index(py)).isEmpty();
+        GitManager.resolveConflict(tmp, py, "THEIRS");
+        assertThat(read(py)).isEqualTo("x = 3\n");
+        GitManager.resolveConflict(tmp, py, "OURS");
+        assertThat(read(py)).isNull();
+        assertThat(index(py)).isEmpty();
+    }
+
     /** A file's blob at a ref. */
     static final class TreeWalkHelper {
         static ObjectId blob(Git git, String ref, String path) throws Exception {

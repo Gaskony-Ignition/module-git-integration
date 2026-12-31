@@ -56,7 +56,6 @@ import org.eclipse.jgit.api.FetchCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.LsRemoteCommand;
 import org.eclipse.jgit.api.PullCommand;
-import org.eclipse.jgit.api.PullResult;
 import org.eclipse.jgit.api.PushCommand;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.MergeResult;
@@ -449,23 +448,20 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             pull.setRemote(remoteName);
             setAuthentication(pull, projectName, userName, remoteName);
 
-            // The project's own lock, shared with its sync timer and page routes. The pull's second
-            // fetch runs under it, but the fetch above has already brought everything in.
-            PullResult result = ProjectRemote.pullUnderLock(git, pull,
+            // The project's own lock, shared with its sync timer and page routes: the merge only, as the
+            // fetch above has already brought everything in.
+            ProjectRemote.DesignerPull result = ProjectRemote.pullUnderLock(git, remoteName, pull,
                     GitManager.lockFor(GitManager.repoFor(projectName)));
-            if (!result.isSuccessful()) {
+            if (!result.ok()) {
                 // Check specifically for merge conflicts
-                if (result.getMergeResult() != null
-                        && result.getMergeResult().getMergeStatus()
-                            == MergeResult.MergeStatus.CONFLICTING) {
+                if (result.merge() != null
+                        && result.merge().getMergeStatus() == MergeResult.MergeStatus.CONFLICTING) {
                     Set<String> conflicting = git.status().call().getConflicting();
                     String fileList = String.join("\n", conflicting);
                     throw new RuntimeException("MERGE_CONFLICT:" + fileList);
                 }
                 throw new RuntimeException("Pull failed: " +
-                        (result.getMergeResult() != null
-                                ? result.getMergeResult().getMergeStatus().toString()
-                                : "unknown status"));
+                        (result.merge() != null ? result.merge().getMergeStatus().toString() : "unknown status"));
             }
 
             logger.info("Pull was successful.");
@@ -697,10 +693,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
         }
         try (Git git = getGit(getProjectFolderPath(projectName))) {
             synchronized (GitManager.lockFor(repo)) {
-                for (String change : paths) {
-                    git.add().addFilepattern(change).call();
-                    git.add().setUpdate(true).addFilepattern(change).call();
-                }
+                ProjectScope.stage(git, paths);
 
                 CommitCommand commit = git.commit().setMessage(PolicyGate.trailer(message));
                 if (amend) {
@@ -1707,7 +1700,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
         }
         synchronized (GitManager.lockFor(repo)) {
             return GitManager.resolveConflict(repo.root(),
-                    repo.toRepoPath(filePath, GitManager.getConflictingFiles(repo.root())), stage);
+                    repo.toRepoPath(filePath, GitManager.mergeConflicts(repo.root())), stage);
         }
     }
 
@@ -1779,7 +1772,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
         projectName = project(projectName);
         RepoLocator.Repo repo = GitManager.repoFor(projectName);
         return GitManager.getConflictDiffContent(repo.root(),
-                repo.toRepoPath(filePath, GitManager.getConflictingFiles(repo.root())));
+                repo.toRepoPath(filePath, GitManager.mergeConflicts(repo.root())));
     }
 
     @Override
