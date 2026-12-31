@@ -1858,6 +1858,7 @@ public class DataDirGitManager extends DataDirRemoteSync {
                     List<String> files = changedBetween(repo, before, after);
                     applyConfigToRunningGateway();
                     applyProjects(files);
+                    GitProjectManager.reportEdited(git, files, null, null);
                     return new PullResult(true, after.getName(), files, "");
                 } finally {
                     ConfigAutoCommitter.hold(6_000);

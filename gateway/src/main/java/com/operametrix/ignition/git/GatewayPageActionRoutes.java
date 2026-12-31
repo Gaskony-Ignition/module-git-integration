@@ -186,7 +186,7 @@ public abstract class GatewayPageActionRoutes extends GatewayRouteBase {
             }
             if (p.changed()) {
                 GitProjectManager.importProject(project.trim());
-                getContext().getProjectManager().requestScan();
+                ProjectRemote.reportEdited(project.trim(), p, who);
                 GitEvents.fire(GitEvent.of(GitEvent.PULL).project(project.trim()).user(who).branch(p.branch())
                         .commit(p.commit()).message(p.message()).success());
                 GitAudit.record(GitAudit.PULL, who, project.trim(), p.branch(), p.commit(),
@@ -753,7 +753,6 @@ public abstract class GatewayPageActionRoutes extends GatewayRouteBase {
             DataDirGitManager.applyProjects(changed);
         } else {
             GitProjectManager.importProject(t.project());
-            getContext().getProjectManager().requestScan();
         }
     }
 

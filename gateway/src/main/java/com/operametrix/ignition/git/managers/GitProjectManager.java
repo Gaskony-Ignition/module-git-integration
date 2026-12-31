@@ -1,38 +1,24 @@
 package com.operametrix.ignition.git.managers;
 
-import com.inductiveautomation.ignition.common.StringPath;
 import com.inductiveautomation.ignition.common.gson.Gson;
 import com.inductiveautomation.ignition.common.gson.GsonBuilder;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
-import com.inductiveautomation.ignition.common.gson.JsonSyntaxException;
-import com.inductiveautomation.ignition.common.resourcecollection.Resource;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceBuilder;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceCollectionImmutableException;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceCollectionInvalidException;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourceCollectionManifest;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourceManifest;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceType;
 import com.inductiveautomation.ignition.common.resourcecollection.json.ResourceManifestSerializer;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 import com.inductiveautomation.ignition.gateway.project.ProjectManager;
-import org.apache.commons.lang3.StringUtils;
+import com.operametrix.ignition.git.automation.GitEvent;
+import com.operametrix.ignition.git.automation.GitEvents;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.Stack;
-import java.util.stream.Collectors;
 
 import static com.operametrix.ignition.git.GatewayHook.getContext;
 import static com.operametrix.ignition.git.managers.GitManager.getProjectFolderPath;
@@ -151,245 +137,70 @@ public class GitProjectManager {
         }
     }
 
+    /**
+     * Loads into the running gateway what a Git operation wrote in the project's folder. The files are
+     * already in place, so Ignition is asked to read them (a project scan), never handed the project
+     * back: handing it back wrote every file again, and an edit saved after the files were read, by a
+     * Designer or on disk, was put back to its old text without a word. A scan writes no file, so a
+     * resource the operation did not touch, or one edited since, stays as it is.
+     */
     public static void importProject(String projectName) {
         ProjectManager projectManager = getContext().getProjectManager();
-        Path projectDir = getProjectFolderPath(projectName);
-
-        try {
-            // A project this gateway does not already have cannot be created over a directory
-            // that already has content — createOrReplace refuses a non-empty path for an
-            // unregistered collection ("exists but is not empty"). A clone produces exactly
-            // that, so cloning a project the gateway had never seen failed after the files had
-            // already landed, and the rollback then left them behind with no repository. Let the
-            // scanner adopt it from disk instead; the resources are already correct there.
-            if (!projectManager.getNames().contains(projectName)) {
-                logger.info("Project '" + projectName
-                        + "' is new to this gateway; adopting the cloned files via a scan.");
-                requestScanQuietly(projectManager);
-                return;
-            }
-
-            Set<Resource> resources = importFromFolder(projectDir, projectName);
-            ResourceCollectionManifest projectManifest = loadProjectManifest(projectDir);
-            // Once a project scan has seen the snapshot folders, replacing the project deletes
-            // them: they are not in the resources handed over. Put back what goes missing.
-            Path kept = Files.createTempDirectory("git-snapshots-");
+        if (projectManager.getNames().contains(projectName)) {
             try {
-                for (String dir : SNAPSHOT_DIRS) {
-                    File src = projectDir.resolve(dir).toFile();
-                    if (src.isDirectory()) {
-                        org.apache.commons.io.FileUtils.copyDirectory(src, kept.resolve(dir).toFile());
-                    }
-                }
-                projectManager.createOrReplace(projectName, projectManifest, new ArrayList<>(resources));
-                for (String dir : SNAPSHOT_DIRS) {
-                    restoreMissing(kept.resolve(dir), projectDir.resolve(dir));
-                }
-            } finally {
-                org.apache.commons.io.FileUtils.deleteQuietly(kept.toFile());
-            }
-
-        } catch (ResourceCollectionInvalidException | ResourceCollectionImmutableException | IOException e) {
-            logger.error("An error occurred while importing '" + projectName + "' project.", e);
-            throw new RuntimeException(e);
-        }
-    }
-
-    /** Gateway-resource snapshots kept in a project folder; never project resources. */
-    private static final List<String> SNAPSHOT_DIRS = List.of("tags", "images", "themes");
-
-    /** Copies back every file under {@code from} that is no longer at the same place under {@code to}. */
-    private static void restoreMissing(Path from, Path to) throws IOException {
-        if (!Files.isDirectory(from)) {
-            return;
-        }
-        try (var walk = Files.walk(from)) {
-            for (Path f : (Iterable<Path>) walk.filter(Files::isRegularFile)::iterator) {
-                Path target = to.resolve(from.relativize(f).toString());
-                if (!Files.exists(target)) {
-                    Files.createDirectories(target.getParent());
-                    Files.copy(f, target);
-                }
+                // A project.json Ignition cannot read is the caller's to report; a scan only logs it.
+                loadProjectManifest(getProjectFolderPath(projectName));
+            } catch (IOException | RuntimeException e) {
+                logger.error("An error occurred while importing '" + projectName + "' project.", e);
+                throw new RuntimeException(e);
             }
         }
+        scanProjects(projectManager);
     }
 
-    /** Waits for the scan so the caller's next read sees the project, but never hangs on it. */
-    private static void requestScanQuietly(ProjectManager projectManager) {
+    /**
+     * Waits for a project scan that began after this call. Asked while a scan is running, Ignition
+     * answers with that one, which may have passed the changed files already; once it is over, the
+     * next answer is of a scan that began later. Waits 30 s for each at most: the files are in place,
+     * and the project shows them when the scan ends.
+     */
+    static void scanProjects(ProjectManager projectManager) {
         try {
+            projectManager.requestScan().get(30, java.util.concurrent.TimeUnit.SECONDS);
             projectManager.requestScan().get(30, java.util.concurrent.TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
-            logger.warn("Scan after cloning a new project did not complete in time; "
-                    + "the project appears once the next scan picks it up.", e);
+            logger.warn("The project scan after a Git operation did not finish in time; the gateway shows the"
+                    + " changed files once it does.", e);
         }
     }
 
-    public static Set<Map.Entry<String, byte[]>> listFiles(Path projectPath) {
-        Set<Map.Entry<String, byte[]>> resources = new HashSet<>();
-        Stack<File> stack = new Stack<>();
-        File directory = projectPath.toFile();
-
-        stack.push(directory);
-
-        while (!stack.empty()) {
-            File current = stack.pop();
-
-            File[] files = current.listFiles();
-            if (files != null) {
-                for (File file : files) {
-                    if (file.isDirectory()) {
-                        // Don't descend into the git metadata directory — its contents are not
-                        // project resources (and the pack files can be large).
-                        if (!file.getName().equals(".git")) {
-                            stack.push(file);
-                        }
-                    } else {
-                        try {
-                            String path = file.getAbsolutePath().replace(projectPath.toFile().getAbsolutePath(), "");
-                            path = path.substring(1);
-                            path = path.replace("\\", "/");
-                            // Skip non-resource files: git metadata, gateway-resource snapshots
-                            // (tags/images/themes) and the project manifest (read separately by
-                            // loadProjectManifest). Importing these as project resources produces an
-                            // invalid resource collection that breaks the Designer project tree.
-                            if (!isAnIgnitionResource(path)) {
-                                continue;
-                            }
-                            resources.add(new AbstractMap.SimpleEntry<>(path, Files.readAllBytes(file.toPath())));
-                        } catch (IOException e) {
-                            throw new RuntimeException(e);
-                        }
-                    }
-                }
+    /**
+     * Files of {@code changed} (repo-relative, what a pull brought) that no longer hold what HEAD does:
+     * edited while the pull was finishing. The edit is kept, uncommitted, over the pulled version, and
+     * an event says so.
+     */
+    public static List<String> reportEdited(org.eclipse.jgit.api.Git git, List<String> changed, String project,
+                                            String user) {
+        try {
+            Set<String> edited = new java.util.TreeSet<>(IgnitionReformat.realChanges(git.getRepository(),
+                    git.status().call()));
+            edited.retainAll(changed);
+            if (edited.isEmpty()) {
+                return List.of();
             }
+            List<String> files = new ArrayList<>(edited);
+            GitEvent.Builder event = GitEvent.of(GitEvent.PULL);
+            (project == null ? event.config() : event.project(project)).user(user).files(files);
+            GitEvents.fire(event.warning(files.size() + " file(s) the pull changed were edited while it finished: "
+                    + String.join(", ", files.stream().limit(10).toList()) + (files.size() > 10 ? ", …" : "")
+                    + ". The edit is kept, uncommitted; the pulled version is in the last commit."));
+            return files;
+        } catch (Exception e) {
+            logger.warn("Could not check for files edited during a pull", e);
+            return List.of();
         }
-        return resources;
-    }
-
-    public static boolean isAnIgnitionResource(String resource) {
-        // A resource always lives below a module folder. A loose file at the project root (a README,
-        // a .gitattributes) was grouped under its own name and imported as an empty folder resource
-        // of that name, which the Designer then held as an unsaved edit after the next reload, and
-        // which blocked its Pull and Checkout.
-        return resource.contains("/")
-                && !resource.startsWith(".git")
-                && !resource.startsWith("tags")
-                && !resource.startsWith("images")
-                && !resource.startsWith("themes")
-                && !resource.equals("project.json");
-    }
-
-    public static Set<Resource> importFromFolder(Path projectPath, String projectName) throws ResourceCollectionInvalidException, IOException {
-        Set<Resource> resources = new HashSet<>();
-        Set<StringPath> createdFolders = new HashSet<>();
-
-        Set<Map.Entry<String, byte[]>> files = listFiles(projectPath);
-        Map<String, List<Map.Entry<String, byte[]>>> filesByDir = files.stream()
-                .collect(Collectors.groupingBy(e -> StringUtils.substringBeforeLast(e.getKey(), "/")));
-
-        // A directory must be imported as a folder — not a leaf resource — when either:
-        //   (a) it is a module folder (a depth-1 path that is just a module id, e.g.
-        //       "com.inductiveautomation.perspective"): a real resource always carries a type, so a
-        //       depth-1 path is never a leaf; or
-        //   (b) it is an ancestor of another resource directory (it has children).
-        // 8.3 writes folder-level resource.json manifests (module/type/organizational folders), so the
-        // mere presence of a resource.json no longer implies a leaf. Importing such a path as a leaf
-        // yields a non-folder where Ignition expects a folder — e.g. the save-time
-        // "non-folder in the way at 'com.inductiveautomation.perspective'" error. Note (a) is needed in
-        // addition to (b) because a fresh module folder can exist on disk with no children yet (the
-        // child, such as Perspective session-props, is created on the first save).
-        Set<StringPath> folderPaths = new HashSet<>();
-        for (String resourcePath : filesByDir.keySet()) {
-            StringPath ancestor = StringPath.parse(resourcePath).getParentPath();
-            while (ancestor != null && ancestor.getPathLength() > 0) {
-                folderPaths.add(ancestor);
-                ancestor = ancestor.getParentPath();
-            }
-        }
-
-        filesByDir.forEach((resourcePath, listOfFileNodes) -> {
-                    StringPath stringPath = StringPath.parse(resourcePath);
-                    resources.addAll(createParentFolderResources(projectName, stringPath, createdFolders));
-                    String manifestPath = String.format("%s/%s", resourcePath, "resource.json");
-
-                    ResourceManifest resourceManifest = removeResourceManifest(manifestPath, listOfFileNodes);
-
-                    boolean isFolder = stringPath.getPathLength() <= 1 || folderPaths.contains(stringPath);
-
-                    if (resourceManifest != null && !isFolder) {
-
-                        Map<String, byte[]> dataMap = createDataMap(resourceManifest, listOfFileNodes);
-
-                        resources.add(createResourceBuilder(projectName, stringPath, resourceManifest, dataMap).build());
-                    } else if (!createdFolders.contains(stringPath)) {
-                        resources.add(createResourceBuilder(projectName, stringPath, ResourceManifest.newBuilder().build(), new HashMap<>()).setFolder(true).build());
-                        createdFolders.add(stringPath);
-                    }
-                });
-
-        return resources;
-    }
-
-    private static ResourceManifest removeResourceManifest(String manifestPath, List<Map.Entry<String, byte[]>> listOfFileNodes) {
-        return listOfFileNodes.stream()
-                .filter(e -> manifestPath.equals(e.getKey()))
-                .findFirst()
-                .map(entry -> {
-                    listOfFileNodes.remove(entry);
-                    try {
-                        return RESOURCE_GSON.fromJson(new String(entry.getValue(), StandardCharsets.UTF_8), ResourceManifest.class);
-                    } catch (JsonSyntaxException e) {
-                        logger.infof("Malformed resource.json at %s, unable to remove", entry.getKey(), e);
-                        return null;
-                    }
-                }).orElse(null);
-    }
-
-
-    private static List<Resource> createParentFolderResources(String projectName, StringPath resourcePath, Set<StringPath> ignoreList) {
-        List<Resource> folders = new ArrayList<>();
-        StringPath currentPath = resourcePath.getParentPath();
-        while (currentPath != null && currentPath.getPathLength() > 0 &&
-                !ignoreList.contains(currentPath)) {
-            folders.add(createResourceBuilder(projectName, currentPath,
-                    ResourceManifest.newBuilder().build(), new HashMap<>())
-                    .setFolder(true)
-                    .build());
-            ignoreList.add(currentPath);
-            currentPath = currentPath.getParentPath();
-        }
-
-        return folders;
-    }
-
-    private static Map<String, byte[]> createDataMap(ResourceManifest resourceManifest, List<Map.Entry<String, byte[]>> listOfFileNodes) {
-        List<String> allowedFiles = resourceManifest.getFiles();
-        HashMap<String, byte[]> dataMap = new HashMap<>();
-        listOfFileNodes.forEach(e -> {
-            String filename = StringUtils.substringAfterLast(e.getKey(), "/");
-            if (allowedFiles.contains(filename)) {
-                dataMap.put(filename, e.getValue());
-            }
-        });
-        return dataMap;
-    }
-
-    private static ResourceBuilder createResourceBuilder(String projectName, StringPath resourcePath, ResourceManifest manifest, Map<String, byte[]> dataMap) {
-        String moduleId = resourcePath.getPathComponent(0);
-        String resourceType = (resourcePath.getPathLength() > 1) ? resourcePath.getPathComponent(1) : null;
-        String subPath = (resourcePath.getPathLength() > 2) ? resourcePath.subPath().subPath().toString() : "";
-        return Resource.newBuilder()
-                .setResourceCollectionName(projectName)
-                .setResourcePath(new ResourcePath(new ResourceType(moduleId, resourceType), subPath))
-                .setDataBytes(dataMap)
-                .setRestricted(manifest.isRestricted())
-                .setAttributes(manifest.getAttributes())
-                .setApplicationScope(manifest.getScope())
-                .setDocumentation(manifest.getDocumentation())
-                .setVersion(manifest.getVersion())
-                .setOverridable(manifest.isOverridable());
     }
 
     public static ResourceCollectionManifest loadProjectManifest(Path projectPath) throws IOException {
@@ -407,5 +218,4 @@ public class GitProjectManager {
 
         return new ResourceCollectionManifest(title, description, enabled, inheritable, parent);
     }
-
 }

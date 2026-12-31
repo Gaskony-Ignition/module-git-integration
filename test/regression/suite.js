@@ -700,6 +700,7 @@ async function sep1() {
   });
   await projectRemote();
   await conflictsSeparate();
+  await editsDuringPull();
   await check('history, commit-files and file-diff take ?project= (Separate)', async () => {
     const h = (await api('GET', '/history?project=Example_B&skip=0&limit=5')).json.commits || [];
     const f = (await api('GET', `/commit-files?project=Example_B&hash=${ls.b}`)).json;
@@ -1659,6 +1660,90 @@ async function conflictsSeparate() {
   });
 }
 
+// A resource saved while a pull is finishing (the merge is made, the gateway not yet loaded): by the
+// Designer's own File > Save (the platform's projects RPC) and by a write to the file, each starting the moment
+// the pull moves the branch (designer-rpc's platform:edit and disk:edit). A pull that hands the whole
+// project back to Ignition puts such a file back to what it read a moment before.
+async function editsDuringPull(combined = false) {
+  const mode = combined ? 'Combined' : 'Separate';
+  const [repo, bareName, inRepo] = combined ? ['.', 'gateway', 'projects/Example_A/'] : ['projects/Example_A', 'example-a', ''];
+  const R = 'projects/Example_A';
+  const A = { project: 'Example_A' };
+  const RD = 'ignition/script-python';
+  const T = Date.now().toString(36).slice(-5);
+  const P = `${RD}/edp-${T}`;
+  const REF = `${DATA}/${combined ? '' : `${R}/`}.git/refs/heads/main`;
+  const RP = `${inRepo}${P}`;
+  const ours = combined ? R : '.';
+  const read = (f) => ['platform:read', `${P}/${f}`, 'code.py'];
+  const make = (f, text) => `mkdir -p ${RP}/${f} && printf '${text}\\n' > ${RP}/${f}/code.py && printf '%s' '${RES_JSON.trim()}' > ${RP}/${f}/resource.json`;
+  const count = (text, what) => ((text || '').match(new RegExp(`^${what} = `, 'gm')) || []).length;
+  const pulls = {
+    'The Designer\'s Pull': async () => (await designerRpc('Example_A', [['pull', 'Example_A', 'admin', 'origin', false, false, false]]))[0],
+    'The page\'s Pull': async () => { const r = await (combined ? api('POST', '/config-pull', {}) : api('POST', '/project-pull', A)); return ok(r) && r.json.changed ? { value: true } : { error: `${r.status} ${r.text.slice(0, 200)}` }; },
+  };
+  // The edits, waiting for the branch to move; then the pull.
+  const during = async (edits, pull) => {
+    const ready = edits.map((e, i) => `/tmp/edp-ready-${T}-${i}`);
+    dexec(`rm -f ${ready.join(' ')}`);
+    const going = edits.map(([fn, ...args], i) => designerRpc('Example_A', [[fn, REF, ready[i], ...args]]).then((r) => r[0], (e) => ({ error: e.message })));
+    if (!await until(async () => dexec(`ls ${ready.join(' ')} 2>/dev/null | wc -l`) === String(edits.length), 40000, 200)) throw new Error('the edits never got ready');
+    const p = await pull();
+    return { p, made: await Promise.all(going) };
+  };
+  const clean = async () => { cgit(repo, `checkout -q -- ${ours}`); await scanProjects(); };
+  if (combined) await until(async () => cgit('.', 'status --porcelain') === '', 60000, 1000);
+  await (combined ? api('POST', '/push', {}) : api('POST', '/project-push', A));
+  // A few hundred resources, so reading the project takes a real one's time.
+  remoteCommit('dev', bareName, `for i in $(seq 300); do ${make('many$i', 'x = 1')}; done; ${make('disk', 'x = 1')}; ${make('saved', 'x = 1')}; ${make('pulled', 'p = 0')}; ${make('old0', 'x = 1')}; git add -A; git commit -qm "edp start"`);
+  await pulls['The page\'s Pull']();
+  let round = 0;
+  for (const [who, pull] of Object.entries(pulls)) {
+    await check(`${who} (${mode}) while a resource it does not touch is saved from a Designer and another written on disk: every save and write is kept, on disk and in the gateway; what the pull changed, added and deleted is so in both as it answers, and no other file differs`, async () => {
+      const bad = [];
+      const sum = { writes: 0, saves: 0 };
+      for (let k = 0; k < 5; k++) {
+        round++;
+        remoteCommit('dev', bareName, `printf 'p = ${round}\\n' > ${RP}/pulled/code.py; git rm -rq ${RP}/old${round - 1}; ${make(`old${round}`, `x = ${round}`)}; git add -A; git commit -qm "edp ${round}"`);
+        let live;
+        const { p, made } = await during([['disk:edit', '800', `${DATA}/${R}/${P}/disk/code.py`], ['platform:edit', '800', `${P}/saved`, 'code.py']], async () => {
+          const r = await pull();
+          live = await designerRpc('Example_A', [read('pulled'), read(`old${round}`), read(`old${round - 1}`)]);
+          return r;
+        });
+        const [w, s] = made;
+        const disk = { w: count(fileIn(`${R}/${P}/disk/code.py`), 'write'), s: count(fileIn(`${R}/${P}/saved/code.py`), 'save'), p: fileIn(`${R}/${P}/pulled/code.py`).trim(),
+          old: dexec(`ls -d ${DATA}/${R}/${P}/old${round - 1} 2>/dev/null || echo gone`) };
+        const gone = await until(async () => count((await designerRpc('Example_A', [read('saved')]))[0].value, 'save') === s.value, 5000, 500);
+        const st = cgit(repo, `status --porcelain -- ${ours}`).split('\n').map((l) => l.trim().split(/\s+/)[1]).filter((f) => f && !f.startsWith(`${RP}/disk/`) && !f.startsWith(`${RP}/saved/`));
+        sum.writes += w.value || 0; sum.saves += s.value || 0;
+        if (p.value !== true || !(w.value > 5) || !(s.value >= 3) || w.error || s.error) bad.push(`round ${k}: pull ${p.error || p.value} writes ${w.error || w.value} saves ${s.error || s.value}`);
+        if (disk.w !== w.value || disk.s !== s.value || !gone) bad.push(`round ${k}: writes ${w.value} on disk ${disk.w}; Designer saves ${s.value} on disk ${disk.s}, all in the gateway=${!!gone}`);
+        if (live[0].value !== `p = ${round}\n` || live[1].value !== `x = ${round}\n` || live[2].value !== null || disk.p !== `p = ${round}` || disk.old !== 'gone') bad.push(`round ${k}: in the gateway as it answered ${JSON.stringify(live.map((x) => x.value))}, on disk ${disk.p}, ${disk.old}`);
+        if (st.length) bad.push(`round ${k}: also differs ${st.slice(0, 3).join(', ')} (${st.length})`);
+        // The next round starts clean: the edits go, and the page's Pull refuses uncommitted work.
+        await clean();
+      }
+      return pass(!bad.length, `${sum.writes} writes and ${sum.saves} Designer saves over 5 pulls; ${bad.join(' | ')}`);
+    });
+    await check(`${who} (${mode}) with a resource it changed written again while it finishes keeps that edit, uncommitted, over the pulled version, and an event names the file`, async () => {
+      round++;
+      remoteCommit('dev', bareName, `printf 'p = ${round}\\n' > ${RP}/pulled/code.py; git rm -rq ${RP}/old${round - 1}; ${make(`old${round}`, `x = ${round}`)}; git add -A; git commit -qm "edp ${round}"`);
+      const t0 = gwNow();
+      const { p, made } = await during([['disk:edit', '800', `${DATA}/${R}/${P}/pulled/code.py`]], pull);
+      const text = fileIn(`${R}/${P}/pulled/code.py`);
+      const head = cgit(repo, `show HEAD:${RP}/pulled/code.py`);
+      const listed = ((await api('GET', '/uncommitted?project=Example_A')).json.changes || []).map((c) => c.path);
+      const ev = await until(async () => (await events()).find((e) => e.type === 'pull' && e.outcome === 'warning' && Date.parse(e.timestamp) >= t0 - 1000 && e.message.includes(`${P}/pulled/code.py`)), 10000);
+      await clean();
+      return pass(p.value === true && made[0].value > 5 && text.startsWith(`p = ${round}\n`) && count(text, 'write') === made[0].value && head === `p = ${round}` && listed.includes(`${P}/pulled`) && ev,
+        `pull ${p.error || p.value}; writes ${made[0].error || made[0].value}, kept ${count(text, 'write')}; starts "${text.split('\n')[0]}" HEAD "${head}"; uncommitted ${listed.join(',')}; event ${ev ? ev.message.slice(0, 160) : 'none'}`);
+    });
+  }
+  remoteCommit('dev', bareName, `git rm -rq ${RP} && git commit -qm "edp end"`);
+  await pulls['The page\'s Pull']();
+}
+
 // A side taken and then the other, on the same file, by the call the Designer's Merge Conflicts dialog
 // makes (it keeps every row, so a choice can be changed until Finish merge). f1 and f2 are edited on
 // both sides, taken in both orders; d1 and d2 are deleted by ours and edited by theirs, so taking ours is
@@ -1710,6 +1795,31 @@ async function retakeMerge(rel, server, repo, F, push, pull) {
   const ours = cgit(rel, 'rev-parse HEAD');
   const p = await pull();
   return ok(pushed) && ok(p) && p.json.merging ? { ours, tip } : { error: `push ${pushed.status} ${pushed.text.slice(0, 160)}; pull ${p.status} ${p.text.slice(0, 200)}` };
+}
+
+// The gateway repository's op while the git server holds its fetch: a commit by the page and, in Combined, one
+// by a Designer, made meanwhile. late: those that came back only after the op did.
+async function whileFetching(op, T, designer = true) {
+  const n = logLines().length;
+  srv(`touch ${D}/hold-gateway`);
+  let did = null, held = false, going, late = '', made = true;
+  const took = {};
+  const timed = async (what, fn) => { const t0 = Date.now(); const good = await fn(); took[what] = Date.now() - t0; made = made && good; if (did) late += ` ${what}`; };
+  try {
+    going = op().then((r) => { did = r; });
+    held = !!(await until(async () => logLines().slice(n).some((l) => / HOLD .*\/gateway\.git\//.test(l)), 20000, 200));
+    await api('POST', '/commit-hold', { repo: 'config' });
+    writeIn(`config/regtest-net-${T}.txt`, 'page\n');
+    await timed('page commit', async () => ok(await api('POST', '/commit-changes', { repo: 'config', paths: [`config/regtest-net-${T}.txt`], message: `net page ${T}` })));
+    if (designer) {
+      writeIn(`projects/Example_A/net-${T}.txt`, 'designer\n');
+      await timed('Designer commit', async () => (await designerRpc('Example_A', [['commit', 'Example_A', 'admin', [`net-${T}.txt`], `net designer ${T}`, 'false']]))[0].value === true);
+    }
+  } finally { srv(`rm -f ${D}/hold-gateway`); }
+  await going;
+  // The hold taken above keeps the auto-commit off for 45 s: not into the checks after this one.
+  await until(async () => (await api('GET', '/remote')).json.holdMs === 0, 60000, 1000);
+  return { did, held, late, made, said: `held=${held}; took ms ${JSON.stringify(took)}; answered only after it did:${late || ' none'}` };
 }
 
 // A second gateway user, a copy of admin with its password, signed in in a context of its own.
@@ -2135,6 +2245,17 @@ async function comb() {
       && log[0] === `slow designer ${T}` && log[1] === `slow page ${T}` && ahead === 3 && ok(again) && bareRev('dev', 'gateway', 'refs/heads/main') === cgit('.', 'rev-parse HEAD'),
     `held=${held}; took ms ${JSON.stringify(took)}; answered only after the push did:${late || ' none'}; push ${push && push.status} ${push && push.text.slice(0, 160)} sent ${sent.slice(0, 7)} want ${head.slice(0, 7)}, still in the branch=${kept}; since: ${JSON.stringify(log)} ahead=${ahead}; page ${made.page && made.page.status} designer ${JSON.stringify(made.designer)}; again ${again.status} ${again.text.slice(0, 120)}`);
   });
+  await editsDuringPull(true);
+  await check('Update from remote waiting on a slow remote holds up no commit (Combined): the page\'s and the Designer\'s are made while it waits, and it then refuses rather than discard them', async () => {
+    const T = Date.now().toString(36);
+    await until(async () => cgit('.', 'status --porcelain') === '', 60000, 1000);
+    await api('POST', '/push', {});
+    const r = await whileFetching(() => api('POST', '/update-from-remote', {}), T);
+    const log = cgit('.', 'log -2 --format=%s').split('\n');
+    const again = await api('POST', '/push', {});
+    return pass(r.held && !r.late && r.made && r.did.status >= 400 && /commit\(s\) not on the remote/.test(r.did.text) && log[0] === `net designer ${T}` && log[1] === `net page ${T}` && ok(again),
+      `${r.said}; update ${r.did.status} ${r.did.text.slice(0, 200)}; last two ${JSON.stringify(log)}; push ${again.status}`);
+  });
   await check('Take ours then Take theirs on the same file, and the reverse, by the Designer\'s call (Combined, files of the config, outside the project): each leaves the side taken last on disk and in the index', async () => {
     await until(async () => cgit('.', 'status --porcelain') === '', 40000, 1000);
     try {
@@ -2552,6 +2673,21 @@ async function sep3() {
     return pass(ok(d) && kept && ok(i) && f.json.unrelated === true && refused(refusedPush) && ok(j) && parent === remoteTip
       && ok(p) && refused(again),
     `deinit ${d.status} kept=${kept} unrelated=${f.json.unrelated} push-before ${refusedPush.status} join ${j.status} ${j.text.slice(0, 120)} parent ok=${parent === remoteTip} push ${p.status} ${p.text.slice(0, 100)} again ${again.status}`);
+  });
+  await check('Join remote history waiting on a slow remote holds up no commit: one made meanwhile is kept, in what is committed on top and under the ref that keeps the old history', async () => {
+    const T = Date.now().toString(36);
+    await until(async () => cgit('.', 'status --porcelain') === '', 60000, 1000);
+    await api('POST', '/push', {});
+    await api('POST', '/deinit', {});
+    await api('POST', '/init', {});
+    const remoteTip = bareRev('dev', 'gateway', 'main');
+    const r = await whileFetching(() => api('POST', '/config-join', {}), T, false);
+    const parent = cgit('.', 'rev-parse HEAD~1');
+    const kept = cgit('.', 'log --format=%s refs/git-module/before-join').split('\n').includes(`net page ${T}`);
+    const file = cgit('.', `ls-tree -r --name-only HEAD -- config/regtest-net-${T}.txt`);
+    const p = await api('POST', '/push', {});
+    return pass(r.held && !r.late && r.made && ok(r.did) && parent === remoteTip && kept && !!file && ok(p),
+      `${r.said}; join ${r.did.status} ${r.did.text.slice(0, 160)} parent ok=${parent === remoteTip} kept=${kept} file=${file}; push ${p.status} ${p.text.slice(0, 100)}`);
   });
 }
 

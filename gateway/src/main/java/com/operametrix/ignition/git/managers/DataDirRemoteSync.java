@@ -184,6 +184,27 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
         return pullFromBranch(branch, false, keepConflicts);
     }
 
+    /** The branch Push sends to; the caller holds the lock. */
+    private static String pushBranchOf(GitConfigRemoteRecord remote) {
+        try (Git git = GitManager.getGit(dataDir())) {
+            return pushBranch(git.getRepository(), remote);
+        } catch (Exception e) {
+            throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+        }
+    }
+
+    /** Fetches {@code branch} into its tracking ref, outside the repository's lock. */
+    private static void fetchTracking(GitConfigRemoteRecord remote, String branch) {
+        outsideLock(git -> fetchTracking(git, remote, branch));
+    }
+
+    private static Object fetchTracking(Git git, GitConfigRemoteRecord remote, String branch) throws Exception {
+        FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
+                .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
+        authOrigin(git, fetch, remote);
+        return fetchBranch(fetch, branch);
+    }
+
     /** Where Join remote history leaves the branch's previous tip (this gateway's own history). */
     public static final String BEFORE_JOIN_REF = "refs/git-module/before-join";
 
@@ -201,20 +222,27 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
         if (remote == null) {
             throw new RuntimeException("No remote configured.");
         }
+        String branch;
         synchronized (DATA_DIR_LOCK) {
-            if (!isInitialized()) {
-                throw new RuntimeException("Config versioning is not initialised.");
-            }
+            requireInitialised();
             refuseMidOperation();
+            branch = pushBranchOf(remote);
+        }
+        // The network outside the lock, so a slow remote holds up no commit; what is checked below is
+        // read again inside it.
+        fetchTracking(remote, branch);
+        synchronized (DATA_DIR_LOCK) {
+            // Delete versioning may have run since the fetch, and a write now would make a .git again.
+            requireInitialised();
+            refuseMidOperation();
+            if (!branch.equals(pushBranchOf(remote))) {
+                throw new RuntimeException("The branch was switched while the remote was being read."
+                        + " Nothing was changed; try again.");
+            }
             ConfigAutoCommitter.hold(30_000);
             try (Git git = GitManager.getGit(dataDir())) {
                 commitAll("Config changes before joining the remote history");
                 Repository repo = git.getRepository();
-                String branch = pushBranch(repo, remote);
-                FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
-                        .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
-                authOrigin(git, fetch, remote);
-                fetchBranch(fetch, branch);
                 ObjectId tip = repo.resolve(trackingRef(branch));
                 if (tip == null) {
                     throw new RuntimeException(PullGuard.missingBranch(branch, ORIGIN));
@@ -441,8 +469,30 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
             throw new RuntimeException("No remote is configured to update from.");
         }
         String branch = remote.getBranch();
+        boolean fresh;
         synchronized (DATA_DIR_LOCK) {
-            boolean fresh = !isInitialized();
+            fresh = !isInitialized();
+            if (!fresh) {
+                try (Git git = GitManager.getGit(dataDir())) {
+                    refuseUncommittedForReset(git);
+                } catch (RuntimeException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new RuntimeException(e.getMessage() == null ? e.toString() : e.getMessage(), e);
+                }
+            }
+        }
+        if (!fresh) {
+            // The network outside the lock, so a slow remote holds up no commit. A repository made below
+            // is fetched inside it: it has no commit yet, so there is none to hold up, and one made
+            // before the remote's history is in place would part from it.
+            fetchTracking(remote, branch);
+        }
+        synchronized (DATA_DIR_LOCK) {
+            if (fresh == isInitialized()) {
+                throw new RuntimeException("Config versioning was " + (fresh ? "initialised" : "deleted")
+                        + " meanwhile. Nothing was changed; try again.");
+            }
             try {
                 if (fresh) {
                     // Re-establish the repo from the saved remote (post-restore recovery).
@@ -457,14 +507,11 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
                 }
                 try (Git git = GitManager.getGit(dataDir())) {
                     Repository repo = git.getRepository();
-                    if (!fresh) {
+                    if (fresh) {
+                        fetchTracking(git, remote, branch);
+                    } else {
                         refuseUncommittedForReset(git);
                     }
-
-                    FetchCommand fetch = git.fetch().setRemote(ORIGIN).setRemoveDeletedRefs(true)
-                            .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
-                    authOrigin(git, fetch, remote);
-                    fetchBranch(fetch, branch);
 
                     ObjectId remoteId = repo.resolve(trackingRef(branch));
                     if (remoteId == null) {
@@ -952,32 +999,16 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
     /**
      * Load changed project files into the running gateway (Combined: a pull, branch follow or
      * checkout of the gateway repository can change any project). Ignition does not notice files
-     * changing under {@code projects/} on its own.
+     * changing under {@code projects/} on its own. One scan reads every project, and writes none
+     * ({@link GitProjectManager#importProject}).
      *
-     * @param changedPaths repo-relative paths, or null for every project
+     * @param changedPaths repo-relative paths, or null when any project may have changed
      */
     public static void applyProjects(List<String> changedPaths) {
-        try {
-            java.util.Set<String> names = new java.util.TreeSet<>();
-            if (changedPaths == null) {
-                names.addAll(getContext().getProjectManager().getNames());
-            } else {
-                for (String p : changedPaths) {
-                    if (p.startsWith("projects/") && p.indexOf('/', 9) > 9) {
-                        names.add(p.substring(9, p.indexOf('/', 9)));
-                    }
-                }
-            }
-            for (String name : names) {
-                if (getContext().getProjectManager().getNames().contains(name)
-                        && Files.isRegularFile(GitManager.getProjectFolderPath(name).resolve("project.json"))) {
-                    GitProjectManager.importProject(name);
-                }
-            }
-            getContext().getProjectManager().requestScan();
-        } catch (Exception e) {
-            logger.warn("Could not load the changed projects into the gateway", e);
+        if (changedPaths != null && changedPaths.stream().noneMatch(p -> p.startsWith("projects/"))) {
+            return;
         }
+        GitProjectManager.scanProjects(getContext().getProjectManager());
     }
 
     /** Apply on-disk config to the running gateway in-process (no restart). */

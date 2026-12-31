@@ -2,7 +2,6 @@ package com.operametrix.ignition.git.automation;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.gateway.dataroutes.RequestContext;
-import com.operametrix.ignition.git.GatewayHook;
 import com.operametrix.ignition.git.managers.GitManager;
 import com.operametrix.ignition.git.managers.GitProjectManager;
 import com.operametrix.ignition.git.managers.ProjectBackup;
@@ -193,11 +192,6 @@ public final class ReleaseReceiver {
         } catch (Exception e) {
             return failed(project, "The release " + label + " is installed in the project folder, but recording or"
                     + " loading it failed: " + GitEvents.reason(e) + kept, true, installed.backup(), e, resp);
-        }
-        try {
-            GatewayHook.getContext().getProjectManager().requestScan();
-        } catch (Exception e) {
-            logger.warn("Project scan request after installing a release failed.", e);
         }
         boolean keptGit = Files.isDirectory(GitManager.getProjectFolderPath(project).resolve(".git"));
 

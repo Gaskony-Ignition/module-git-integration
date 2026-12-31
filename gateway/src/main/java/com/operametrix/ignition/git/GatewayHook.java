@@ -1409,7 +1409,6 @@ public class GatewayHook extends GatewayProjectRoutes {
                     }
                 } else {
                     GitProjectManager.importProject(project.trim());
-                    getContext().getProjectManager().requestScan();
                 }
                 GitEvent.Builder ev = GitEvent.of(GitEvent.CHECKOUT).user(who).branch(r.branch())
                         .message("Switched to '" + r.branch() + "'" + (r.created() ? " (new tracking branch)" : "")

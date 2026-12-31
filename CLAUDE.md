@@ -70,6 +70,9 @@ No Vision client scope.
 - **Ignition rewrites the JSON it imports** (final newline, apostrophes, `"parent"`,
   `files` order), so git sees those files modified with identical content. Count changes through `IgnitionReformat`,
   never raw `Status`, or Pull always refuses.
+- **Changed project files reach Ignition by a project scan only** (`GitProjectManager.importProject`), never
+  `createOrReplace`: that writes every file back, over an edit saved a moment before. `requestScan()` asked during a
+  scan answers with that one, so wait for two.
 - **Delivery is opt-in per project, only pulls in, and is only set from the
   Projects drawer** — never add a migration that writes one. Off refuses the
   runner; `POST /delivery` keeps runner mode and sync record exclusive (`docs/AUTOMATION.md`).

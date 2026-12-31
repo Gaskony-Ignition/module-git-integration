@@ -45,10 +45,25 @@ public final class ProjectRemote {
     public record Fetched(String branch, int ahead, int behind) {
     }
 
-    /** {@code conflicts}: the files a merge left open stopped on (only when asked to keep it). */
-    public record Pulled(boolean changed, String branch, String commit, String message, List<String> conflicts) {
+    /**
+     * {@code conflicts}: the files a merge left open stopped on (only when asked to keep it);
+     * {@code files}: what the pull changed.
+     */
+    public record Pulled(boolean changed, String branch, String commit, String message, List<String> conflicts,
+                         List<String> files) {
         public Pulled(boolean changed, String branch, String commit, String message) {
-            this(changed, branch, commit, message, List.of());
+            this(changed, branch, commit, message, List.of(), List.of());
+        }
+
+        public Pulled(boolean changed, String branch, String commit, String message, List<String> conflicts) {
+            this(changed, branch, commit, message, conflicts, List.of());
+        }
+    }
+
+    /** {@link GitProjectManager#reportEdited} for a pull by {@link #pull}, once it is loaded. */
+    public static void reportEdited(String project, Pulled p, String user) throws Exception {
+        try (Git git = GitManager.getGit(target(project).repo().root())) {
+            GitProjectManager.reportEdited(git, p.files(), project, user);
         }
     }
 
@@ -274,7 +289,8 @@ public final class ProjectRemote {
                 }
                 ObjectId after = r.resolve(Constants.HEAD);
                 return new Pulled(true, branch, after.getName(), "Pulled " + t.remote() + "/" + upstream
-                        + " into " + branch + " (" + (st == MergeResult.MergeStatus.FAST_FORWARD ? "fast-forward" : "merge") + ")");
+                        + " into " + branch + " (" + (st == MergeResult.MergeStatus.FAST_FORWARD ? "fast-forward" : "merge") + ")",
+                        List.of(), ProjectScope.changedBetween(r, before, after));
             }
         }
     }

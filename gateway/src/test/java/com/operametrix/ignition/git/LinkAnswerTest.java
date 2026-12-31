@@ -118,7 +118,8 @@ class LinkAnswerTest {
 
         link();
 
-        assertThat(loaded).containsExactly("{\"title\":\"remote 2\"}");
+        // Asked twice, the second being the scan that surely began after the files were there.
+        assertThat(loaded).containsExactly("{\"title\":\"remote 2\"}", "{\"title\":\"remote 2\"}");
         assertThat(git.log().call()).hasSize(2);
     }
 
@@ -129,7 +130,8 @@ class LinkAnswerTest {
 
         Exception failed = catchThrowableOfType(Exception.class, this::link);
 
-        assertThat(loaded).as("loaded before the history was fetched").containsExactly("{\"title\":\"remote 2\"}");
+        assertThat(loaded).as("loaded before the history was fetched")
+                .containsExactly("{\"title\":\"remote 2\"}", "{\"title\":\"remote 2\"}");
         assertThat(shown(failed)).contains("now has origin/main's files")
                 .contains("the project folder as it was is kept for 7 days at " + onlyBackup())
                 .endsWith("; the project has no repository yet, link it again to finish");

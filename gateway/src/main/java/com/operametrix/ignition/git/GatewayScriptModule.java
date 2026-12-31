@@ -242,6 +242,9 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 DataDirGitManager.applyConfigToRunningGateway();
             }
             DataDirGitManager.applyProjects(changed);
+            if (changed != null) {
+                GitProjectManager.reportEdited(git, changed, null, null);
+            }
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -450,6 +453,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
 
             // The project's own lock, shared with its sync timer and page routes: the merge only, as the
             // fetch above has already brought everything in.
+            org.eclipse.jgit.lib.ObjectId before = git.getRepository().resolve("HEAD");
             ProjectRemote.DesignerPull result = ProjectRemote.pullUnderLock(git, remoteName, pull,
                     GitManager.lockFor(GitManager.repoFor(projectName)));
             if (!result.ok()) {
@@ -465,7 +469,13 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             }
 
             logger.info("Pull was successful.");
-            GitProjectManager.importProject(projectName);
+            // Nothing came in, nothing to load.
+            org.eclipse.jgit.lib.ObjectId after = git.getRepository().resolve("HEAD");
+            if (!after.equals(before)) {
+                GitProjectManager.importProject(projectName);
+                GitProjectManager.reportEdited(git, ProjectScope.changedBetween(git.getRepository(), before, after),
+                        projectName, userName);
+            }
 
             if (importTags) {
                 GitTagManager.importTagManager(projectName);
@@ -1417,7 +1427,6 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             return;
         }
         GitProjectManager.importProject(projectName);
-        context.getProjectManager().requestScan();
     }
 
     @Override

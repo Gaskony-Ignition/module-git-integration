@@ -26,6 +26,7 @@ public final class DesignerRpc {
     private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     private static String gateway;
     private static String session;
+    private static String open;
 
     public static void main(String[] a) throws Exception {
         gateway = a[0];
@@ -35,6 +36,7 @@ public final class DesignerRpc {
         String[] who = in.readLine().split("\t");
         out.println(answer(() -> {
             login(text(who[0]), text(who[2]));
+            open = text(who[1]);
             Class<?> projects = Class.forName(IGNITION + "project.ProjectsRpc");
             return send(projects, "ignition", "projects", "setProject", text(who[1]), true);
         }));
@@ -74,7 +76,104 @@ public final class DesignerRpc {
         session = id.group(1);
     }
 
+    /**
+     * What the Designer itself does with the open project, over the platform's own projects RPC:
+     * {@code read path file} is the file of a resource as the gateway runs it, or null. {@code edit ref ready ms path file}
+     * makes the file ready, waits for the git ref (a file) to move, as a pull moves it, and then for ms saves that file again
+     * and again (three times at least) as File > Save does, one numbered line more each time; it answers how many saves went through.
+     */
+    private static Object platform(String what, String[] args) throws Exception {
+        if (what.equals("read")) {
+            Object found = resource(args[0]);
+            return found == null ? null : data(found, args[1]);
+        }
+        String path = args[3];
+        String file = args[4];
+        Object found = resource(path);
+        if (!what.equals("edit") || found == null) {
+            throw new IOException(what + ": no resource " + path);
+        }
+        String rc = IGNITION + "resourcecollection.";
+        Class<?> type = Class.forName(rc + "Resource");
+        Method modify = Class.forName(rc + "ChangeOperation").getMethod("newModifyOp", type, Class.forName(rc + "ResourceSignature"));
+        Class<?> projects = Class.forName(IGNITION + "project.ProjectsRpc");
+        long end = moved(args[0], args[1]) + Long.parseLong(args[2]);
+        int saved = 0;
+        while (System.currentTimeMillis() < end || saved < 3) {
+            Object builder = type.getMethod("toBuilder").invoke(found);
+            String text = data(found, file) + "save = " + saved + "\n";
+            builder.getClass().getMethod("putData", String.class, byte[].class)
+                    .invoke(builder, file, text.getBytes(StandardCharsets.UTF_8));
+            Object now = builder.getClass().getMethod("build").invoke(builder);
+            Object change = modify.invoke(null, now, type.getMethod("getResourceSignature").invoke(found));
+            send(projects, "ignition", "projects", "push", new ArrayList<>(List.of(change)));
+            saved++;
+            // As a Designer after a save: what the gateway now holds is what the next save builds on.
+            found = resource(path);
+        }
+        return saved;
+    }
+
+    /** {@code disk:edit ref ready ms file}: as {@code platform:edit}, by writing to the file itself. */
+    private static Object disk(String[] args) throws Exception {
+        long end = moved(args[0], args[1]) + Long.parseLong(args[2]);
+        int written = 0;
+        while (System.currentTimeMillis() < end) {
+            Files.writeString(Path.of(args[3]), "write = " + written + "\n", StandardOpenOption.APPEND);
+            written++;
+            Thread.sleep(3);
+        }
+        return written;
+    }
+
+    private static long moved(String ref, String ready) throws Exception {
+        Path f = Path.of(ref);
+        String was = Files.readString(f);
+        Files.writeString(Path.of(ready), "");
+        long until = System.currentTimeMillis() + 30_000;
+        while (!Files.exists(f) || Files.readString(f).equals(was)) {
+            if (System.currentTimeMillis() > until) {
+                throw new IOException(ref + " did not move in 30 s");
+            }
+            Thread.onSpinWait();
+        }
+        return System.currentTimeMillis();
+    }
+
+    /** The resource at module/type/folder path, as the gateway holds the open project now. */
+    private static Object resource(String path) throws Exception {
+        Object project = null;
+        // Ignition answers null for a moment while it applies a change to the project (seen with the old import too).
+        for (int i = 0; project == null && i < 50; i++) {
+            Thread.sleep(i == 0 ? 0 : 100);
+            project = send(Class.forName(IGNITION + "project.ProjectsRpc"), "ignition", "projects", "loadProject", open);
+        }
+        Class<?> type = Class.forName(IGNITION + "resourcecollection.Resource");
+        for (Object r : ((Map<?, ?>) project.getClass().getMethod("getAllResources").invoke(project)).values()) {
+            Object at = type.getMethod("getResourcePath").invoke(r);
+            Class<?> p = at.getClass();
+            if (path.equals(p.getMethod("getModuleId").invoke(at) + "/" + p.getMethod("getType").invoke(at) + "/"
+                    + p.getMethod("getFolderPath").invoke(at))) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    private static String data(Object resource, String file) throws Exception {
+        Object d = ((Optional<?>) Class.forName(IGNITION + "resourcecollection.Resource").getMethod("getData", String.class)
+                .invoke(resource, file)).orElse(null);
+        return d == null ? null : new String((byte[]) d.getClass().getMethod("getBytes").invoke(d), StandardCharsets.UTF_8);
+    }
+
     private static Object call(Class<?> api, String fn, String[] args) throws Exception {
+        if (fn.startsWith("platform:") || fn.startsWith("disk:")) {
+            String[] t = new String[args.length];
+            for (int i = 0; i < t.length; i++) {
+                t[i] = text(args[i]);
+            }
+            return fn.startsWith("disk:") ? disk(t) : platform(fn.substring(9), t);
+        }
         for (Method m : api.getMethods()) {
             if (m.getName().equals(fn) && m.getParameterCount() == args.length) {
                 Object[] p = new Object[args.length];

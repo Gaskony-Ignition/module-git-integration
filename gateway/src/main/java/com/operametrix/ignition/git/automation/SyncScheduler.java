@@ -1,6 +1,5 @@
 package com.operametrix.ignition.git.automation;
 
-import com.operametrix.ignition.git.GatewayHook;
 import com.operametrix.ignition.git.managers.GitHubMerged;
 import com.operametrix.ignition.git.managers.GitManager;
 import com.operametrix.ignition.git.managers.ProjectScope;
@@ -380,7 +379,7 @@ public final class SyncScheduler {
 
             // The files under data/projects changed; Ignition does not notice on its own.
             GitProjectManager.importProject(project);
-            requestScan();
+            GitProjectManager.reportEdited(git, changed, project, user);
 
             GitEvents.fire(GitEvent.of(GitEvent.SYNC)
                     .project(project)
@@ -466,16 +465,6 @@ public final class SyncScheduler {
         m.append(switched
                 ? "Switched from " + current + " to " + branch + "; replaced with" : "Replaced with");
         return m.toString();
-    }
-
-    private static void requestScan() {
-        try {
-            if (GatewayHook.getContext() != null) {
-                GatewayHook.getContext().getProjectManager().requestScan();
-            }
-        } catch (Exception e) {
-            logger.warn("Project scan request after a git sync failed.", e);
-        }
     }
 
     private static boolean isAncestor(Repository repo, ObjectId maybeAncestor, ObjectId of) {

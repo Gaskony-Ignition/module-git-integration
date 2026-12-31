@@ -16,6 +16,13 @@ upstream's; everything below is this fork.
   minute for each step. A commit made meanwhile goes with the next push.
 - The Designer's Pull on a project of its own repository holds the project's lock for the merge only, not
   for a second fetch, so a slow remote does not hold up that project's commits.
+- An edit saved while a Pull was finishing could be lost: the module handed the whole project back to
+  Ignition, so a resource saved in a Designer, or a file written on disk, in that moment went back to its old text
+  with no message. After a Pull, a switch, a revert, a sync, a release and every other Git operation Ignition now
+  reads the files itself (a project scan) and the module writes none of them. A file the pull changed and that was
+  edited in that moment keeps the edit, uncommitted, and the event log names it. The `resource.json`
+  files a Pull brought are no longer listed as changed straight after it.
+- Join remote history and Update from remote no longer hold the repository lock while they wait on the remote.
 - A commit of many resources stages them in one pass over the index instead of two per resource (the
   Commit panel in the Designer and on the page, and the auto-commit in Combined): 500 resources took
   about 4 s, now about 0.2 s, and each doubling took four times as long.
