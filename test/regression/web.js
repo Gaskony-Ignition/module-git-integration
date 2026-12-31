@@ -5384,13 +5384,18 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
     await check('Actions palette › chosen on the gateway repository: Pull, Merge this branch in, Push, Match remote… and Join remote history… each do what their own button does', async () => {
       const out = {};
       const anc = (sha) => rsh(`docker exec -u 2003 ${E.CONTAINER} git -c safe.directory='*' -C ${DATA} merge-base --is-ancestor ${sha} HEAD && echo y || echo n`) === 'y';
+      // The palette lists the buttons there are when it opens, and the toolbar's come once the page has read the remote.
+      const chooseShown = async (text, label) => {
+        await toolbar().getByRole('button', { name: label, exact: true }).first().waitFor({ timeout: 15000 });
+        return paletteChoose(text, label);
+      };
       try {
         // Pull: a commit made on the remote comes in.
         await inSync();
         const pt = remoteCommit('dev', 'gateway', `echo p > config/zz-web-palpull-${RUN}.txt && git add -A && git commit -qm "web palette pull ${RUN}"`);
         await api('POST', '/config-fetch', {});
         await graph(undefined, head());
-        out.pull = await paletteChoose('pull', /^Pull( \(\d+\))?$/);
+        out.pull = await chooseShown('pull', /^Pull( \(\d+\))?$/);
         out.pulled = !!(await until(async () => onDisk(`config/zz-web-palpull-${RUN}.txt`), 30000)) && anc(pt);
         // Merge this branch in: the branch picked beside it is merged.
         const fb = `web-palfeat-${RUN}`;
@@ -5405,7 +5410,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
         await waitSettled();
         const local = head();
         await graph(undefined, local);
-        out.sync = await paletteChoose('push', /^Push \(/);
+        out.sync = await chooseShown('push', /^Push \(/);
         await confirm('Push');
         out.synced = !!(await until(async () => bareRev('dev', 'gateway', 'refs/heads/main') === local, 30000));
         // Match remote…: the preview, then this gateway's branch is the remote's.
@@ -5413,7 +5418,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
         const mt = remoteCommit('dev', 'gateway', `echo match > config/zz-web-palmatch-${RUN}.txt && git add -A && git commit -qm "web palette match"`);
         await api('POST', '/config-fetch', {});
         await graph(undefined, head());
-        out.match = await paletteChoose('match', 'Match remote…');
+        out.match = await chooseShown('match', 'Match remote…');
         await modal().getByText(/(is|are) discarded/).first().waitFor({ timeout: 15000 });
         await confirm('Match remote');
         out.matched = !!(await until(async () => head() === mt, 30000));
@@ -5423,7 +5428,7 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
         await api('POST', '/config-fetch', {});
         out.unrelated = !!(await until(async () => (await remote()).unrelated, 20000));
         await graph(undefined, head());
-        out.join = await paletteChoose('join', 'Join remote history…');
+        out.join = await chooseShown('join', 'Join remote history…');
         await confirm('Join');
         out.joined = !!(await until(async () => cgit('.', 'rev-parse HEAD~1') === jt, 30000));
       } catch (e) {
