@@ -11,7 +11,7 @@ const { spawnSync } = require('child_process');
 
 module.exports = (h) => {
   const { E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, VIEW, api, plat, ok, check: hcheck, pass, until, sleep, rsh, cgit, dexec,
-    remoteCommit, bareRev, logLines, events, project, topCommit, q, commitFiles, remoteFiles, viewText, parentsOf } = h;
+    plainSession, remoteCommit, bareRev, logLines, events, project, topCommit, q, commitFiles, remoteFiles, viewText, parentsOf } = h;
   // A failed check leaves a screenshot and the page's text behind, outside the state folder the run
   // removes, for the cause of a miss the detail only shows the effect of.
   const FAILS = path.join(process.env.TMPDIR || '/tmp', `gitreg-web-fail-${Date.now().toString(36)}`);
@@ -83,10 +83,12 @@ module.exports = (h) => {
   const PB = `WebB_${RUN}`;
   const PADD = `WebAdd_${RUN}`;
 
+  // Where open() goes: the gateway under test, or the same one as onPlain's browser names it.
+  let base = GW;
   // ── page helpers ─────────────────────────────────────────────────────────────────────────────
-  async function open(tabName) {
+  async function open(tabName, ctx = h.ctx()) {
     if (!pg || pg.isClosed()) {
-      pg = await h.ctx().newPage();
+      pg = await ctx.newPage();
       netlog.watch(pg);
       await pg.setViewportSize({ width: 1366, height: 640 });
       if (E.WEB_BUNDLE) {
@@ -94,10 +96,38 @@ module.exports = (h) => {
           r.fulfill({ path: E.WEB_BUNDLE, contentType: 'application/javascript' }));
       }
     }
-    await pg.goto(GW + '/app/config-versioning', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await pg.goto(base + '/app/config-versioning', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await pg.getByText(/^Git Integration \d/).first().waitFor({ timeout: 60000 });
     if (tabName) await tab(tabName);
     return pg;
+  }
+  // Runs fn with the page open on plain HTTP in a browser of its own (plainSession), where a browser
+  // gives a page no navigator.clipboard, then goes back to the suite's page.
+  async function onPlain(fn) {
+    const was = pg;
+    const plain = await plainSession();
+    try {
+      base = plain.gw;
+      pg = null;
+      await open(null, plain.ctx);
+      if (await pg.evaluate(() => isSecureContext || !!navigator.clipboard)) throw new Error(`${base} is a secure context: this check needs one that is not`);
+      return await fn();
+    } catch (e) {
+      e.message = `${e.message} (toasts: ${await toastText()})`;
+      throw e;
+    } finally {
+      base = GW;
+      pg = was;
+      await plain.close();
+    }
+  }
+  // What the browser's own paste puts in a text box: the clipboard, without the page API that reads it.
+  async function pasted() {
+    await open('History');
+    const box = pg.getByLabel('Search commits', { exact: true });
+    await box.fill('');
+    await box.press('Control+V');
+    return box.inputValue();
   }
   // A top tab, or 'Settings › Remote' for one of Settings' own tabs.
   const SETTINGS_TABS = ['Remote', 'Credentials', 'Policy', 'Runner', 'Git ignore'];
@@ -4306,6 +4336,31 @@ with zipfile.ZipFile(out, 'w') as z:
       return pass(shown === `git revert --no-edit ${short(at)}` && clip === shown && head(RA) === at, `shown "${shown}" clipboard "${clip}"`);
     });
 
+    await check('Copy on plain HTTP › Copy SHA and, in a dialog, Copy command say they copied, and a paste gives the text', () => onPlain(async () => {
+      const at = head(RA);
+      await graph(PA, at);
+      await rowMenu(at, 'Copy SHA');
+      const saidSha = await until(() => pg.getByText('SHA copied').count(), 5000, 200);
+      const sha = await pasted();
+      await graph(PA, at);
+      await rowMenu(at, 'Revert…');
+      const shown = await shownIn(modal());
+      await button('Copy command', modal()).click();
+      const saidCmd = await until(() => pg.getByText('Command copied').count(), 5000, 200);
+      const cmd = await pasted();
+      return pass(saidSha && sha === at && saidCmd && cmd === shown && shown === `git revert --no-edit ${short(at)}`,
+        `SHA said=${!!saidSha} pasted "${sha}" want ${at}; command said=${!!saidCmd} pasted "${cmd}" want "${shown}"`);
+    }));
+
+    await check('Copy on plain HTTP › a browser that refuses the copy: the page says it could not', () => onPlain(async () => {
+      const at = head(RA);
+      await graph(PA, at);
+      await pg.evaluate(() => { document.execCommand = () => false; });
+      await rowMenu(at, 'Copy SHA');
+      const said = await until(() => pg.getByText('Could not copy').count(), 5000, 200);
+      return pass(said && !(await pg.getByText('SHA copied').count()), `said=${!!said}`);
+    }));
+
     await check('Git command › the dialogs with a command fit at 1366×640 with no page scroll', async () => {
       const at = head(RA);
       const out = {};
@@ -4862,6 +4917,16 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
       return pass(shown && clip === shown, `clipboard ${clip ? 'matches' : 'differs'}`);
     });
 
+    await check('Copy on plain HTTP › Runner › Copy says it copied, and a paste gives the token', () => onPlain(async () => {
+      await open('Settings › Runner');
+      await pg.locator('#git-runner-token-input').check();
+      await button('Save Changes').click();
+      const shown = (await pg.locator('.gitcfg-token-once pre').first().innerText({ timeout: 20000 })).trim();
+      await button('Copy').click();
+      const said = await until(() => pg.getByText(/\bCopied\b/).count(), 5000, 200);
+      return pass(said && shown && (await pasted()) === shown, `said=${!!said} token shown=${!!shown}, the paste differs or nothing was said`);
+    }));
+
     // ── Policy tab ──
     await check('Policy › Save Changes stores every setting', async () => {
       await open('Settings › Policy');
@@ -5100,12 +5165,15 @@ echo 2 > ${F}/a.txt && echo 1 > ${F}/d.txt`);
 
     await check('Git ignore › Show excluded off hides excluded rows', async () => {
       await open('Settings › Git ignore');
+      // Collapse works before the tree is read; the rows are read once below, so they must be there.
+      await pg.locator('.gitcfg-tree-row').first().waitFor();
       await button('Collapse').click();
       const excluded = (await rootEntries()).filter((e) => e.excluded).map((e) => e.name);
       const before = await rowNames();
       await pg.getByLabel('Show excluded').uncheck();
       const after = await until(async () => { const n = await rowNames(); return excluded.every((x) => !n.includes(x)) ? n : null; }, 10000, 300);
-      return pass(excluded.length && excluded.every((x) => before.includes(x)) && after, `excluded ${excluded.join(',')}`);
+      return pass(excluded.length && excluded.every((x) => before.includes(x)) && after,
+        `excluded ${excluded.join(',')}; before, ${before.length} rows without ${excluded.filter((x) => !before.includes(x)).join(',') || 'none of them missing'}; hidden after=${!!after}`);
     });
 
     await check('Git ignore › Jump to opens just that folder', async () => {

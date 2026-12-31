@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The tag snapshot's read on Ignition 2027 (GitTagManager.readConfigs and its byQuery path), run
- * against the 2027.2.0-beta4 SDK: the module's classes, compiled against the 8.3 SDK, call 8.3's
+ * against the 2027.2.0-beta5 SDK: the module's classes, compiled against the 8.3 SDK, call 8.3's
  * {@code getTagConfigsAsync(List, boolean, boolean)}, which 2027's {@code TagProvider} does not have,
  * so the JVM throws {@code NoSuchMethodError} as it does on a 2027 gateway, and the 2027 query is
  * built by reflection on the real {@code TagConfigQuery}. A wrong builder method name fails here.

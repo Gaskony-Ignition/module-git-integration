@@ -2,18 +2,12 @@ const path = require("path");
 const webpack = require("webpack");
 const ForkTsCheckerWebpackPlugin = require("fork-ts-checker-webpack-plugin");
 const ESLintPlugin = require("eslint-webpack-plugin");
-const HtmlWebpackPlugin = require("html-webpack-plugin");
 
 module.exports = (webpackConfigEnv, argv) => {
-  const { WEBPACK_SERVE = false, isStandalone = false } = webpackConfigEnv;
   const { mode = "development" } = argv;
 
-  let devPlugins = [];
-  let rootAppFileName = "index.ts";
-  let openPage = [];
-
   // Provided by the gateway application — do not bundle these.
-  let externals = [
+  const externals = [
     "react",
     "react-dom",
     "react-router-dom",
@@ -36,24 +30,10 @@ module.exports = (webpackConfigEnv, argv) => {
     return prev;
   }, {});
 
-  if (WEBPACK_SERVE && isStandalone) {
-    devPlugins.push(
-      new HtmlWebpackPlugin({
-        inject: false,
-        template: "src/index.html",
-        filename: "index.html",
-        minify: false,
-      })
-    );
-    openPage = ["http://localhost:9999/"];
-    rootAppFileName = "root.component.js";
-    externals = [];
-  }
-
   return {
     mode,
     entry: {
-      gitConfig: [path.join(__dirname, `src/${rootAppFileName}`)],
+      gitConfig: [path.join(__dirname, "src/index.ts")],
     },
     output: {
       library: "[name]",
@@ -86,17 +66,8 @@ module.exports = (webpackConfigEnv, argv) => {
       ],
     },
     devtool: "source-map",
-    devServer: {
-      port: 9999,
-      historyApiFallback: true,
-      headers: { "Access-Control-Allow-Origin": "*" },
-      client: { webSocketURL: { hostname: "localhost" } },
-      allowedHosts: "all",
-      open: openPage,
-    },
     plugins: [
       new webpack.DefinePlugin(envKeys),
-      ...devPlugins,
       new ForkTsCheckerWebpackPlugin(),
       new ESLintPlugin({ files: "./src/**/*.{ts,tsx,js,jsx}" }),
     ],

@@ -1,5 +1,6 @@
 import React from "react";
 import { Button, useToastNotifications } from "../../webui";
+import { copyText } from "./copyText";
 
 // The git commands a person would type at the repository's root for the same result as a page
 // action, so the page teaches the command line as it is used. Each line is one argv after "git".
@@ -58,14 +59,7 @@ export const GitCommand = ({
         </pre>
         <Button
           colorClass="secondary"
-          onClick={() =>
-            navigator.clipboard
-              ?.writeText(text)
-              .then(() => toasts.notifySuccess("Command copied"))
-              .catch(() =>
-                toasts.notifyError("Could not copy — select the text instead"),
-              )
-          }
+          onClick={() => copyText(toasts, text, "Command copied")}
         >
           Copy command
         </Button>

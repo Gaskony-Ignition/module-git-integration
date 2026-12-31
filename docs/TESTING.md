@@ -340,7 +340,7 @@ definitions those phases would trip over. The three:
 | RPC getUncommitedChanges (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Refresh lists a change made on the gateway at once" | designer |
 | RPC isRegisteredUser (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Status bar › user button opens User Credentials" | designer |
 | RPC snapshotTags (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Tags snapshots the gateway tag providers into the project" | designer |
-| Tag snapshot's read on Ignition 2027: `GitTagManager.readConfigs` falls back to `getTagConfigsAsync(TagConfigQuery)` built by reflection (the 8.3-built classes against the 2027.2.0-beta4 SDK, a stand-in provider) | gateway | `gateway/src/test2027/java/com/operametrix/ignition/git/managers/GitTagManager2027Test.java` readConfigsAsksTheProviderWithARecursiveLocalPropertiesQueryForThePaths, theSdkIsIgnition2027s | unit2027 |
+| Tag snapshot's read on Ignition 2027: `GitTagManager.readConfigs` falls back to `getTagConfigsAsync(TagConfigQuery)` built by reflection (the 8.3-built classes against the 2027.2.0-beta5 SDK, a stand-in provider) | gateway | `gateway/src/test2027/java/com/operametrix/ignition/git/managers/GitTagManager2027Test.java` readConfigsAsksTheProviderWithARecursiveLocalPropertiesQueryForThePaths, theSdkIsIgnition2027s | unit2027 |
 | RPC snapshotThemes (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Themes snapshots the project's theme into the project" | designer |
 | RPC snapshotImages (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Commit panel › Images snapshots the project's images folder into the project" | designer |
 | RPC setupLocalRepo (GitScriptInterface, called by the Designer; driven through the real Designer) | gateway | `test/regression/designer.js` "Init Repo › No, initialize locally › Initialize makes the repository and its first commit" | designer |
@@ -512,6 +512,9 @@ definitions those phases would trip over. The three:
 | History: Create branch here… Cancel | web | `test/regression/web.js` "History › Create branch here… › Cancel creates nothing" | web, web2027 |
 | History: keyboard: row Enter, Actions menu › Create tag here… (annotated) | web | `test/regression/web.js` "History › keyboard: a row, Enter, Actions › Create tag here… with a message makes an annotated tag" | web, web2027 |
 | History: right-click › Create tag here… (lightweight) | web | `test/regression/web.js` "History › right-click › Create tag here… without a message makes a lightweight tag" | web, web2027 |
+| Copy SHA and Copy command (in a dialog) on plain HTTP: copied, and said so | web | `test/regression/web.js` "Copy on plain HTTP › Copy SHA and, in a dialog, Copy command say they copied, and a paste gives the text" | web, web2027 |
+| Copy when the browser refuses it: the page says it could not | web | `test/regression/web.js` "Copy on plain HTTP › a browser that refuses the copy: the page says it could not" | web, web2027 |
+| Settings › Runner: Copy token on plain HTTP | web | `test/regression/web.js` "Copy on plain HTTP › Runner › Copy says it copied, and a paste gives the token" | web, web2027 |
 | History: right-click › Copy SHA | web | `test/regression/web.js` "History › right-click › Copy SHA puts that commit's SHA on the clipboard" | web, web2027 |
 | History: commit panel › tick, message, Commit (project, Separate) | web | `test/regression/web.js` "History › commit panel (project) › tick one resource, a message, Commit: only it is committed, as the signed-in user" | web, web2027 |
 | History: N uncommitted — Commit… (back to the panel from a commit's detail) | web | `test/regression/web.js` "History › commit panel (project) › Amend the last commit: message prefilled, the ticked file goes into it" | web, web2027 |
@@ -805,10 +808,10 @@ definitions those phases would trip over. The three:
 | web | `LOCAL_NAME=gitweb test/regression/run.sh --local 8098 --only web` |
 | scheduled | `LOCAL_NAME=gitsched test/regression/run.sh --local 8099 --only scheduled` |
 | designer | `DESIGNER_DOCKER_HOST=ssh://win-host DESIGNER_FORWARD_SSH=win-host test/regression/run.sh gitdes --rig oci --only designer` |
-| regression2027 | `LOCAL_NAME=gitreg2027 IGNITION=2027.2.0-beta4 test/regression/run.sh --local 8100` |
-| web2027 | `LOCAL_NAME=gitweb2027 IGNITION=2027.2.0-beta4 test/regression/run.sh --local 8101 --only web` |
+| regression2027 | `LOCAL_NAME=gitreg2027 IGNITION=2027.2.0-beta5 test/regression/run.sh --local 8100` |
+| web2027 | `LOCAL_NAME=gitweb2027 IGNITION=2027.2.0-beta5 test/regression/run.sh --local 8101 --only web` |
 | refusal | `LOCAL_NAME=gitrefusal test/regression/run.sh --local 8102 --refusal` |
-| refusal2027 | `LOCAL_NAME=gitrefusal2027 IGNITION=2027.2.0-beta4 test/regression/run.sh --local 8103 --refusal` |
+| refusal2027 | `LOCAL_NAME=gitrefusal2027 IGNITION=2027.2.0-beta5 test/regression/run.sh --local 8103 --refusal` |
 
 These are the release run: from the repository root, on a clean tree, with the signed
 `build/GitIntegration-<version>.modl` that the release builds. On a rig `run.sh` installs only a signed
@@ -823,13 +826,46 @@ removes another's gateway.
 Everyday runs without a signed file use `test/regression/docker.sh` (add `--only web` for the page),
 which builds and installs the unsigned module, or `test/regression/run.sh --local` with `--only <phase>`.
 
+### Copying on plain HTTP
+
+A browser gives a page no clipboard API on plain HTTP, except on localhost. The page's Copy buttons fall
+back to the browser's older copy command there. Two parts of the `web` phase meet this:
+
+- "Copy on plain HTTP" checks open the gateway in a browser of their own at a made-up host name that
+  resolves to it, which is never a secure address, press Copy and paste the result.
+- The other Copy checks read the clipboard through the API. When the gateway under test is itself at a
+  plain-HTTP address that is not loopback (the Windows rig), `secure-origin.js` starts Playwright's full
+  Chromium with `--unsafely-treat-insecure-origin-as-secure` for that one origin. The headless shell ignores
+  the flag, so both builds must be installed (`playwright install chromium` does that).
+  `node test/regression/secure-origin-probe.js` checks this with no gateway.
+
+`LOCAL_ADDR=<this machine's LAN address> test/regression/run.sh --local 8098 --only web` meets a local
+gateway the way a rig's is met.
+
+### The Windows rig
+
+`test/regression/run.sh <name> --rig win --only <phase>` runs a suite's gateway on SERVER-PC's Docker,
+the rig tool's `win` rig. `--rig oci` is tried first when `--rig` is left out.
+
+- Start it from the host `claude-vm`, not from `cigate`, which has no route to that machine.
+- The gateway's address is the rig tool's own default; `RIG_ADDR_win` overrides it.
+  `test/regression/rig-addr-check.sh` checks this with a stub rig tool, needing neither rig nor Docker.
+- It takes the signed file only, as any rig does, and 8.3.10 only.
+- The page there is plain HTTP on a LAN address, where a browser gives a page no clipboard API. The `web`
+  phase tells Chromium to treat that one address as secure, so its Copy checks can read the clipboard
+  ("Copying on plain HTTP" below).
+- For the `designer` suite, start the `ignition-designer-web` container before the run: the phase does not
+  start it.
+
+On 30/12/2026 the regression suite passed there, 198 of 198.
+
 ### Ignition 2027
 
 Each release is two files from the same code: `GitIntegration-<version>.modl` for 8.3 (`./gradlew build`) and
 `GitIntegration-<version>-ignition2027.modl` for 2027 (`./gradlew build -Ptarget2027`, required version
 `2027.2.0`; the 8.3 file requires `8.3.0`, and the two differ only in that line of `module.xml`). A gateway
 refuses a module that requires another major version. Ignition 2027 is Inductive Automation's beta: these
-rows are tested on 2027.2.0-beta4 only.
+rows are tested on 2027.2.0-beta5 only.
 
 `IGNITION=<version>` picks the gateway for `run.sh` (8.3.10 unless given; `IMAGE` names another image of that
 version) and `--ignition <version>` does for `docker.sh`. A 2027 gateway gets the 2027 file and any other the
@@ -839,14 +875,14 @@ version) and `--ignition <version>` does for `docker.sh`. A 2027 gateway gets th
 module's row from the gateway's module list (`module-state.js`, the `/data/api/v1/modules` lists the Modules
 page shows on both versions) and stops (exit 6) unless it is `ACTIVE`.
 
-`regression2027` and `web2027` are `regression` and `web` on 2027.2.0-beta4 with the 2027 file, run with
+`regression2027` and `web2027` are `regression` and `web` on 2027.2.0-beta5 with the 2027 file, run with
 `--local` (a stock gateway container on this machine), and so are `refusal` and `refusal2027` (`--refusal`
 is `--local` only). They are an exception to the workspace's rig-first rule: a rig gateway is the rig's
 own image (8.3.10) and no rig has run 2027, so `run.sh` refuses a rig run with any other `IGNITION` or
 `IMAGE` (exit 2). They move to a rig once one has run 2027. Sign-in, the
 commissioning screen (`commission.js`) and the Versioning page work on both versions unchanged. `scheduled`
 and `designer` have not been run on 2027. `unit2027` (`./gradlew :gateway:test2027`, a Java 25 toolchain,
-which the 2027 SDK needs) runs the tag snapshot's 2027 read against the 2027.2.0-beta4 SDK: the classes
+which the 2027 SDK needs) runs the tag snapshot's 2027 read against the 2027.2.0-beta5 SDK: the classes
 as built for 8.3, which reach the 2027 form the way a 2027 gateway makes them, by a missing method.
 
 `refusal` and `refusal2027` install the other version's file (8.3.10 gets the 2027 file; 2027 the 8.3 one)

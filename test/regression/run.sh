@@ -68,7 +68,8 @@ ST=$HOME/.cache/rig/gitreg-$NAME; mkdir -p "$ST"; chmod 700 "$ST"
 if [ -n "$LOCAL" ]; then
   CONTAINER=gitreg-$NAME   # LOCAL_NAME (docker.sh: docker) keeps two local runs apart
   hsh() { bash -s; }                       # commands for the gateway's host
-  GW_URL=http://localhost:$LPORT; PORT=9480
+  # LOCAL_ADDR: this machine's own LAN address, to meet the gateway as a rig's plain-HTTP address does (docs/TESTING.md).
+  GW_URL=http://${LOCAL_ADDR:-localhost}:$LPORT; PORT=9480
 else
   CONTAINER=rig-$NAME
   RIGNAME=
@@ -189,7 +190,9 @@ else
   SLOT=$("$RIG" sh --rig "$RIGNAME" "docker inspect -f '{{index .Config.Labels \"rig.slot\"}}' $CONTAINER")
   case $RIGNAME in
     oci) GW_URL=http://127.0.0.1:812$SLOT ;;   # the ssh forward `rig up` opened
-    win) GW_URL=http://${RIG_ADDR_win:?set RIG_ADDR_win to the address of the win rig host}:813$SLOT ;;
+    win)   # RIG_ADDR_win, else the default in the rig tool itself, so the address is written in one place
+      RIG_ADDR_win=${RIG_ADDR_win:-$(sed -n 's/^RIG_ADDR_win=${RIG_ADDR_win:-\([^}]*\)}.*/\1/p' "$RIG")}
+      GW_URL=http://${RIG_ADDR_win:?set RIG_ADDR_win to the address of the win rig host}:813$SLOT ;;
     *) echo "unknown rig $RIGNAME" >&2; exit 2 ;;
   esac
   PORT=$((9400 + SLOT * 10))

@@ -53,6 +53,7 @@ import CommitPanel, {
   useTicksGone,
 } from "./CommitPanel";
 import { useFillHeight } from "./fillHeight";
+import { copyText } from "./copyText";
 import { useDismiss } from "./dismiss";
 import { ConflictsPanel, ConflictView } from "./ConflictPanel";
 import { useConfigRemoteActions } from "./ConfigRemoteActions";
@@ -195,12 +196,7 @@ const SEARCH_FIELDS: { label: string; value: SearchField }[] = [
 
 type Toasts = ReturnType<typeof useToastNotifications>;
 const copySha = (toasts: Toasts, sha: string) =>
-  navigator.clipboard
-    ?.writeText(sha)
-    .then(() => toasts.notifySuccess("SHA copied"))
-    .catch(() =>
-      toasts.notifyError("Could not copy — select the text instead"),
-    );
+  copyText(toasts, sha, "SHA copied");
 
 interface MenuItem {
   text: string;

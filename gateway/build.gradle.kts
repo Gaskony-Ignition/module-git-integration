@@ -60,10 +60,10 @@ tasks.test {
 }
 
 // The 2027 branches, which run only where Ignition 2027 removed an 8.3 method, driven against the
-// real 2027.2.0-beta4 SDK: this module's classes, compiled against 8.3 as they ship, linked as a 2027
+// real 2027.2.0-beta5 SDK: this module's classes, compiled against 8.3 as they ship, linked as a 2027
 // gateway links them. The 2027 SDK needs Java 25 (what a 2027 gateway runs), so these compile and run
 // on a Java 25 toolchain, in their own task (the unit2027 suite, docs/TESTING.md), not in `test`.
-val sdk2027 = "2027.2.0-beta4"
+val sdk2027 = "2027.2.0-beta5"
 val test2027Set = sourceSets.create("test2027") {
     compileClasspath += sourceSets.main.get().output
     runtimeClasspath += sourceSets.main.get().output
