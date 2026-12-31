@@ -231,7 +231,7 @@ module.exports = (h) => {
     fs.rmSync(out, { recursive: true, force: true });
     fs.mkdirSync(path.join(out, 'c'), { recursive: true });
     const src = path.join(__dirname, 'designer-probe', 'Probe.java');
-    let r = spawnSync('javac', ['--release', '17', '-d', path.join(out, 'c'), src], { encoding: 'utf8' });
+    let r = spawnSync('javac', ['--release', '17', '-encoding', 'UTF-8', '-d', path.join(out, 'c'), src], { encoding: 'utf8' });
     if (r.status !== 0) throw new Error('probe compile: ' + r.stderr.slice(0, 400));
     fs.writeFileSync(path.join(out, 'manifest'), 'Premain-Class: dprobe.Probe\nAgent-Class: dprobe.Probe\n');
     r = spawnSync('jar', ['cfm', jar, path.join(out, 'manifest'), '-C', path.join(out, 'c'), '.'], { encoding: 'utf8' });
@@ -410,6 +410,15 @@ module.exports = (h) => {
     if (!sel) throw new Error(`dock tab ${title} never selected: ${JSON.stringify(tabsOf(MAIN()))}`);
     await sleep(600);
     return t;
+  }
+  // The Project Browser's rows, and a click down to one, opening each on the way.
+  const browserRows = () => (trees(MAIN()).find((t) => /Wrapper/.test(t.renderer)) || { rows: [] }).rows;
+  async function reveal(...labels) {
+    await dockTab('Project');
+    for (const l of labels) {
+      const r = await waitFor(() => browserRows().find((x) => x.text === l), 10000, `tree row ${l}`);
+      if (!r.expanded) { activate(mainTitle); click(r.x, r.y); key('Right'); await sleep(500); }
+    }
   }
   const changesTable = () => tableWith(MAIN(), '|Resource|Type');
   const historyTable = () => tableWith(MAIN(), 'Message|Author|Refs');
@@ -673,8 +682,26 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     // Opening a project the Designer did not make adds its default resources (Vision client tags,
     // Perspective page config and session props) as unsaved edits, and every action that reloads
     // the project refuses while they stand. A person saves them; so does this.
-    // Which defaults it adds varies (page config always here, session props not), so there is no
-    // one file to wait for: Save All, then a pause for the save to land.
+    // The Perspective ones come when that workspace is first opened, so it is opened first here: on
+    // a Designer never used before they otherwise arrived in the middle of the checks.
+    // Which defaults it adds varies, so there is no one file to wait for: Save All, then a pause
+    // for the save to land.
+    await dz('Project Browser › stays the front tab when a workspace is opened for the first time, on a layout without the module\'s panels', async () => {
+      const front = [];
+      for (const w of ['Scripting', 'Perspective']) {
+        await reveal(w);
+        // The panels are added within a second or two of the workspace being shown.
+        const end = Date.now() + 5000;
+        const seen = new Set();
+        while (Date.now() < end) {
+          for (const t of tabsOf(MAIN())) if (t.selected && /^(Project|Commit|History)$/.test(t.title)) seen.add(t.title);
+          await sleep(200);
+        }
+        front.push(`${w}: ${[...seen].join(', then ')}`);
+      }
+      const tabs = tabsOf(MAIN()).map((t) => t.title);
+      return pass(front.every((f) => /: Project$/.test(f)) && tabs.includes('Commit') && tabs.includes('History'), `in front, ${front.join('; ')}; tabs ${tabs.join(', ')}`);
+    });
     await menu(MAIN(), 'File', 'Save All');
     await sleep(5000);
 
@@ -1537,14 +1564,6 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
     closeWin('Branch Management');
 
     // Project Browser change badges.
-    const browserRows = () => (trees(MAIN()).find((t) => /Wrapper/.test(t.renderer)) || { rows: [] }).rows;
-    async function reveal(...labels) {
-      await dockTab('Project');
-      for (const l of labels) {
-        const r = await waitFor(() => browserRows().find((x) => x.text === l), 10000, `tree row ${l}`);
-        if (!r.expanded) { activate(mainTitle); click(r.x, r.y); key('Right'); await sleep(500); }
-      }
-    }
     const rowAt = (p) => browserRows().find((r) => r.path === p);
     async function updateProject() {
       await menu(MAIN(), 'File', 'Update Project');
@@ -1662,10 +1681,15 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         return ok(r) && r.json.config && roles(r.json.config.writePermissions) === roles(want) ? true : null;
       }, 30000, 1000);
       if (!live) throw new Error(`write permission not ${withheld ? 'withheld' : 'restored'} after the scan`);
-      // The record change is config: let its auto-commit land before a check reads HEAD. Without
+      // The record change is config, and the auto-commit of it waits up to 2 minutes for config to
+      // be quiet after a branch switch, so it could land inside the next check. Committed here
+      // instead. Its answer is not the test: a sweep may have taken the change first. Without
       // --no-optional-locks each poll takes .git/index.lock, and the gateway's own add or branch
       // switch then fails on it.
-      await until(async () => (cgit('.', '--no-optional-locks status --porcelain -- config/resources/core/ignition/security-properties') === '' ? true : null), 20000, 1000);
+      const made = await call('POST', GW + '/data/git-config/commit-changes',
+        { repo: 'config', paths: ['config/resources/core/ignition/security-properties'], message: `dz write permission ${withheld ? 'withheld' : 'restored'}` }, {}, writer);
+      const landed = await until(async () => (cgit('.', '--no-optional-locks status --porcelain -- config/resources/core/ignition/security-properties') === '' ? true : null), 20000, 1000);
+      if (!landed) throw new Error(`the write permission change was not committed: ${made.status} ${JSON.stringify(made.json).slice(0, 200)}`);
     }
     const saidWrite = () => texts('').join(' ').replace(/\s+/g, ' ');
     // A refusal's dialog is answered with its OK, as a user would.

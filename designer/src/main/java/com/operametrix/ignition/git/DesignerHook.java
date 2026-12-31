@@ -443,6 +443,7 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         // Defer tab grouping until the Designer layout is fully initialized
         Timer dockTimer = new Timer(2000, e -> {
             DockableFrame projectBrowser = dockingManager.getFrame(PROJECT_BROWSER_KEY);
+            String before = dockingManager.getActiveFrameKey();
             dockingManager.showFrame(commitFrame.getKey());
             if (projectBrowser != null) {
                 dockingManager.moveFrame(commitFrame.getKey(), PROJECT_BROWSER_KEY);
@@ -452,7 +453,7 @@ public class DesignerHook extends AbstractDesignerModuleHook {
                 dockingManager.moveFrame(historyFrame.getKey(), PROJECT_BROWSER_KEY);
             }
             if (projectBrowser != null) {
-                keepUsersTab(dockingManager);
+                keepUsersTab(dockingManager, before);
             }
         });
         dockTimer.setRepeats(false);
@@ -601,6 +602,7 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         }
         DockingManager dm = context.getDockingManager();
         DockableFrame projectBrowser = dm.getFrame(PROJECT_BROWSER_KEY);
+        String before = dm.getActiveFrameKey();
 
         if (commitFrameInitialized && commitFrame != null) {
             if (dm.getFrame(commitFrame.getKey()) == null) {
@@ -621,20 +623,18 @@ public class DesignerHook extends AbstractDesignerModuleHook {
             }
         }
         if (projectBrowser != null) {
-            keepUsersTab(dm);
+            keepUsersTab(dm, before);
         }
     }
 
     /**
      * Bring the Project Browser forward after grouping, unless the user has already picked Commit
      * or History: these run a second or two after Init, and a click on the tab in that time was
-     * otherwise undone.
+     * otherwise undone. {@code before} is the frame that was active before the panels were shown:
+     * showing them makes one of them active, which is not the user's pick.
      */
-    private void keepUsersTab(DockingManager dm) {
-        String active = dm.getActiveFrameKey();
-        if (!"Commit".equals(active) && !"History".equals(active)) {
-            dm.activateFrame(PROJECT_BROWSER_KEY);
-        }
+    private static void keepUsersTab(DockingManager dm, String before) {
+        dm.activateFrame("Commit".equals(before) || "History".equals(before) ? before : PROJECT_BROWSER_KEY);
     }
 
     private void cleanupHistoryPanel() {
