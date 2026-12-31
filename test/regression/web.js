@@ -887,7 +887,9 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
 
     await check('Remote › Save Changes with a Referenced secret authenticates with the provider\'s secret', async () => {
       await open('Settings › Remote');
-      await until(async () => (await pg.locator('#cfg-uri-input').inputValue()) !== '', 15000, 500);
+      // The saved username fills in after the URI; saved before that, the record would say "git".
+      if (!await until(async () => (await pg.locator('#cfg-uri-input').inputValue()) !== ''
+        && (await pg.locator('#cfg-username-input').inputValue()) === 'writer', 15000, 500)) throw new Error('the saved remote never filled in');
       await pg.getByLabel('Use a stored secret', { exact: true }).check();
       await pg.locator('#cfg-provider-input').fill('web-files');
       await pg.getByRole('option', { name: 'web-files', exact: true }).first().click({ timeout: 15000 }).catch(async (e) => {
