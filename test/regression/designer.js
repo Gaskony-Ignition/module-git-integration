@@ -411,14 +411,22 @@ module.exports = (h) => {
     await sleep(600);
     return t;
   }
-  // The Project Browser's rows, and a click down to one, opening each on the way.
-  const browserRows = () => (trees(MAIN()).find((t) => /Wrapper/.test(t.renderer)) || { rows: [] }).rows;
+  // The Project Browser's rows (its tree carries the module's renderer once the project is versioned), and a
+  // click down to one, opening each on the way.
+  const browserRows = () => (trees(MAIN()).find((t) => /Wrapper/.test(t.renderer) || t.rows.some((r) => r.text === 'Perspective')) || { rows: [] }).rows;
   async function reveal(...labels) {
     await dockTab('Project');
     for (const l of labels) {
       const r = await waitFor(() => browserRows().find((x) => x.text === l), 10000, `tree row ${l}`);
       if (!r.expanded) { activate(mainTitle); click(r.x, r.y); key('Right'); await sleep(500); }
     }
+  }
+  // A click on one of its rows, which opens that row's workspace.
+  async function openWorkspace(label) {
+    await dockTab('Project');
+    const r = await waitFor(() => browserRows().find((x) => x.text === label), 10000, `tree row ${label}`);
+    activate(mainTitle);
+    click(r.x, r.y);
   }
   const changesTable = () => tableWith(MAIN(), '|Resource|Type');
   const historyTable = () => tableWith(MAIN(), 'Message|Author|Refs');
@@ -683,25 +691,16 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     // Perspective page config and session props) as unsaved edits, and every action that reloads
     // the project refuses while they stand. A person saves them; so does this.
     // The Perspective ones come when that workspace is first opened, so it is opened first here: on
-    // a Designer never used before they otherwise arrived in the middle of the checks.
+    // a Designer never used before they otherwise arrived in the middle of the checks. The project is
+    // not versioned yet, so both workspaces keep a layout without the module's panels, which the
+    // front tab check below needs.
     // Which defaults it adds varies, so there is no one file to wait for: Save All, then a pause
     // for the save to land.
-    await dz('Project Browser › stays the front tab when a workspace is opened for the first time, on a layout without the module\'s panels', async () => {
-      const front = [];
-      for (const w of ['Scripting', 'Perspective']) {
-        await reveal(w);
-        // The panels are added within a second or two of the workspace being shown.
-        const end = Date.now() + 5000;
-        const seen = new Set();
-        while (Date.now() < end) {
-          for (const t of tabsOf(MAIN())) if (t.selected && /^(Project|Commit|History)$/.test(t.title)) seen.add(t.title);
-          await sleep(200);
-        }
-        front.push(`${w}: ${[...seen].join(', then ')}`);
-      }
-      const tabs = tabsOf(MAIN()).map((t) => t.title);
-      return pass(front.every((f) => /: Project$/.test(f)) && tabs.includes('Commit') && tabs.includes('History'), `in front, ${front.join('; ')}; tabs ${tabs.join(', ')}`);
-    });
+    for (const w of ['Scripting', 'Perspective', 'Vision']) {
+      await waitFor(() => browserRows().length, 30000, 'the Project Browser');
+      await openWorkspace(w);
+      await sleep(3000);
+    }
     await menu(MAIN(), 'File', 'Save All');
     await sleep(5000);
 
@@ -715,6 +714,23 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       const log = await until(async () => gq(PL, 'log --format=%s') || null, 60000, 1000) || '';
       return pass(exists(PL, '.git') && log === 'Initial commit' && branchOf(PL) === 'main' && bar === 'main'
         && gq(PL, 'ls-files').includes(CODE), `log=${JSON.stringify(log)} branch=${branchOf(PL)} bar=${bar}`);
+    });
+
+    await dz('Project Browser › stays the front tab when a workspace whose layout has no Commit or History panel is opened, and both are put beside it', async () => {
+      const front = [];
+      for (const w of ['Scripting', 'Perspective']) {
+        await openWorkspace(w);
+        // The panels are added within a second or two of the workspace being shown.
+        const end = Date.now() + 5000;
+        const seen = new Set();
+        while (Date.now() < end) {
+          for (const t of tabsOf(MAIN())) if (t.selected && /^(Project|Commit|History)$/.test(t.title)) seen.add(t.title);
+          await sleep(200);
+        }
+        front.push(`${w}: ${[...seen].join(', then ')}`);
+      }
+      const tabs = tabsOf(MAIN()).map((t) => t.title);
+      return pass(front.every((f) => /: Project$/.test(f)) && tabs.includes('Commit') && tabs.includes('History'), `in front, ${front.join('; ')}; tabs ${tabs.join(', ')}`);
     });
 
     await dz('Commit dock frame opens and docks beside the Project Browser', async () => {

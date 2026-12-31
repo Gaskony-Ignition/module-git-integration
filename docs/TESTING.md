@@ -5,7 +5,7 @@ sync and delivery records) and the Designer's panels and actions against a mocke
 needs a running gateway is in the regression suite. A row of the action inventory below whose only
 test is a unit test or a mocked-RPC Designer test carries the suite `unit`, `unit2027` or `designer-unit`, and is
 **not** counted as covered by the real gateway, page or Designer, because a mock stands in for the
-thing the row names. There are 80 such rows: 39 `unit`, 1 `unit2027` and 40 `designer-unit`.
+thing the row names. There are 81 such rows: 39 `unit`, 1 `unit2027` and 41 `designer-unit`.
 
 ## Building
 
@@ -148,6 +148,14 @@ definitions those phases would trip over. The three:
   that host, a connection of its own rather than the shared `~/.ssh` master, whose `MaxSessions`
   refused it. The forward (`ssh -O forward -R`, or `-L` on a rig's own master) is cancelled with
   `ssh -O cancel` when the phase ends, passed, failed or interrupted.
+  To run it with local Docker only (about 15 minutes): build the image from the designer-drive tool's
+  `container/` folder on a base with openbox in it (`BASE_IMAGE`: `debiantrixie-7f8aa92e-ls154` has it, later ones
+  may not, and dialogs then open full screen); start the container; on that base make an X authority file
+  (`xauth -f /config/.XDG/Xauthority add :1 . <32 hex digits>`) and set the screen to 1920×1080 after every start;
+  and open the Designer once from the launcher, against any 8.3 gateway, so that its runtime is cached. Then
+  `DESIGNER_DRIVE=<tool folder> DESIGNER_CONTAINER=<name> test/regression/run.sh --local <port> --only designer`.
+  It needs `javac` and `ssh-keygen` where it runs, and passes on a volume no Designer has used before as well as on a used one:
+  a release runs both, as the first opening of a workspace differs from later ones.
   When the container cannot reach the gateway the phase says which part is missing: the container does
   not exist or is not running, or the ssh forward failed, with ssh's own words (`designer-reach.js`;
   `node test/regression/designer-reach-check.js` checks each message with a stub docker and ssh).
@@ -741,6 +749,8 @@ definitions those phases would trip over. The three:
 | Status bar: Configure button (repository not set up) (real Designer) | designer | `test/regression/designer.js` "Status bar › Configure opens Initialize Git Repository" | designer |
 | Status bar: layout notice (real Designer) | designer | `test/regression/designer.js` "Status bar › layout notice appears when the gateway switches layout" | designer |
 | Commit dock frame opens and docks (real Designer) | designer | `test/regression/designer.js` "Commit dock frame opens and docks beside the Project Browser" | designer |
+| The Project Browser stays the front tab when a workspace whose layout has no Commit or History panel is opened (real Designer) | designer | `test/regression/designer.js` "Project Browser › stays the front tab when a workspace whose layout has no Commit or History panel is opened, and both are put beside it" | designer |
+| The front tab after the Commit and History panels are shown: the Project Browser, or Commit or History when that was in front (mock docking manager) | designer | `designer/src/test/java/com/operametrix/ignition/git/PanelTabsTest.java` showingThePanelsLeavesTheProjectBrowserInFront, theCommitOrHistoryTabTheUserPickedStaysInFront | designer-unit |
 | History dock frame opens and docks (real Designer) | designer | `test/regression/designer.js` "History dock frame opens and docks beside the Project Browser" | designer |
 | Commit panel: Commit button (real Designer) | designer | `test/regression/designer.js` "Commit panel › Commit commits only the ticked file, with the message typed" | designer |
 | Commit panel: Amend last commit tick (real Designer) | designer | `test/regression/designer.js` "Commit panel › Amend last commit fills in the last message, then replaces that commit" | designer |

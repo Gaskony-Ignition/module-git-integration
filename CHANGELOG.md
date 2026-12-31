@@ -33,6 +33,8 @@ upstream's; everything below is this fork.
 - Linking a project could fail with an internal error when git's background clean-up ran at that moment.
 - The Versioning page no longer stays scrolled when the trial banner arrives late, nor scrolls for a
   moment while it loads.
+- Designer: the first time a workspace was opened in a versioned project, the Commit tab could jump in front of the
+  Project Browser. The tab that was in front stays there.
 - Designer, Merge Conflicts: Take theirs after Take ours on the same file (or the reverse) left the
   first side in the file and in the merge while the dialog showed the second. The side taken last is
   now the one kept, until Finish merge. Take ours on a file this gateway had deleted kept the incoming
