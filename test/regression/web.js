@@ -3258,7 +3258,6 @@ with zipfile.ZipFile(out, 'w') as z:
         await sleep(7000);
         warned = warned && await note.isVisible() && await pg.getByText(/^Pulled origin\/main into main/).first().isVisible();
         plain = await pg.getByText(/^Success/).count();
-        await shot('versioning-not-live.png', { height: 640 });
       } finally {
         remoteFiles('dev', 'example-a', { 'project.json': good + '\n' }, `web mended ${RUN}`);
         await api('POST', '/project-pull', { project: PA });
