@@ -391,10 +391,11 @@ g update-ref refs/heads/${branch} "$p"`);
   const parentOf = (rel, ref) => cgit(rel, `rev-parse ${ref}~1`);
   const filesOf = (rel, ref) => cgit(rel, `show --name-only --format= ${ref}`).split('\n').filter(Boolean).sort().join(',');
   const metaOf = (rel, ref) => cgit(rel, `log -1 --format='%an|%s' ${ref}`);
-  // HEAD once it has moved off from, and the graph has drawn it.
+  // HEAD once it has moved off from, and the graph has drawn it. HEAD is read again each time: a revert
+  // is committed and then amended to its author, and a read between the two is of a commit soon replaced.
   async function movedOff(rel, from) {
-    const h = await until(async () => { const x = head(rel); return x !== from ? x : null; }, 30000, 500);
-    const drawn = h ? await until(async () => (await commitRow(h).count()) > 0, 20000, 500) : false;
+    let h = await until(async () => { const x = head(rel); return x !== from ? x : null; }, 30000, 500);
+    const drawn = h ? await until(async () => { h = head(rel); return (await commitRow(h).count()) > 0; }, 20000, 500) : false;
     return { h, drawn: !!drawn };
   }
   // ── state helpers (routes and git, for set-up and for reading outcomes) ───────────────────────
