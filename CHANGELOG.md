@@ -18,7 +18,7 @@ upstream's; everything below is this fork.
   for a second fetch, so a slow remote does not hold up that project's commits.
 - A commit of many resources stages them in one pass over the index instead of two per resource (the
   Commit panel in the Designer and on the page, and the auto-commit in Combined): 500 resources took
-  about 4 s, and each doubling four times as long.
+  about 4 s, now about 0.2 s, and each doubling took four times as long.
 - A Pull or a branch switch started while the gateway was already asking the host whether the branch is
   protected did not wait for the answer and took the branch as protected: the Pull was refused as "only
   fast-forwards", the switch left the config change pending. It now waits for that same answer.

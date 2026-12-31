@@ -271,6 +271,12 @@ class ProjectScopeTest {
             String r = "n" + n + "/r" + i;
             write(data, root + r + "/resource.json", "{}");
             write(data, root + r + "/code.py", "x = " + i);
+            // Dated before the index: JGit marks an entry as new as the index itself, which made the second
+            // write of an unchanged index count or not, by the clock.
+            for (String f : List.of("/resource.json", "/code.py")) {
+                Files.setLastModifiedTime(data.resolve(root + r + f),
+                        java.nio.file.attribute.FileTime.from(java.time.Instant.now().minusSeconds(60)));
+            }
             resources.add(r);
         }
         int[] writes = {0};
