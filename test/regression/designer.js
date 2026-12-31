@@ -247,6 +247,12 @@ module.exports = (h) => {
   async function launch(newLayouts) {
     dk(['exec', '-u', 'abc', C, 'sh', '-c', 'pkill -f [B]ootstrapSwing; true']);
     await sleep(2000);
+    // The window manager can go on listing a window of the last Designer that is gone (winId says more), and
+    // login.sh, which waits for its window in that list, then never sees one. Started afresh it lists what is there.
+    if (wm('-l').status !== 0) {
+      dk(['exec', ...xenv(), C, 'openbox', '--restart']);
+      await waitFor(() => wm('-l').status === 0, 10000, 'the window list after openbox --restart');
+    }
     // The Designer keeps each workspace's panels in ~/.ignition/<workspace>.layout from one session to the next.
     if (newLayouts) dk(['exec', '-u', 'abc', C, 'sh', '-c', 'rm -f /config/.ignition/*.layout']);
     const jar = buildProbe();
