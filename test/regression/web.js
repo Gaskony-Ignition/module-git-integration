@@ -3837,6 +3837,9 @@ with zipfile.ZipFile(out, 'w') as z:
       await button('Commit 1', panel()).click();
       const { h } = await movedOff(RA, at);
       const offered = await undoOffered('commit');
+      // Something still to commit: the panel, and its Amend box, show only then.
+      const left = `${DATA}/${RA}/web-ug-${RUN}.txt`;
+      asGw(`echo q > ${left}`);
       const n = logLines().length;
       srv(`touch ${D}/hold-example-a`);
       let held, said, hint, amendOff, kept;
@@ -3851,7 +3854,7 @@ with zipfile.ZipFile(out, 'w') as z:
         hint = await panel().getByText('Amend is off: the last commit is being pushed.').waitFor({ timeout: 15000 }).then(() => true, () => false);
         amendOff = await panel().getByLabel('Amend the last commit').isDisabled();
         kept = head(RA) === h;
-      } finally { srv(`rm -f ${D}/hold-example-a`); }
+      } finally { srv(`rm -f ${D}/hold-example-a`); asGw(`rm -f ${left}`); }
       const arrived = await until(async () => bareRev('dev', 'example-a', 'refs/heads/main') === h, 60000);
       return pass(h && offered && held && said && hint && amendOff && kept && arrived,
         `commit ${h} offered=${!!offered} push held=${held}; Undo refused=${said}; Amend hint=${hint} off=${amendOff}; HEAD kept=${kept}; arrived=${!!arrived} ${await toastText()}`);
