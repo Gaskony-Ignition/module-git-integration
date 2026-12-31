@@ -5,7 +5,7 @@ sync and delivery records) and the Designer's panels and actions against a mocke
 needs a running gateway is in the regression suite. A row of the action inventory below whose only
 test is a unit test or a mocked-RPC Designer test carries the suite `unit`, `unit2027` or `designer-unit`, and is
 **not** counted as covered by the real gateway, page or Designer, because a mock stands in for the
-thing the row names. There are 72 such rows: 32 `unit`, 1 `unit2027` and 39 `designer-unit`.
+thing the row names. There are 73 such rows: 33 `unit`, 1 `unit2027` and 39 `designer-unit`.
 
 ## Building
 
@@ -216,6 +216,7 @@ definitions those phases would trip over. The three:
 | POST /config-delivery | gateway | `test/regression/suite.js` "Sync — replace keeps a gateway-only project and warns" | regression, regression2027 |
 | POST /config-sync-now | gateway | `test/regression/suite.js` "Sync — pull merges the branch in (Combined)" | regression, regression2027 |
 | POST /config-sync-now while a sync is running (waits for it, then runs its own) | gateway | `test/regression/suite.js` "config Sync now while a sync is running waits for it, then runs its own (Combined)" | regression, regression2027 |
+| Delete versioning while git's background clean-up adds and removes files in the same `.git`: all of it goes | gateway | `gateway/src/test/java/com/operametrix/ignition/git/managers/DeleteRepoRaceTest.java` aFileThatComesAndGoesMeanwhileDoesNotStopTheDelete | unit |
 | POST /update-from-remote | gateway | `test/regression/suite.js` "Prod: update from remote uses the Prod reader on the prod server only" | regression, regression2027 |
 | POST /runner (enable, generateToken, clearToken) | gateway | `test/regression/suite.js` "runner release replaces the project, keeps .git" | regression, regression2027 |
 | POST /runner-sync (bearer token, no CSRF) | gateway | `test/regression/suite.js` "runner repo update pulls the branch" | regression, regression2027 |
