@@ -137,6 +137,30 @@ public class GitManager {
     }
 
     /**
+     * At shutdown: waits up to {@code ms} for the commits, merges and switches running now, in every
+     * repository, to end. One cut off part way leaves an index.lock ({@link StaleLock}).
+     */
+    public static boolean awaitWriters(long ms) {
+        Thread t = new Thread(() -> {
+            List<Object> locks = new ArrayList<>(REPO_LOCKS.values());
+            locks.add(DataDirGitManager.lock());
+            for (Object lock : locks) {
+                synchronized (lock) {
+                    logger.trace("A repository is free.");
+                }
+            }
+        }, "git-shutdown-wait");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(Math.max(1, ms));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return !t.isAlive();
+    }
+
+    /**
      * What a read of the uncommitted list and a branch switch's working-tree steps synchronise on,
      * per repository root. Held only over local git work, never over a fetch, pull or push, so a
      * list read never waits on the network (unlike {@link #lockFor}, which some writers hold across

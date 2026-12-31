@@ -11,7 +11,7 @@ import {
   useGetStatusQuery,
   usePushMutation,
 } from "./GitConfig.service";
-import { errorMessage, errorToast } from "./errors";
+import { doneToast, errorMessage, errorToast } from "./errors";
 import { GitCommand, useRecordCommand } from "./gitCommand";
 import {
   fetchCmd,
@@ -128,7 +128,9 @@ export const useConfigRemoteActions = (
           .unwrap()
           .then((r) => {
             record(pullCmd("origin", remoteBranch, ffOnly));
-            toasts.notifySuccess(
+            doneToast(
+              toasts,
+              r,
               r.changed ? `Pulled: ${r.message}` : "Already up to date",
             );
           })
@@ -317,7 +319,9 @@ export const useConfigRemoteActions = (
             .unwrap()
             .then((r) => {
               record(matchRemoteCmd(remoteBranch));
-              toasts.notifySuccess(
+              doneToast(
+                toasts,
+                r,
                 r.changed
                   ? `Matched the remote: ${r.discardedCommits ?? 0} commit(s) and ${r.discardedChanges ?? 0} uncommitted change(s) discarded${r.backup ? `, kept for 7 days as ${r.backup}` : ""}`
                   : "Already the same as the remote",
@@ -371,7 +375,7 @@ export const useConfigRemoteActions = (
             .unwrap()
             .then((r) => {
               record(joinCmd(remoteBranch));
-              toasts.notifySuccess(`Joined: ${r.commit.slice(0, 7)} on top`);
+              doneToast(toasts, r, `Joined: ${r.commit.slice(0, 7)} on top`);
             })
             .catch(errorToast(toasts, "Could not join the remote history"));
         }}

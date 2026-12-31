@@ -1,7 +1,9 @@
 package com.operametrix.ignition.git;
 
 import com.operametrix.ignition.git.managers.GitManager;
+import com.operametrix.ignition.git.managers.ProjectLoad;
 import com.operametrix.ignition.git.managers.SafePaths;
+import com.operametrix.ignition.git.managers.StaleLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -26,10 +28,16 @@ final class RpcErrors {
     static GitScriptInterface wrap(GitScriptInterface target) {
         return (GitScriptInterface) Proxy.newProxyInstance(GitScriptInterface.class.getClassLoader(),
                 new Class<?>[]{GitScriptInterface.class}, (proxy, method, args) -> {
+                    ProjectLoad.take();
                     try {
                         return method.invoke(target, args);
                     } catch (InvocationTargetException e) {
                         Throwable cause = e.getCause();
+                        String locked = StaleLock.metIn(cause);
+                        if (locked != null) {
+                            logger.info("Designer call {} failed: {}", method.getName(), locked);
+                            throw new RuntimeException(locked);
+                        }
                         String message = cause.getMessage();
                         String shown = SafePaths.redact(message == null ? cause.toString() : message,
                                 GitManager.getDataFolderPath());
@@ -39,6 +47,8 @@ final class RpcErrors {
                         logger.info("Designer call {} failed: {}", method.getName(), message);
                         // No cause attached: it would carry the unredacted message to the Designer.
                         throw new RuntimeException(shown);
+                    } finally {
+                        GatewayScriptModule.keepLoadNote(ProjectLoad.take());
                     }
                 });
     }

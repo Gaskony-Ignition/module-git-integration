@@ -107,6 +107,8 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
 
     private final Object scheduleLock = new Object();
     private ScheduledFuture<?> scheduled;
+    /** Set at shutdown, under {@link #scheduleLock}: nothing is scheduled any more. */
+    private boolean stopped;
 
     @Override
     public void collectionAdded(ResourceCollectionChangeEvent event) {
@@ -148,7 +150,25 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
         }
     }
 
-    public void shutdown() {
+    /**
+     * Starts no further commit and waits up to {@code ms} for one that is running: cut off part way it
+     * leaves an index.lock, which stops every later commit ({@link StaleLock}).
+     */
+    public void shutdown(long ms) {
+        synchronized (scheduleLock) {
+            stopped = true;
+            if (scheduled != null) {
+                scheduled.cancel(false);
+            }
+        }
+        try {
+            // One thread: this runs once whatever it is doing has ended.
+            executor.submit(() -> { }).get(Math.max(1, ms), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            logger.warn("The auto-commit was still running {} ms after the module was told to stop.", ms);
+        }
         executor.shutdownNow();
     }
 
@@ -164,6 +184,9 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
 
     private void schedule(long delayMs) {
         synchronized (scheduleLock) {
+            if (stopped) {
+                return;
+            }
             if (scheduled != null) {
                 scheduled.cancel(false);
             }

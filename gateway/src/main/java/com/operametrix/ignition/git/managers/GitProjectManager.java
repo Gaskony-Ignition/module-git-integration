@@ -17,8 +17,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static com.operametrix.ignition.git.GatewayHook.getContext;
 import static com.operametrix.ignition.git.managers.GitManager.getProjectFolderPath;
@@ -143,46 +148,155 @@ public class GitProjectManager {
      * back: handing it back wrote every file again, and an edit saved after the files were read, by a
      * Designer or on disk, was put back to its old text without a word. A scan writes no file, so a
      * resource the operation did not touch, or one edited since, stays as it is.
+     *
+     * <p>What did not go live is said by an event and left for the caller's answer ({@link ProjectLoad}):
+     * a scan that did not finish or failed, and a project.json Ignition cannot read, with which it keeps
+     * the whole project as it was.
      */
     public static void importProject(String projectName) {
-        ProjectManager projectManager = getContext().getProjectManager();
-        if (projectManager.getNames().contains(projectName)) {
-            try {
-                // A project.json Ignition cannot read is the caller's to report; a scan only logs it.
+        load(List.of(projectName), projectName);
+    }
+
+    /** {@link #importProject}, but a project.json Ignition cannot read is thrown: a link or a release then failed. */
+    public static void importNewProject(String projectName) {
+        try {
+            if (getContext().getProjectManager().getNames().contains(projectName)) {
                 loadProjectManifest(getProjectFolderPath(projectName));
-            } catch (IOException | RuntimeException e) {
-                logger.error("An error occurred while importing '" + projectName + "' project.", e);
-                throw new RuntimeException(e);
+            }
+        } catch (IOException | RuntimeException e) {
+            logger.error("An error occurred while importing '" + projectName + "' project.", e);
+            throw new RuntimeException(e);
+        }
+        importProject(projectName);
+    }
+
+    /**
+     * One scan, then what is not live after it. {@code written}: the projects the operation wrote;
+     * {@code only}: the one it was for, named in the event, or null for the gateway repository's.
+     */
+    static void load(List<String> written, String only) {
+        ProjectManager projectManager = getContext().getProjectManager();
+        List<String> known = projectManager.getNames();
+        String note = scanProjects(projectManager, SCAN_WAIT_MS);
+        for (String name : written) {
+            Path json = getProjectFolderPath(name).resolve("project.json");
+            if (Files.exists(json)) {
+                try {
+                    loadProjectManifest(json.getParent());
+                } catch (IOException | RuntimeException e) {
+                    logger.warn("The project.json of '" + name + "' cannot be read.", e);
+                    note = (note == null ? "" : note + " ") + ProjectLoad.unreadable(name, GitEvents.reason(e),
+                            known.contains(name));
+                }
             }
         }
-        scanProjects(projectManager);
+        ProjectLoad.note(note);
+        if (note != null) {
+            GitEvent.Builder event = GitEvent.of("load");
+            GitEvents.fire((only == null ? event.config() : event.project(only)).warning(note));
+        }
     }
+
+    private static final long SCAN_WAIT_MS = 30_000;
 
     /**
      * Waits for a project scan that began after this call. Asked while a scan is running, Ignition
      * answers with that one, which may have passed the changed files already; once it is over, the
-     * next answer is of a scan that began later. Waits 30 s for each at most: the files are in place,
-     * and the project shows them when the scan ends.
+     * next answer is of a scan that began later. Waits {@code ms} for each at most: a stalled folder,
+     * in any project, holds the scan up. The next scan is then asked for when that one ends.
+     *
+     * @return what to say when the scan did not finish or failed, or null when it read everything
      */
-    static void scanProjects(ProjectManager projectManager) {
+    static String scanProjects(ProjectManager projectManager, long ms) {
+        CompletableFuture<?> running = projectManager.requestScan();
         try {
-            projectManager.requestScan().get(30, java.util.concurrent.TimeUnit.SECONDS);
-            projectManager.requestScan().get(30, java.util.concurrent.TimeUnit.SECONDS);
+            try {
+                running.get(ms, TimeUnit.MILLISECONDS);
+            } catch (ExecutionException e) {
+                logger.debug("The scan already running failed; the next one decides.", e);
+            }
+        } catch (TimeoutException e) {
+            running.whenComplete((r, t) -> projectManager.requestScan());
+            logger.warn("The project scan running at a Git operation had not finished after " + ms
+                    + " ms; the changed files are read by the next one.");
+            return ProjectLoad.READING;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (Exception e) {
-            logger.warn("The project scan after a Git operation did not finish in time; the gateway shows the"
-                    + " changed files once it does.", e);
+            return ProjectLoad.READING;
         }
+        try {
+            projectManager.requestScan().get(ms, TimeUnit.MILLISECONDS);
+            return null;
+        } catch (TimeoutException e) {
+            logger.warn("The project scan after a Git operation had not finished after " + ms
+                    + " ms; the gateway shows the changed files once it has.");
+            return ProjectLoad.READING;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ProjectLoad.READING;
+        } catch (ExecutionException e) {
+            logger.warn("The project scan after a Git operation failed.", e);
+            return ProjectLoad.failed(GitEvents.reason(e));
+        }
+    }
+
+    /**
+     * After a Pull, a link or a release, once it is loaded: folders of the project that hold a
+     * {@code resource.json} of their own. Ignition's scan takes such a folder for a resource and drops
+     * everything below it, without a word; the event names them.
+     */
+    public static void reportHidden(String project, String user) {
+        try {
+            List<String> folders = foldersTakenForResources(getProjectFolderPath(project));
+            if (!folders.isEmpty()) {
+                GitEvents.fire(GitEvent.of("load").project(project).user(user).files(folders).warning(
+                        "Ignition does not show what is inside " + folders.size() + " folder(s) of " + project
+                                + ", because each holds a resource.json of its own: "
+                                + String.join(", ", folders.stream().limit(10).toList())
+                                + (folders.size() > 10 ? ", …" : "")
+                                + ". A folder needs none: delete that file and commit."));
+            }
+        } catch (IOException | RuntimeException e) {
+            logger.warn("Could not look for folders Ignition takes for resources in '" + project + "'", e);
+        }
+    }
+
+    /**
+     * The outermost folders, from {@code <module>/<type>} down, with a {@code resource.json} beside
+     * folders that hold resources: relative to the project, sorted.
+     */
+    static List<String> foldersTakenForResources(Path project) throws IOException {
+        List<Path> resources;
+        try (var walk = Files.walk(project)) {
+            resources = walk.filter(p -> p.endsWith("resource.json"))
+                    .map(p -> project.relativize(p.getParent()))
+                    .filter(p -> p.getNameCount() >= 2 && !p.startsWith(".git"))
+                    .sorted().toList();
+        } catch (java.io.UncheckedIOException e) {
+            throw e.getCause();
+        }
+        Set<Path> all = new HashSet<>(resources);
+        Set<String> out = new java.util.TreeSet<>();
+        for (Path r : resources) {
+            // The outermost folder above this resource that is a resource too.
+            for (int n = 2; n < r.getNameCount(); n++) {
+                if (all.contains(r.subpath(0, n))) {
+                    out.add(r.subpath(0, n).toString().replace('\\', '/'));
+                    break;
+                }
+            }
+        }
+        return new ArrayList<>(out);
     }
 
     /**
      * Files of {@code changed} (repo-relative, what a pull brought) that no longer hold what HEAD does:
      * edited while the pull was finishing. The edit is kept, uncommitted, over the pulled version, and
-     * an event says so.
+     * an event says so. Also names the changed projects' folders Ignition hides ({@link #reportHidden}).
      */
     public static List<String> reportEdited(org.eclipse.jgit.api.Git git, List<String> changed, String project,
                                             String user) {
+        (project == null ? projectsIn(changed) : List.of(project)).forEach(p -> reportHidden(p, user));
         try {
             Set<String> edited = new java.util.TreeSet<>(IgnitionReformat.realChanges(git.getRepository(),
                     git.status().call()));
@@ -203,9 +317,19 @@ public class GitProjectManager {
         }
     }
 
+    /** The projects that gateway repository paths ({@code projects/<name>/…}) belong to, those still on disk. */
+    static List<String> projectsIn(List<String> paths) {
+        return paths.stream().filter(p -> p.startsWith("projects/") && p.indexOf('/', 9) > 9)
+                .map(p -> p.substring(9, p.indexOf('/', 9))).distinct()
+                .filter(p -> Files.isDirectory(getProjectFolderPath(p))).toList();
+    }
+
     public static ResourceCollectionManifest loadProjectManifest(Path projectPath) throws IOException {
         String json = new String(Files.readAllBytes(projectPath.resolve("project.json")), StandardCharsets.UTF_8);
         JsonObject o = RESOURCE_GSON.fromJson(json, JsonObject.class);
+        if (o == null) {
+            throw new IOException("it is empty");
+        }
 
         String title = (o.has("title") && !o.get("title").isJsonNull())
                 ? o.get("title").getAsString() : projectPath.getFileName().toString();

@@ -5,6 +5,7 @@ import com.inductiveautomation.ignition.gateway.dataroutes.RequestContext;
 import com.operametrix.ignition.git.managers.GitManager;
 import com.operametrix.ignition.git.managers.GitProjectManager;
 import com.operametrix.ignition.git.managers.ProjectBackup;
+import com.operametrix.ignition.git.managers.ProjectLoad;
 import com.operametrix.ignition.git.managers.RepoLocator;
 import com.operametrix.ignition.git.managers.SafePaths;
 import com.operametrix.ignition.git.records.GitRunnerRecord;
@@ -188,25 +189,32 @@ public final class ReleaseReceiver {
                     ? com.operametrix.ignition.git.managers.DataDirGitManager.commitProjectFolder(project,
                             "Release " + label)
                     : null;
-            GitProjectManager.importProject(project);
+            ProjectLoad.take();
+            GitProjectManager.importNewProject(project);
+            GitProjectManager.reportHidden(project, "runner");
         } catch (Exception e) {
             return failed(project, "The release " + label + " is installed in the project folder, but recording or"
                     + " loading it failed: " + GitEvents.reason(e) + kept, true, installed.backup(), e, resp);
         }
+        String note = ProjectLoad.take();
         boolean keptGit = Files.isDirectory(GitManager.getProjectFolderPath(project).resolve(".git"));
 
         logger.info("Runner installed release {} ({} files){}.", label, files, kept);
-        GitEvents.fire(GitEvent.of(GitEvent.RELEASE)
-                .project(project)
-                .user("runner")
-                .message("Installed " + label + " (" + files + " files)"
-                        + (propsNote == null ? "" : "; " + propsNote) + kept)
-                .success());
+        String did = "Installed " + label + " (" + files + " files)" + (propsNote == null ? "" : "; " + propsNote) + kept;
+        GitEvent.Builder event = GitEvent.of(GitEvent.RELEASE).project(project).user("runner");
+        GitEvents.fire(note == null ? event.message(did).success() : event.warning(did + ". " + note));
         GitAudit.record(GitAudit.DELIVERY, "runner", project, null, committed,
                 "Runner — release " + (version.isEmpty() ? "(no version)" : version) + ", " + files + " file(s)");
 
         JsonObject o = new JsonObject();
-        o.addProperty("ok", true);
+        o.addProperty("ok", note == null);
+        o.addProperty("installed", true);
+        o.addProperty("live", note == null);
+        if (note != null) {
+            // Not deployed as far as a workflow is concerned: its step fails, and the answer says why.
+            resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            o.addProperty("error", note);
+        }
         o.addProperty("project", project);
         o.addProperty("version", version);
         o.addProperty("files", files);
@@ -233,6 +241,7 @@ public final class ReleaseReceiver {
         o.addProperty("ok", false);
         o.addProperty("error", message);
         o.addProperty("installed", installed);
+        o.addProperty("live", false);
         if (backup != null) {
             o.addProperty("backup", backup);
         }

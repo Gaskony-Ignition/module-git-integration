@@ -18,7 +18,7 @@ import {
   useGetDefinitionQuery,
   useRenameMasterMutation,
 } from "./GitConfig.service";
-import { errorToast } from "./errors";
+import { doneToast, errorToast } from "./errors";
 import { credentialKey, selectValue } from "./selectValue";
 import SettingsDrawer from "./SettingsDrawer";
 import Definitions, {
@@ -198,7 +198,9 @@ const Projects = () => {
         branch: (needsRemote(delivery) && branch.trim()) || undefined,
         saveTo,
       }).unwrap();
-      toasts.notifySuccess(
+      doneToast(
+        toasts,
+        linked,
         linked.backup
           ? `Saved ${target.name}. It now has the remote's files; a copy of the project folder as it was is kept for 7 days at ${linked.backup}.`
           : `Saved ${target.name}`,
@@ -377,7 +379,7 @@ const Projects = () => {
                             .unwrap()
                             .then((r) =>
                               r.outcome === "ok"
-                                ? toasts.notifySuccess(`${p.name}: ${r.result}`)
+                                ? doneToast(toasts, r, `${p.name}: ${r.result}`)
                                 : toasts.notifyError(`${p.name}: ${r.result}`),
                             )
                             .catch(errorToast(toasts, "Sync failed"))

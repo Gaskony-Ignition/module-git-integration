@@ -40,3 +40,26 @@ export const errorToast =
       isDismissible: true,
     });
   };
+
+/**
+ * Says an operation is done: as success or, when what it wrote is not live in the running gateway
+ * yet (the answer's `note`), as a warning that stays until it is dismissed.
+ */
+export const doneToast = (
+  toasts: ToastApi & { notifySuccess: (message: any) => void },
+  answer: object,
+  text: string,
+): void => {
+  const { note } = answer as { note?: string };
+  if (note) {
+    toasts.notify({
+      type: "warning",
+      title: text,
+      message: note,
+      autoClose: false,
+      isDismissible: true,
+    });
+  } else {
+    toasts.notifySuccess(text);
+  }
+};

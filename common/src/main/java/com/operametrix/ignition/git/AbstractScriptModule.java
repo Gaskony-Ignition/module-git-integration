@@ -84,6 +84,11 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     }
 
     @Override
+    public String takeLoadNote(String projectName) {
+        return takeLoadNoteImpl(projectName);
+    }
+
+    @Override
     public List<String> getPolicyRefusals() {
         return getPolicyRefusalsImpl();
     }
@@ -271,6 +276,8 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     protected abstract String deleteBranchImpl(String projectName, String branchName, boolean force) throws Exception;
     protected abstract Dataset getLocalBranchInfoImpl(String projectName) throws Exception;
     protected abstract String getRepositoryLayoutImpl();
+    protected abstract String takeLoadNoteImpl(String projectName);
+
     protected abstract List<String> getPolicyRefusalsImpl();
     protected abstract Dataset cleanupBranchesImpl(String projectName, List<String> branchNames) throws Exception;
     protected abstract boolean isProjectRegisteredImpl(String projectName);

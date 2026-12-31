@@ -28,6 +28,7 @@ import com.operametrix.ignition.git.managers.ProjectRecords;
 import com.operametrix.ignition.git.managers.ProjectRemote;
 import com.operametrix.ignition.git.managers.ProjectScope;
 import com.operametrix.ignition.git.managers.PullGuard;
+import com.operametrix.ignition.git.managers.PushInFlight;
 import com.operametrix.ignition.git.managers.RepoHardening;
 import com.operametrix.ignition.git.managers.RepoLocator;
 import com.operametrix.ignition.git.managers.SafePaths;
@@ -548,7 +549,24 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             throw new RuntimeException("No remote repository configured. Add a remote before pushing.");
         }
 
+        Object lock = GitManager.lockFor(GitManager.repoFor(projectName));
+        PushInFlight sending = null;
         try (Git git = getGit(root(projectName))) {
+            // What is sent is fixed here, by commit: one made meanwhile goes with the next push, and none
+            // of these is amended or undone while it is on its way.
+            String local;
+            Map<String, org.eclipse.jgit.lib.ObjectId> heads = new java.util.TreeMap<>();
+            synchronized (lock) {
+                org.eclipse.jgit.lib.Repository r = git.getRepository();
+                local = r.getBranch();
+                for (org.eclipse.jgit.lib.Ref b : r.getRefDatabase().getRefsByPrefix("refs/heads/")) {
+                    String name = org.eclipse.jgit.lib.Repository.shortenRefName(b.getName());
+                    if (pushAllBranches || name.equals(local)) {
+                        heads.put(name, b.getObjectId());
+                    }
+                }
+                sending = PushInFlight.begin(r, heads.values());
+            }
             PushCommand push = git.push();
             push.setRemote(remoteName);
             setAuthentication(push, projectName, userName, remoteName);
@@ -570,15 +588,14 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                         com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
                 upstream = ProjectScope.pushTarget(git.getRepository(), remoteName,
                         gw == null ? null : gw.getBranch());
-                push.setRefSpecs(new RefSpec("refs/heads/" + git.getRepository().getBranch()
-                        + ":refs/heads/" + upstream));
+                push.setRefSpecs(sent(heads, local, upstream));
                 // Never push over a branch laid out another way or with unrelated history.
                 FetchCommand probe = git.fetch().setRemote(remoteName).setRemoveDeletedRefs(true);
                 setAuthentication(probe, projectName, userName, remoteName);
                 probe.call();
                 org.eclipse.jgit.lib.Repository r = git.getRepository();
                 String layout = LayoutCheck.problem(r, r.resolve("refs/remotes/" + remoteName + "/" + upstream),
-                        r.resolve("HEAD"), remoteName + "/" + upstream, true);
+                        heads.get(local), remoteName + "/" + upstream, true);
                 if (layout != null) {
                     throw new RuntimeException(layout);
                 }
@@ -589,10 +606,10 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 setAuthentication(probe, projectName, userName, remoteName);
                 probe.call();
                 org.eclipse.jgit.lib.Repository r = git.getRepository();
-                for (org.eclipse.jgit.lib.Ref b : r.getRefDatabase().getRefsByPrefix("refs/heads/")) {
-                    String name = org.eclipse.jgit.lib.Repository.shortenRefName(b.getName());
+                for (Map.Entry<String, org.eclipse.jgit.lib.ObjectId> b : heads.entrySet()) {
+                    String name = b.getKey();
                     String layout = LayoutCheck.problem(r, r.resolve("refs/remotes/" + remoteName + "/" + name),
-                            b.getObjectId(), remoteName + "/" + name, true);
+                            b.getValue(), remoteName + "/" + name, true);
                     if (layout != null) {
                         throw new RuntimeException(layout);
                     }
@@ -600,7 +617,9 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             }
 
             if (pushAllBranches) {
-                push.setPushAll();
+                push.setRefSpecs(heads.keySet().stream().map(name -> sent(heads, name, name)).toList());
+            } else if (upstream == null && pushesToItself(git.getRepository(), remoteName, local)) {
+                push.setRefSpecs(sent(heads, local, local));
             }
             if (pushTags) {
                 push.setPushTags();
@@ -625,6 +644,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 }
                 push.setRefLeaseSpecs(leases);
             }
+            String url = git.getRepository().getConfig().getString("remote", remoteName, "url");
             Iterable<PushResult> results = push.call();
             for (PushResult result : results) {
                 logger.trace(result.getMessages());
@@ -642,15 +662,42 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                     }
                 }
             }
-            if (upstream != null) {
-                ProjectScope.setUpstream(git.getRepository(), remoteName, upstream);
+            synchronized (lock) {
+                org.eclipse.jgit.lib.Repository r = git.getRepository();
+                // The upstream is the checked-out branch's: not another one's, switched to meanwhile.
+                if (ProjectRemote.stillAt(r, remoteName, url) && upstream != null && r.getBranch().equals(local)) {
+                    ProjectScope.setUpstream(r, remoteName, upstream);
+                }
             }
 
         } catch (GitAPIException e) {
             logger.error(e.toString(), e);
             throw PullGuard.error(e);
+        } finally {
+            if (sending != null) {
+                sending.close();
+            }
         }
         return true;
+    }
+
+    private static RefSpec sent(Map<String, org.eclipse.jgit.lib.ObjectId> heads, String local, String remoteBranch) {
+        org.eclipse.jgit.lib.ObjectId head = heads.get(local);
+        if (head == null) {
+            throw new RuntimeException("There is no branch with commits checked out to push.");
+        }
+        return new RefSpec(head.name() + ":refs/heads/" + remoteBranch);
+    }
+
+    /**
+     * Whether git's own rule for a push that names no branch sends this one to its namesake: no push rule
+     * is configured, and that is its upstream here. Any other set-up is left to git.
+     */
+    private static boolean pushesToItself(org.eclipse.jgit.lib.Repository r, String remote, String branch) {
+        org.eclipse.jgit.lib.StoredConfig c = r.getConfig();
+        return c.getString("push", null, "default") == null && c.getStringList("remote", remote, "push").length == 0
+                && remote.equals(c.getString("branch", branch, "remote"))
+                && ("refs/heads/" + branch).equals(c.getString("branch", branch, "merge"));
     }
 
     @Override
@@ -703,6 +750,9 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
         }
         try (Git git = getGit(getProjectFolderPath(projectName))) {
             synchronized (GitManager.lockFor(repo)) {
+                if (amend) {
+                    PushInFlight.refuseAmend(git.getRepository());
+                }
                 ProjectScope.stage(git, paths);
 
                 CommitCommand commit = git.commit().setMessage(PolicyGate.trailer(message));
@@ -808,6 +858,29 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             registered = false;
         }
         return registered;
+    }
+
+    /** The session attribute that holds what {@link ProjectLoad} left for a Designer's last operation. */
+    private static final String LOAD_NOTE = "git-module-load-note";
+
+    /** Kept with the Designer's session by {@link RpcErrors} after every call, until the Designer asks. */
+    static void keepLoadNote(String note) {
+        RpcContext rpc = RpcDelegate.CURRENT_CONTEXT.get();
+        if (note != null && rpc != null && rpc.session() != null) {
+            rpc.session().setAttribute(LOAD_NOTE, note);
+        }
+    }
+
+    @Override
+    protected String takeLoadNoteImpl(String projectName) {
+        project(projectName);
+        RpcContext rpc = designerRpc();
+        if (rpc == null) {
+            return "";
+        }
+        Object note = rpc.session().getAttribute(LOAD_NOTE);
+        rpc.session().removeAttribute(LOAD_NOTE);
+        return note == null ? "" : note.toString();
     }
 
     @Override
@@ -1135,7 +1208,8 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             ProjectRecords.reconcile();
             throw e;
         }
-        context.getProjectManager().requestScan();
+        GitProjectManager.importProject(name);
+        GitProjectManager.reportHidden(name, user);
         GitEvents.fire(GitEvent.of(GitEvent.PULL).project(name).user(user).branch(b).commit(head)
                 .remote(url).message("Added from its repository").success());
         GitAudit.record(GitAudit.PROJECT_ADDED, user, name, b, head, "remote=" + url);
@@ -1822,13 +1896,15 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             setCommitAuthor(commit, projectName, userName);
             commit.call();
 
+            org.eclipse.jgit.lib.ObjectId head = git.getRepository().resolve("HEAD");
             PushCommand pushCommand = git.push();
 
             setAuthentication(pushCommand, projectName, userName, "origin");
 
             String branch = git.getRepository().getBranch();
-            pushCommand.setRemote("origin").setRefSpecs(new RefSpec(branch)).call();
-            org.eclipse.jgit.lib.ObjectId head = git.getRepository().resolve("HEAD");
+            try (PushInFlight sending = PushInFlight.begin(git.getRepository(), List.of(head))) {
+                pushCommand.setRemote("origin").setRefSpecs(new RefSpec(branch)).call();
+            }
             GitAudit.record(GitAudit.PUSH, userName, projectName, branch, head == null ? "" : head.getName(),
                     "first push of the project");
         } catch (GitAPIException e) {
@@ -1854,7 +1930,8 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
         try {
             // Loaded before the history is fetched: a network failure then still leaves the gateway
             // running the files that are on disk.
-            GitProjectManager.importProject(projectName);
+            GitProjectManager.importNewProject(projectName);
+            GitProjectManager.reportHidden(projectName, userName);
             GitTagManager.importTagManager(projectName);
             GitThemeManager.importTheme(projectName);
             GitImageManager.importImages(projectName);

@@ -61,7 +61,7 @@ import { HelpButton, SelectInput, TextInput } from "./fields";
 import CommitResources from "./CommitResources";
 import { CONFIG_REPO, useOpenTab } from "./tabs";
 import { selectValue } from "./selectValue";
-import { errorMessage, errorToast } from "./errors";
+import { doneToast, errorMessage, errorToast } from "./errors";
 import ConfigDrawer from "./ConfigDrawer";
 import ScrollBox from "./ScrollBox";
 import {
@@ -501,7 +501,9 @@ const ProjectRemoteToolbar = ({
                   !!status?.policy?.pullFastForwardOnly,
                 ),
               );
-              toasts.notifySuccess(
+              doneToast(
+                toasts,
+                r,
                 r.changed ? r.message : "Already up to date",
               );
             })
@@ -783,7 +785,7 @@ const UndoButton = ({
             .unwrap()
             .then((r) => {
               record({ lines: [] });
-              toasts.notifySuccess(r.message);
+              doneToast(toasts, r, r.message);
             })
             .catch((e) => onRefused(errorMessage(e)));
         }}
@@ -858,7 +860,7 @@ const StashButtons = ({
             .unwrap()
             .then((r) => {
               record(stashActionCmd("pop", top.ref));
-              toasts.notifySuccess(r.message);
+              doneToast(toasts, r, r.message);
             })
             .catch((e) => onRefused(errorMessage(e)));
         }}
@@ -900,7 +902,7 @@ const StashButtons = ({
             .unwrap()
             .then((r) => {
               record(cmd);
-              toasts.notifySuccess(r.message);
+              doneToast(toasts, r, r.message);
             })
             .catch((e) => onRefused(errorMessage(e)));
         }}
@@ -1126,7 +1128,7 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
       .then((r) => {
         if (r.ok) {
           setLast(cmd);
-          toasts.notifySuccess(r.message);
+          doneToast(toasts, r, r.message);
         } else setRefusal({ message: r.message, files: r.files || [] });
       })
       .catch(errorToast(toasts, "Could not switch branch"));
@@ -1262,7 +1264,7 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
           setRefusal({ message: r.message, files: r.files });
         } else {
           setLast(cmd);
-          toasts.notifySuccess(r.message);
+          doneToast(toasts, r, r.message);
         }
       })
       .catch(errorToast(toasts, "Update failed"));
@@ -1368,7 +1370,7 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
       .unwrap()
       .then((r) => {
         setLast(resetCmd(sha, mode));
-        toasts.notifySuccess(r.message);
+        doneToast(toasts, r, r.message);
       })
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };
@@ -1408,7 +1410,9 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
       .unwrap()
       .then((r) => {
         setLast(cmd);
-        toasts.notifySuccess(
+        doneToast(
+          toasts,
+          r,
           r.merging ? r.message : r.changed ? r.message : "Already up to date",
         );
       })
@@ -1424,7 +1428,7 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
       .unwrap()
       .then((r) => {
         setLast(stashActionCmd(action, ref));
-        toasts.notifySuccess(r.message);
+        doneToast(toasts, r, r.message);
       })
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };
@@ -1464,7 +1468,7 @@ const RepoGraph = ({ project, config, mode = "history", picker }: Props) => {
       .unwrap()
       .then((r) => {
         setLast(a.kind === "pick" ? pickCmd(a.sha) : revertCmd(a.sha));
-        toasts.notifySuccess(r.message);
+        doneToast(toasts, r, r.message);
       })
       .catch((e) => setRefusal({ message: errorMessage(e), files: [] }));
   };

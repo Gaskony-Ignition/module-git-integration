@@ -127,6 +127,9 @@ public final class PullGuard {
                     + " redirects, so a credential never reaches another host: update the remote URL to"
                     + " the address the server moved to.";
         }
+        if (e instanceof org.eclipse.jgit.errors.LockFailedException locked) {
+            return StaleLock.met(locked);
+        }
         if (e instanceof RefNotAdvertisedException) {
             return "That branch is not on the remote: it was deleted or renamed there, or the credential"
                     + " cannot see it.";

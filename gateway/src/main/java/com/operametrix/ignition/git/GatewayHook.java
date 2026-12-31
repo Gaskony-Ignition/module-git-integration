@@ -56,6 +56,7 @@ import com.inductiveautomation.ignition.gateway.rpc.GatewayRpcImplementation;
 import com.inductiveautomation.ignition.gateway.web.session.WebUiSession;
 import com.inductiveautomation.ignition.gateway.web.systemjs.SystemJsModule;
 import com.operametrix.ignition.git.managers.GitProjectManager;
+import com.operametrix.ignition.git.managers.StaleLock;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.LoggerFactory;
 
@@ -86,6 +87,9 @@ public class GatewayHook extends GatewayProjectRoutes {
     private GitPolicyRecord.Handler policyHandler;
     private com.operametrix.ignition.git.records.GitAuditRecord.Handler auditHandler;
     private ConfigAutoCommitter autoCommitter;
+
+    /** The longest a shutdown waits for a running commit, merge or switch. */
+    private static final long SHUTDOWN_WAIT_MS = 5_000;
 
     /** Gateway context, available after {@link #setup(GatewayContext)} has run. */
     public static GatewayContext getContext() {
@@ -204,6 +208,9 @@ public class GatewayHook extends GatewayProjectRoutes {
                     + " project's delivery on the Projects tab.", e);
         }
 
+        // Before the first commit: a lock file left by a gateway stopped in the middle of one.
+        StaleLock.atStartup();
+
         // .gitignore alone decides what the config repository versions (3.8.0). 3.9.12 makes it
         // exclude the data root apart from config/, and untracks what 3.8.0 swept in, once.
         try {
@@ -291,6 +298,16 @@ public class GatewayHook extends GatewayProjectRoutes {
             context.getProjectManager().removeListener(projectRecords);
             projectRecords.shutdown();
         }
+        // A commit cut off part way leaves an index.lock, and nothing is committed until it is gone: give
+        // what is running a few seconds, all in all, before anything is stopped.
+        long until = System.currentTimeMillis() + SHUTDOWN_WAIT_MS;
+        if (autoCommitter != null) {
+            context.getConfigurationManager().removeListener(autoCommitter);
+            autoCommitter.shutdown(until - System.currentTimeMillis());
+        }
+        if (!GitManager.awaitWriters(until - System.currentTimeMillis())) {
+            logger.warn("A Git operation was still running {} ms after the module was told to stop.", SHUTDOWN_WAIT_MS);
+        }
         SyncScheduler.shutdown();
         CredentialCheck.shutdown();
         if (runnerHandler != null) {
@@ -304,10 +321,6 @@ public class GatewayHook extends GatewayProjectRoutes {
         }
         if (syncHandler != null) {
             syncHandler.shutdown();
-        }
-        if (autoCommitter != null) {
-            context.getConfigurationManager().removeListener(autoCommitter);
-            autoCommitter.shutdown();
         }
         if (configRemoteHandler != null) {
             configRemoteHandler.shutdown();
@@ -438,7 +451,7 @@ public class GatewayHook extends GatewayProjectRoutes {
 
         routes.newRoute("/project-init").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(scoped(this::handleProjectInit)).mount();
+                .handler(loads(scoped(this::handleProjectInit))).mount();
 
         routes.newRoute("/project-remote").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
@@ -472,11 +485,11 @@ public class GatewayHook extends GatewayProjectRoutes {
 
         routes.newRoute("/sync-now").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleSyncNow).mount();
+                .handler(loads(this::handleSyncNow)).mount();
 
         routes.newRoute("/abort-merge").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleAbortMerge).mount();
+                .handler(loads(this::handleAbortMerge)).mount();
 
         routes.newRoute("/restore").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
@@ -492,11 +505,11 @@ public class GatewayHook extends GatewayProjectRoutes {
 
         routes.newRoute("/config-sync-now").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleConfigSyncNow).mount();
+                .handler(loads(this::handleConfigSyncNow)).mount();
 
         routes.newRoute("/update-from-remote").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleUpdateFromRemote).mount();
+                .handler(loads(this::handleUpdateFromRemote)).mount();
 
         routes.newRoute("/deinit").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
@@ -557,7 +570,7 @@ public class GatewayHook extends GatewayProjectRoutes {
                 .handler(this::handleRenameMaster).mount();
         routes.newRoute("/branch-checkout").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleBranchCheckout).mount();
+                .handler(loads(this::handleBranchCheckout)).mount();
         routes.newRoute("/policy").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(scoped(this::handleSavePolicy)).mount();
@@ -578,7 +591,7 @@ public class GatewayHook extends GatewayProjectRoutes {
                 .handler(this::handleConfigFetch).mount();
         routes.newRoute("/config-update-from").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleConfigUpdateFrom).mount();
+                .handler(loads(this::handleConfigUpdateFrom)).mount();
         routes.newRoute("/branch-delete").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchDelete).mount();
@@ -602,7 +615,7 @@ public class GatewayHook extends GatewayProjectRoutes {
                 .handler(this::handlePractice).mount();
         routes.newRoute("/practice/create").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handlePracticeCreate).mount();
+                .handler(loads(this::handlePracticeCreate)).mount();
         routes.newRoute("/practice/teammate").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handlePracticeTeammate).mount();
@@ -614,34 +627,34 @@ public class GatewayHook extends GatewayProjectRoutes {
                 .handler(this::handleCommitHold).mount();
         routes.newRoute("/revert-commit").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler((req, resp) -> handleApplyCommit(req, resp, false)).mount();
+                .handler(loads((req, resp) -> handleApplyCommit(req, resp, false))).mount();
         routes.newRoute("/cherry-pick").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler((req, resp) -> handleApplyCommit(req, resp, true)).mount();
+                .handler(loads((req, resp) -> handleApplyCommit(req, resp, true))).mount();
         routes.newRoute("/reset-preview").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.READ).nocache()
                 .handler(this::handleResetPreview).mount();
         routes.newRoute("/reset").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleReset).mount();
+                .handler(loads(this::handleReset)).mount();
         routes.newRoute("/discard").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleDiscard).mount();
+                .handler(loads(this::handleDiscard)).mount();
         routes.newRoute("/undo-state").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.READ).nocache()
                 .handler(this::handleUndoState).mount();
         routes.newRoute("/undo").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleUndo).mount();
+                .handler(loads(this::handleUndo)).mount();
         routes.newRoute("/stash").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleStash).mount();
+                .handler(loads(this::handleStash)).mount();
         routes.newRoute("/stash-apply").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler((req, resp) -> handleStashApply(req, resp, false)).mount();
+                .handler(loads((req, resp) -> handleStashApply(req, resp, false))).mount();
         routes.newRoute("/stash-pop").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler((req, resp) -> handleStashApply(req, resp, true)).mount();
+                .handler(loads((req, resp) -> handleStashApply(req, resp, true))).mount();
         routes.newRoute("/stash-drop").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleStashDrop).mount();
@@ -656,10 +669,10 @@ public class GatewayHook extends GatewayProjectRoutes {
                 .handler(this::handleResolveConflict).mount();
         routes.newRoute("/merge-finish").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleMergeFinish).mount();
+                .handler(loads(this::handleMergeFinish)).mount();
         routes.newRoute("/merge-abort").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleMergeAbort).mount();
+                .handler(loads(this::handleMergeAbort)).mount();
         routes.newRoute("/branch-prune").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrune).mount();
@@ -671,7 +684,7 @@ public class GatewayHook extends GatewayProjectRoutes {
                 .handler(this::handleIgnoredChangesAck).mount();
         routes.newRoute("/config-match-remote").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleMatchRemote).mount();
+                .handler(loads(this::handleMatchRemote)).mount();
         routes.newRoute("/branch-prs-settings").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleBranchPrsSettings).mount();
@@ -683,22 +696,22 @@ public class GatewayHook extends GatewayProjectRoutes {
                 .handler(this::handleProjectFetch).mount();
         routes.newRoute("/project-pull").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleProjectPull).mount();
+                .handler(loads(this::handleProjectPull)).mount();
         routes.newRoute("/project-push").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleProjectPush).mount();
         routes.newRoute("/config-pull").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleConfigPull).mount();
+                .handler(loads(this::handleConfigPull)).mount();
         routes.newRoute("/config-join").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(this::handleConfigJoin).mount();
+                .handler(loads(this::handleConfigJoin)).mount();
         routes.newRoute("/project-add-peek").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
                 .handler(this::handleProjectAddPeek).mount();
         routes.newRoute("/project-add").method(HttpMethod.POST).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.WRITE)
-                .handler(scoped(this::handleProjectAdd)).mount();
+                .handler(loads(scoped(this::handleProjectAdd))).mount();
         routes.newRoute("/audit").method(HttpMethod.GET).type(RouteGroup.TYPE_JSON)
                 .requirePermission(PermissionType.READ).nocache()
                 .handler(this::handleGetAudit).mount();

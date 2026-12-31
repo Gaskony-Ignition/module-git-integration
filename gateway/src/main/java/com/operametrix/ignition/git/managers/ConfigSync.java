@@ -229,6 +229,7 @@ public final class ConfigSync {
             Thread.currentThread().interrupt();
             return "already running";
         }
+        ProjectLoad.take();
         try {
             PolicyGate.checkDelivery(s.mode());
             if (!MODE_REPLACE.equals(s.mode())) {
@@ -254,7 +255,9 @@ public final class ConfigSync {
                     .commit(r.commit()).message(message).files(r.files()).success());
             GitAudit.record(GitAudit.DELIVERY, "gateway", null, s.branch(), r.commit(),
                     "Sync — replace, " + r.files().size() + " file(s)" + (r.rolledBack() ? ", rolled back" : ""));
-            lastRun = new LastRun(System.currentTimeMillis(), true, message, r.commit());
+            String note = ProjectLoad.peek();
+            lastRun = new LastRun(System.currentTimeMillis(), note == null, note == null ? message : message + ". " + note,
+                    r.commit());
             return message;
         } catch (Exception e) {
             String reason = GitEvents.reason(e);
@@ -289,7 +292,9 @@ public final class ConfigSync {
                     .commit(r.commit()).message(message).files(r.files()).success());
             GitAudit.record(GitAudit.DELIVERY, s.runner() ? "runner" : "gateway", null, s.branch(), r.commit(),
                     (s.runner() ? "Runner — repo update" : "Sync — pull") + ", " + r.files().size() + " file(s)");
-            lastRun = new LastRun(System.currentTimeMillis(), true, message, r.commit());
+            String note = ProjectLoad.peek();
+            lastRun = new LastRun(System.currentTimeMillis(), note == null, note == null ? message : message + ". " + note,
+                    r.commit());
             return message;
         } catch (Exception e) {
             String reason = GitEvents.reason(e);

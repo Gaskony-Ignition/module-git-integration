@@ -554,8 +554,8 @@ public class DataDirGitManager extends DataDirRemoteSync {
 
     /**
      * HEAD when this change belongs in it: an auto-commit by the gateway, under
-     * {@link #FOLD_WINDOW_MS} old, not on any remote, and the change touches a resource HEAD touched.
-     * That is the gateway generating files for something it just committed (a tag provider's tag
+     * {@link #FOLD_WINDOW_MS} old, not on any remote or on its way to one ({@link PushInFlight}), and the
+     * change touches a resource HEAD touched. That is the gateway generating files for something it just committed (a tag provider's tag
      * groups); a pushed commit is never rewritten.
      */
     static RevCommit foldTarget(Repository repo, List<String> changed, long nowMs, String author,
@@ -578,6 +578,9 @@ public class DataDirGitManager extends DataDirRemoteSync {
                 if (ref.getObjectId() != null && walk.isMergedInto(last, walk.parseCommit(ref.getObjectId()))) {
                     return null;
                 }
+            }
+            if (PushInFlight.holds(repo, last)) {
+                return null;
             }
             Set<String> mine = new HashSet<>();
             for (ConfigChange c : committedChanges(repo, last)) {
@@ -984,13 +987,17 @@ public class DataDirGitManager extends DataDirRemoteSync {
         }
     }
 
-    /** The remote branch's tip after fetching it, or null when the remote does not have it. */
+    /**
+     * The remote branch's tip after fetching it, or null when the remote does not have it. Fetched by the
+     * remote's address: the tracking ref is moved under the lock, and only while that remote is the one set.
+     */
     private static ObjectId fetchTipOrNull(Git git, GitConfigRemoteRecord remote, String branch) throws Exception {
-        FetchCommand fetch = git.fetch().setRemote(ORIGIN)
-                .setRefSpecs(new RefSpec("+refs/heads/" + branch + ":" + trackingRef(branch)));
-        authOrigin(git, fetch, remote);
+        FetchCommand fetch = git.fetch().setRemote(remote.getUri())
+                .setRefSpecs(new RefSpec(Constants.R_HEADS + branch));
+        authRemote(fetch, remote);
+        Ref tip;
         try {
-            fetch.call();
+            tip = fetch.call().getAdvertisedRef(Constants.R_HEADS + branch);
         } catch (org.eclipse.jgit.api.errors.GitAPIException e) {
             String m = String.valueOf(e.getMessage()) + " " + String.valueOf(e.getCause());
             if (m.contains("does not have") || m.contains("not advertise")) {
@@ -998,7 +1005,15 @@ public class DataDirGitManager extends DataDirRemoteSync {
             }
             throw PullGuard.error(e);
         }
-        return git.getRepository().resolve(trackingRef(branch));
+        if (tip == null) {
+            return null;
+        }
+        synchronized (DATA_DIR_LOCK) {
+            if (isInitialized() && stillSet(remote)) {
+                track(git.getRepository(), branch, tip.getObjectId());
+            }
+        }
+        return tip.getObjectId();
     }
 
     /** Origin from the effective record; see {@link OriginSync}. */
@@ -1031,6 +1046,12 @@ public class DataDirGitManager extends DataDirRemoteSync {
     static void authOrigin(Git git, org.eclipse.jgit.api.TransportCommand<?, ?> cmd,
                                    GitConfigRemoteRecord remote) throws Exception {
         syncOrigin(git, remote);
+        authRemote(cmd, remote);
+    }
+
+    /** The record's credential, for a command that goes to the record's own address rather than to origin. */
+    private static void authRemote(org.eclipse.jgit.api.TransportCommand<?, ?> cmd, GitConfigRemoteRecord remote)
+            throws Exception {
         GitManager.setAuthenticationFromIds(cmd, remote.getUri(), remote.getSshKeyId(), remote.getHttpsCredentialId());
     }
 
@@ -1167,32 +1188,35 @@ public class DataDirGitManager extends DataDirRemoteSync {
      */
     public static Pushed push() {
         PolicyGate.check(PolicyGate.Action.PUSH);
-        GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
-        if (remote == null) {
-            throw new RuntimeException("No remote configured.");
-        }
-        Pushed target = new Pushed("", remote.getBranch(), List.of());
-        try {
-            // A change inside the auto-commit's quiet period is not a commit yet, and a push now
-            // would report "up to date" while it waits.
-            commitAllIfDirty("Config changes before remote sync");
-            target = doPush(remote);
-            GitEvents.fire(GitEvent.of(GitEvent.PUSH).config()
-                    .user(gatewayAuthor()).branch(target.to()).remote(remote.getUri())
-                    .message("Pushed " + target.from() + " to " + target.to()
-                            + (target.tags().isEmpty() ? "" : " with tags " + String.join(", ", target.tags())))
-                    .success());
-            return target;
-        } catch (RuntimeException e) {
-            GitEvents.fire(GitEvent.of(GitEvent.PUSH).config()
-                    .user(gatewayAuthor()).branch(target.to()).remote(remote.getUri())
-                    .failure(GitEvents.reason(e)));
-            throw e;
+        synchronized (PUSH_LOCK) {
+            // Read once the push before this one has ended: the remote may have been changed meanwhile.
+            GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
+            if (remote == null) {
+                throw new RuntimeException("No remote configured.");
+            }
+            Pushed target = new Pushed("", remote.getBranch(), List.of(), remote.getUri());
+            try {
+                // A change inside the auto-commit's quiet period is not a commit yet, and a push now
+                // would report "up to date" while it waits.
+                commitAllIfDirty("Config changes before remote sync");
+                target = doPush(remote);
+                GitEvents.fire(GitEvent.of(GitEvent.PUSH).config()
+                        .user(gatewayAuthor()).branch(target.to()).remote(remote.getUri())
+                        .message("Pushed " + target.from() + " to " + target.to()
+                                + (target.tags().isEmpty() ? "" : " with tags " + String.join(", ", target.tags())))
+                        .success());
+                return target;
+            } catch (RuntimeException e) {
+                GitEvents.fire(GitEvent.of(GitEvent.PUSH).config()
+                        .user(gatewayAuthor()).branch(target.to()).remote(remote.getUri())
+                        .failure(GitEvents.reason(e)));
+                throw e;
+            }
         }
     }
 
-    /** What a push sent: the local branch, the remote branch, and the tags that went with it. */
-    public record Pushed(String from, String to, List<String> tags) {
+    /** What a push sent: the local branch, the remote branch, the tags that went with it, and where to. */
+    public record Pushed(String from, String to, List<String> tags, String uri) {
     }
 
     /** One push at a time, so an earlier one never moves the tracking ref back; taken before {@link #DATA_DIR_LOCK}. */
@@ -1201,59 +1225,86 @@ public class DataDirGitManager extends DataDirRemoteSync {
     /**
      * The network runs outside {@link #DATA_DIR_LOCK}: a slow or unreachable remote (each step waits up
      * to a minute) must not hold up auto-commits, commits and every Designer in Combined. What is sent
-     * is the commit HEAD was at when the push began; one made meanwhile goes with the next push.
+     * is the commit HEAD was at when the push began; one made meanwhile goes with the next push. The
+     * remote can be changed or removed meanwhile too: {@link #send} goes by its address, never by
+     * origin, and nothing is written about a remote that is no longer the one set.
      */
     private static Pushed doPush(GitConfigRemoteRecord remote) {
-        synchronized (PUSH_LOCK) {
-            try {
-                String local;
-                String target;
-                ObjectId head;
-                synchronized (DATA_DIR_LOCK) {
-                    try (Git git = GitManager.getGit(dataDir())) {
-                        local = git.getRepository().getBranch();
-                        target = ProjectScope.pushTarget(git.getRepository(), ORIGIN, remote.getBranch());
-                        head = git.getRepository().resolve(Constants.HEAD);
+        PushInFlight sending = null;
+        try {
+            String local;
+            String target;
+            ObjectId head;
+            synchronized (DATA_DIR_LOCK) {
+                try (Git git = GitManager.getGit(dataDir())) {
+                    Repository repo = git.getRepository();
+                    GitConfigRemoteRecord now = GitConfigRemoteRecord.get();
+                    if (now != null) {
+                        syncOrigin(git, now);
                     }
-                    // The auto-commit would fold a change into this commit while it is on its way out,
-                    // and the branch would then have parted from the remote's.
-                    lastAutoCommit = null;
+                    local = repo.getBranch();
+                    target = ProjectScope.pushTarget(repo, ORIGIN, remote.getBranch());
+                    head = repo.resolve(Constants.HEAD);
+                    // No amend, undo or auto-commit fold takes it out of the branch while it is on its way.
+                    sending = PushInFlight.begin(repo, head == null ? List.of() : List.of(head));
                 }
-                List<String> tags = outsideLock(git -> send(git, remote, head, target));
-                BranchProtection.pushed(target);
-                synchronized (DATA_DIR_LOCK) {
-                    // Delete versioning may have run since, and a write now would make a .git again.
-                    requireInitialised();
+                lastAutoCommit = null;
+            }
+            List<String> tags = outsideLock(git -> send(git, remote, head, target));
+            synchronized (DATA_DIR_LOCK) {
+                // Delete versioning may have run since, and a write now would make a .git again.
+                requireInitialised();
+                if (stillSet(remote)) {
+                    BranchProtection.pushed(target);
                     try (Git git = GitManager.getGit(dataDir())) {
                         // Advance the local remote-tracking ref so the history can mark which commits are
                         // on the remote (our refspec doesn't update it automatically).
                         Repository repo = git.getRepository();
-                        if (head != null) {
-                            RefUpdate ru = repo.updateRef(trackingRef(target));
-                            ru.setNewObjectId(head);
-                            ru.setForceUpdate(true);
-                            ru.update();
-                        }
+                        track(repo, target, head);
                         // setUpstream is the checked-out branch's: not another one's, switched to meanwhile.
                         if (local.equals(repo.getBranch())) {
                             ProjectScope.setUpstream(repo, ORIGIN, target);
                         }
                     }
+                    lastPushTime = System.currentTimeMillis();
+                    lastPushError = null;
                 }
-                lastPushTime = System.currentTimeMillis();
-                lastPushError = null;
-                return new Pushed(local, target, tags);
-            } catch (PolicyGate.Refused | Refusal e) {
-                lastPushTime = System.currentTimeMillis();
-                lastPushError = e.getMessage();
-                throw e;
-            } catch (Exception e) {
-                String friendly = friendlyPushError(e);
-                lastPushTime = System.currentTimeMillis();
-                lastPushError = friendly;
-                logger.error("Push of the config repo failed", e);
-                throw new RuntimeException(friendly, e);
             }
+            return new Pushed(local, target, tags, remote.getUri());
+        } catch (PolicyGate.Refused | Refusal e) {
+            pushFailed(remote, e.getMessage());
+            throw e;
+        } catch (Exception e) {
+            String friendly = friendlyPushError(e);
+            pushFailed(remote, friendly);
+            logger.error("Push of the config repo failed", e);
+            throw new RuntimeException(friendly, e);
+        } finally {
+            if (sending != null) {
+                sending.close();
+            }
+        }
+    }
+
+    private static void pushFailed(GitConfigRemoteRecord remote, String why) {
+        if (stillSet(remote)) {
+            lastPushTime = System.currentTimeMillis();
+            lastPushError = why;
+        }
+    }
+
+    /** Whether the gateway's remote is still the one an operation began with: its address and its branch. */
+    private static boolean stillSet(GitConfigRemoteRecord remote) {
+        GitConfigRemoteRecord now = GitConfigRemoteRecord.get();
+        return now != null && remote.getUri().equals(now.getUri()) && remote.getBranch().equals(now.getBranch());
+    }
+
+    private static void track(Repository repo, String branch, ObjectId commit) throws IOException {
+        if (commit != null) {
+            RefUpdate ru = repo.updateRef(trackingRef(branch));
+            ru.setNewObjectId(commit);
+            ru.setForceUpdate(true);
+            ru.update();
         }
     }
 
@@ -1266,8 +1317,8 @@ public class DataDirGitManager extends DataDirRemoteSync {
         if (layout != null) {
             throw new RuntimeException(layout);
         }
-        LsRemoteCommand ls = git.lsRemote().setRemote(ORIGIN).setTags(true);
-        authOrigin(git, ls, remote);
+        LsRemoteCommand ls = git.lsRemote().setRemote(remote.getUri()).setTags(true);
+        authRemote(ls, remote);
         TagPush.Plan tags = TagPush.plan(git.getRepository(), head,
                 TagPush.remoteTags(ls.call()));
         if (!tags.conflicts().isEmpty()) {
@@ -1277,10 +1328,10 @@ public class DataDirGitManager extends DataDirRemoteSync {
         specs.add(new RefSpec(head.name() + ":refs/heads/" + target));
         specs.addAll(TagPush.specs(tags.send()));
         PushCommand push = git.push()
-                .setRemote(ORIGIN)
+                .setRemote(remote.getUri())
                 .setRefSpecs(specs)
                 .setRefLeaseSpecs(TagPush.leases(tags.send()));
-        authOrigin(git, push, remote);
+        authRemote(push, remote);
         for (PushResult result : push.call()) {
             for (RemoteRefUpdate update : result.getRemoteUpdates()) {
                 RemoteRefUpdate.Status st = update.getStatus();

@@ -84,6 +84,13 @@ public interface GitScriptInterface {
      */
     List<String> getPolicyRefusals();
 
+    /**
+     * What this Designer session's last operation left to say about loading the project: the gateway is
+     * still reading its projects, could not, or cannot read the project.json that came in. Given once;
+     * empty when everything is live.
+     */
+    String takeLoadNote(String projectName);
+
     /** Check whether the given project is registered in the gateway's git configuration. */
     boolean isProjectRegistered(String projectName);
 

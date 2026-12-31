@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The Designer's Separate pull ({@link ProjectRemote#pullUnderLock}): the reformatted files go back
@@ -106,6 +107,49 @@ class SeparatePullLockTest {
                 assertThat(c.ok()).isFalse();
                 assertThat(c.merge().getConflicts()).containsOnlyKeys("a.txt");
                 assertThat(git.status().call().getConflicting()).containsExactly("a.txt");
+            }
+        }
+    }
+
+    /** {@code pull.rebase} is followed as {@code branch.<name>.rebase} is, which overrides it; no network either way. */
+    @Test
+    void aRepositorySetToRebaseIsRebasedAndAConflictIsUndone() throws Exception {
+        Path origin = dir.resolve("origin");
+        Path clone = dir.resolve("clone");
+        try (Git o = Git.init().setDirectory(origin.toFile()).setInitialBranch("main").call()) {
+            commit(o, origin, "a.txt", "1\n");
+            try (Git git = Git.cloneRepository().setURI(origin.toUri().toString()).setDirectory(clone.toFile()).call()) {
+                var config = git.getRepository().getConfig();
+                config.unset("branch", "main", "rebase");
+                config.setString("pull", null, "rebase", "true");
+                config.save();
+                var theirs = commit(o, origin, "b.txt", "theirs\n");
+                commit(git, clone, "c.txt", "ours\n");
+                git.fetch().call();
+                List<String> network = new ArrayList<>();
+
+                assertThat(ProjectRemote.pullUnderLock(git, "origin", git.pull().setTransportConfigCallback(
+                        t -> network.add(t.getURI().toString())), new Object()).ok()).isTrue();
+
+                var head = git.getRepository().parseCommit(git.getRepository().resolve("HEAD"));
+                assertThat(head.getParents()).extracting(p -> p.name()).containsExactly(theirs.name());
+                assertThat(head.getFullMessage()).isEqualTo("c.txt");
+                assertThat(network).isEmpty();
+
+                commit(o, origin, "a.txt", "2\n");
+                var ours = commit(git, clone, "a.txt", "3\n");
+                git.fetch().call();
+                assertThatThrownBy(() -> ProjectRemote.pullUnderLock(git, "origin", git.pull(), new Object()))
+                        .isInstanceOf(Refusal.class).hasMessageContaining("a.txt").hasMessageContaining("undone");
+                assertThat(git.getRepository().getFullBranch()).isEqualTo("refs/heads/main");
+                assertThat(git.getRepository().resolve("HEAD")).isEqualTo(ours);
+                assertThat(git.getRepository().getRepositoryState()).isEqualTo(org.eclipse.jgit.lib.RepositoryState.SAFE);
+                assertThat(Files.readString(clone.resolve("a.txt"))).isEqualTo("3\n");
+
+                config.setString("branch", "main", "rebase", "false");
+                config.save();
+                assertThat(ProjectRemote.pullUnderLock(git, "origin", git.pull(), new Object()).merge())
+                        .as("the branch's own setting wins: a merge, here a conflicting one").isNotNull();
             }
         }
     }

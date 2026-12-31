@@ -2,7 +2,6 @@ package com.operametrix.ignition.git;
 
 import static com.operametrix.ignition.git.GatewayHook.actor;
 import static com.operametrix.ignition.git.GatewayHook.gatewayGuarded;
-import static com.operametrix.ignition.git.GatewayHook.getContext;
 import static com.operametrix.ignition.git.GatewayHook.ok;
 import static com.operametrix.ignition.git.GatewayHook.optBool;
 import static com.operametrix.ignition.git.GatewayHook.optString;
@@ -476,6 +475,7 @@ public abstract class GatewayPageActionRoutes extends GatewayRouteBase {
                 h.addProperty("sha", l.head().sha());
                 h.addProperty("message", l.head().message());
                 h.addProperty("pushed", l.head().pushed());
+                h.addProperty("pushing", l.head().pushing());
                 o.add("head", h);
             }
             o.add("changes", arr);
@@ -575,7 +575,7 @@ public abstract class GatewayPageActionRoutes extends GatewayRouteBase {
                     rec.save();
                 }
             }
-            getContext().getProjectManager().requestScan();
+            GitProjectManager.importProject(PracticeProject.NAME);
             logger.info(who + (startOver ? " started the practice project over" : " created the practice project"));
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);

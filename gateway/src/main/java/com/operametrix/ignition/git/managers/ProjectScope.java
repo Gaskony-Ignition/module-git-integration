@@ -99,6 +99,9 @@ public final class ProjectScope {
             }
             paths.add(p);
         }
+        if (amend) {
+            PushInFlight.refuseAmend(git.getRepository());
+        }
         stage(git, paths);
         CommitCommand commit = git.commit().setMessage(PolicyGate.trailer(message));
         if (amend) {

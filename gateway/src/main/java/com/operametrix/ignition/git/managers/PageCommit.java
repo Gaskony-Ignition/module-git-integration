@@ -36,8 +36,11 @@ public final class PageCommit {
     public record Change(String path, String kind, List<String> files) {
     }
 
-    /** HEAD, for an amend: the remote-tracking branch already holding it in {@code pushed}, or null. */
-    public record Head(String sha, String message, String pushed) {
+    /**
+     * HEAD, for an amend: the remote-tracking branch already holding it in {@code pushed}, or null;
+     * {@code pushing}: it is on its way there ({@link PushInFlight}).
+     */
+    public record Head(String sha, String message, String pushed, boolean pushing) {
     }
 
     /** What the commit panel lists: the uncommitted changes, and HEAD (null before the first commit). */
@@ -61,7 +64,8 @@ public final class PageCommit {
                 }
                 try (RevWalk w = new RevWalk(r)) {
                     RevCommit c = w.parseCommit(head);
-                    return new Listing(changes, new Head(c.name(), c.getFullMessage(), pushedIn(r)));
+                    return new Listing(changes, new Head(c.name(), c.getFullMessage(), pushedIn(r),
+                            PushInFlight.holds(r, c)));
                 }
             }
         }
@@ -149,7 +153,7 @@ public final class PageCommit {
     /**
      * Commits the ticked resources and files, whole, with {@code --only} so nothing else staged
      * rides along. Amend rewrites HEAD (keeping what it holds) and is refused once HEAD is on a
-     * remote branch; an amend with nothing ticked changes only the message.
+     * remote branch, or being pushed to one; an amend with nothing ticked changes only the message.
      */
     public static RevCommit commit(Git git, RepoLocator.Repo repo, List<String> items, String message,
                                    boolean amend, String authorName, String authorEmail) throws Exception {
@@ -187,6 +191,7 @@ public final class PageCommit {
                 throw new Refusal("The last commit is already on " + pushed + ", so amending it would rewrite"
                         + " history others may have. Make a new commit instead.");
             }
+            PushInFlight.refuseAmend(r);
             if (repo.scoped()) {
                 for (String f : ProjectScope.changedFiles(r, head)) {
                     if (!repo.contains(f)) {

@@ -699,12 +699,41 @@ public class GitBaseAction {
 
             // Best-effort repair after the in-place refresh (see repairModuleFolderNodes).
             repairModuleFolderNodes();
+            warnIfNotLive();
         } catch (Exception e) {
             logger.error("Failed to pull project from gateway", e);
             ErrorUtil.showError("Git updated the project on the gateway, but the Designer could not "
                     + "refresh automatically. The project view may be out of sync — update or reopen "
                     + "the project to load the latest state.", e);
         }
+    }
+
+    /**
+     * Says so when what the last operation wrote is not in the running gateway yet: the Designer has just
+     * loaded the version before. Every operation that changes the project ends in
+     * {@link #pullProjectFromGateway()}, so this is asked in that one place, off the EDT.
+     */
+    private static void warnIfNotLive() {
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() {
+                return rpc.takeLoadNote(projectName);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    String note = get();
+                    if (note != null && !note.isBlank()) {
+                        JOptionPane.showMessageDialog(context.getFrame(), wrap(note, 90) + "\n\nThis Designer shows"
+                                        + " that version too: use File > Update Project once the gateway has caught up.",
+                                "Not live yet", JOptionPane.WARNING_MESSAGE);
+                    }
+                } catch (Exception e) {
+                    logger.warn("Could not ask whether the project is live on the gateway", e);
+                }
+            }
+        }.execute();
     }
 
     /**

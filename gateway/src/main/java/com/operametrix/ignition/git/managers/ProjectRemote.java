@@ -10,7 +10,9 @@ import org.eclipse.jgit.api.LsRemoteCommand;
 import org.eclipse.jgit.api.MergeCommand;
 import org.eclipse.jgit.api.MergeResult;
 import org.eclipse.jgit.api.PushCommand;
+import org.eclipse.jgit.api.RebaseResult;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.lib.BranchConfig.BranchRebaseMode;
 import org.eclipse.jgit.lib.BranchTrackingStatus;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
@@ -185,9 +187,9 @@ public final class ProjectRemote {
      * been fetched: HEAD's bytes back for the reformatted files the pull would change
      * ({@link ProjectScope#restoreReformatted}), then the merge {@code git pull} makes of what was
      * fetched, with its message and its {@code pull.ff} setting. It does not go to the network, so a
-     * slow remote does not hold up the project's commits; only a branch set to rebase, or one JGit has
-     * to refuse, goes to {@code pull} itself, which fetches again. Its own method so a test can hand it
-     * a {@code Git} that records where status runs.
+     * slow remote does not hold up the project's commits; only a pull JGit has to refuse goes to
+     * {@code pull} itself, which fetches again. A repository set to rebase on a pull is rebased
+     * ({@link #rebase}). Its own method so a test can hand it a {@code Git} that records where status runs.
      */
     public static DesignerPull pullUnderLock(Git git, String remote, org.eclipse.jgit.api.PullCommand pull,
                                              Object lock) throws Exception {
@@ -203,12 +205,15 @@ public final class ProjectRemote {
             String theirs = Repository.shortenRefName(merge == null ? branch : merge);
             String url = config.getString("remote", remote, "url");
             ObjectId tip = r.resolve(Constants.R_REMOTES + remote + "/" + theirs);
-            boolean rebase = new org.eclipse.jgit.lib.BranchConfig(config, branch).getRebaseMode()
-                    != org.eclipse.jgit.lib.BranchConfig.BranchRebaseMode.NONE;
-            if (tip == null || url == null || rebase
+            if (tip == null || url == null
                     || r.getRepositoryState() != org.eclipse.jgit.lib.RepositoryState.SAFE) {
                 org.eclipse.jgit.api.PullResult p = pull.call();
                 return new DesignerPull(p.isSuccessful(), p.getMergeResult());
+            }
+            BranchRebaseMode mode = rebaseMode(config, branch);
+            if (mode != BranchRebaseMode.NONE) {
+                rebase(git, remote + "/" + theirs, tip, mode);
+                return new DesignerPull(true, null);
             }
             org.eclipse.jgit.api.MergeCommand m = git.merge()
                     .include("branch '" + theirs + "' of " + url, tip);
@@ -220,6 +225,51 @@ public final class ProjectRemote {
             org.eclipse.jgit.api.MergeResult result = m.call();
             return new DesignerPull(result.getMergeStatus().isSuccessful(), result);
         }
+    }
+
+    /** As git reads it: the branch's own {@code branch.<name>.rebase}, else {@code pull.rebase} for every branch. */
+    static BranchRebaseMode rebaseMode(org.eclipse.jgit.lib.Config config, String branch) {
+        BranchRebaseMode own = config.getEnum(BranchRebaseMode.values(), "branch", branch, "rebase", null);
+        return own != null ? own
+                : config.getEnum(BranchRebaseMode.values(), "pull", null, "rebase", BranchRebaseMode.NONE);
+    }
+
+    /**
+     * Puts the branch's own commits on top of {@code tip}, or refuses and leaves everything as it was:
+     * the Designer has nowhere to resolve a rebase that stopped on a conflict, so that one is undone.
+     */
+    private static void rebase(Git git, String theirs, ObjectId tip, BranchRebaseMode mode) throws Exception {
+        Repository r = git.getRepository();
+        String set = "Not pulled: this repository is set to rebase on a pull,\nand ";
+        if (PushInFlight.any(r)) {
+            throw new Refusal(set + "a push of its commits is still running. Pull again once it has ended.");
+        }
+        // A rebase wants a clean tree, and Ignition's rewrite of the files it imported is no edit.
+        Set<String> reformatted = IgnitionReformat.reformatted(r, git.status().call());
+        if (!reformatted.isEmpty()) {
+            git.checkout().addPaths(new ArrayList<>(reformatted)).call();
+        }
+        RebaseResult result = git.rebase().setUpstream(tip).setUpstreamName(theirs)
+                .setPreserveMerges(mode == BranchRebaseMode.MERGES).call();
+        if (result.getStatus().isSuccessful()) {
+            return;
+        }
+        if (result.getStatus() == RebaseResult.Status.UNCOMMITTED_CHANGES) {
+            throw new Refusal(set + "a rebase needs everything committed. Commit or discard first:\n"
+                    + named(result.getUncommittedChanges()));
+        }
+        Set<String> conflicts = new TreeSet<>(git.status().call().getConflicting());
+        if (r.getRepositoryState().isRebasing()) {
+            git.rebase().setOperation(org.eclipse.jgit.api.RebaseCommand.Operation.ABORT).call();
+        }
+        throw new Refusal(set + (conflicts.isEmpty() ? "the rebase onto " + theirs + " stopped (" + result.getStatus() + ")."
+                : "its commits conflict with " + theirs + " in\n" + named(conflicts))
+                + "\nThe rebase was undone and nothing was changed. The Versioning page's Pull merges instead,"
+                + "\nand can leave the conflicts open to resolve there.");
+    }
+
+    private static String named(java.util.Collection<String> files) {
+        return String.join("\n", files.stream().sorted().limit(20).toList()) + (files.size() > 20 ? "\n..." : "");
     }
 
     /**
@@ -296,6 +346,18 @@ public final class ProjectRemote {
     }
 
     /**
+     * Whether a remote is still the one a push began with. If it was changed or removed meanwhile, the
+     * tracking refs the push may have written are the old repository's, and go.
+     */
+    public static boolean stillAt(Repository r, String remote, String url) throws java.io.IOException {
+        if (java.util.Objects.equals(url, r.getConfig().getString("remote", remote, "url"))) {
+            return true;
+        }
+        OriginSync.dropTracking(r, remote);
+        return false;
+    }
+
+    /**
      * Pushes the checked-out branch to its upstream (the first time: the same name, recorded as its
      * upstream), with the tags on it the remote does not have. Never forces; a tag the remote has at
      * another commit refuses the whole push.
@@ -304,14 +366,23 @@ public final class ProjectRemote {
         PolicyGate.check(PolicyGate.Action.PUSH);
         Target t = target(project);
         String name = project.trim();
+        PushInFlight sending = null;
         try (Git git = GitManager.getGit(t.repo().root())) {
             Repository r = git.getRepository();
-            ObjectId head = r.resolve(Constants.HEAD);
-            if (head == null) {
-                throw new Refusal(name + " has no commits to push.");
+            ObjectId head;
+            String local;
+            String upstream;
+            String url;
+            synchronized (GitManager.lockFor(t.repo())) {
+                head = r.resolve(Constants.HEAD);
+                if (head == null) {
+                    throw new Refusal(name + " has no commits to push.");
+                }
+                local = r.getBranch();
+                upstream = ProjectScope.pushTarget(r, t.remote(), null);
+                url = r.getConfig().getString("remote", t.remote(), "url");
+                sending = PushInFlight.begin(r, List.of(head));
             }
-            String local = r.getBranch();
-            String upstream = ProjectScope.pushTarget(r, t.remote(), null);
             LsRemoteCommand ls = git.lsRemote().setRemote(t.remote()).setTags(true);
             GitManager.setAuthentication(ls, name, t.user(), t.remote());
             TagPush.Plan tags;
@@ -324,7 +395,8 @@ public final class ProjectRemote {
                 throw new Refusal(TagPush.refusal(tags.conflicts(), t.remote()));
             }
             List<RefSpec> specs = new ArrayList<>();
-            specs.add(new RefSpec(Constants.R_HEADS + local + ":" + Constants.R_HEADS + upstream));
+            // The commit, not the branch: one made meanwhile goes with the next push.
+            specs.add(new RefSpec(head.name() + ":" + Constants.R_HEADS + upstream));
             specs.addAll(TagPush.specs(tags.send()));
             PushCommand push = git.push().setRemote(t.remote()).setRefSpecs(specs)
                     .setRefLeaseSpecs(TagPush.leases(tags.send()));
@@ -352,14 +424,22 @@ public final class ProjectRemote {
                     throw new Refusal("Push rejected: " + st + (u.getMessage() == null ? "" : " — " + u.getMessage()));
                 }
             }
-            RefUpdate ru = r.updateRef(Constants.R_REMOTES + t.remote() + "/" + upstream);
-            ru.setNewObjectId(head);
-            ru.setForceUpdate(true);
-            ru.update();
-            if (r.getConfig().getString("branch", local, "merge") == null) {
-                ProjectScope.setUpstream(r, t.remote(), upstream);
+            synchronized (GitManager.lockFor(t.repo())) {
+                if (stillAt(r, t.remote(), url)) {
+                    RefUpdate ru = r.updateRef(Constants.R_REMOTES + t.remote() + "/" + upstream);
+                    ru.setNewObjectId(head);
+                    ru.setForceUpdate(true);
+                    ru.update();
+                    if (local.equals(r.getBranch()) && r.getConfig().getString("branch", local, "merge") == null) {
+                        ProjectScope.setUpstream(r, t.remote(), upstream);
+                    }
+                }
             }
             return new Pushed(local, upstream, head.getName(), tags.send(), t.user());
+        } finally {
+            if (sending != null) {
+                sending.close();
+            }
         }
     }
 }

@@ -11,7 +11,7 @@ import {
   useInitMutation,
   useUpdateFromRemoteMutation,
 } from "./GitConfig.service";
-import { errorToast } from "./errors";
+import { doneToast, errorToast } from "./errors";
 import RemoteSync from "./RemoteSync";
 import IgnoredChangesNotice from "./IgnoredChangesNotice";
 import Projects from "./Projects";
@@ -51,7 +51,7 @@ const SETTINGS: [SettingsTab, string][] = [
 const isSettings = (t: string): t is SettingsTab =>
   SETTINGS.some(([k]) => k === t);
 
-// The not-initialised card, centred in the room left under the tabs (and the set-up line), which is
+// The not-initialised card (or the loading spinner), centred in the room left under the tabs (and the set-up line), which is
 // measured: a height from the window alone left out the trial banner and scrolled the page.
 const BlankWrap = ({ children }: { children: React.ReactNode }) => {
   const ref = React.useRef<HTMLDivElement>(null);
@@ -98,7 +98,12 @@ const GitConfig = () => {
 
   const renderBody = () => {
     if (isLoading) {
-      return <Loading isLoading={true} />;
+      // In the room there is: at its own height it scrolled the page until the status came.
+      return (
+        <BlankWrap>
+          <Loading isLoading={true} />
+        </BlankWrap>
+      );
     }
 
     // Only the two config-repo tabs depend on the data-dir repository existing. Projects and
@@ -141,6 +146,9 @@ const GitConfig = () => {
                     onClick={() =>
                       updateFromRemote()
                         .unwrap()
+                        .then((r) =>
+                          doneToast(toasts, r, "Updated from the remote"),
+                        )
                         .catch(errorToast(toasts, "Update from remote failed"))
                     }
                   >

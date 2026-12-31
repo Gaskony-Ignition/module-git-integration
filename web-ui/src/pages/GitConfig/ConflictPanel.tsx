@@ -10,7 +10,7 @@ import {
   useResolveConflictMutation,
 } from "./GitConfig.service";
 import DiffViewer from "./DiffViewer";
-import { errorMessage } from "./errors";
+import { doneToast, errorMessage } from "./errors";
 import { GitCommand, useRecordCommand } from "./gitCommand";
 import {
   abortMergeCmd,
@@ -54,7 +54,7 @@ export const ConflictsPanel = ({
       .unwrap()
       .then((r) => {
         record(action === "finish" ? finishMergeCmd() : abortMergeCmd());
-        toasts.notifySuccess(r.message);
+        doneToast(toasts, r, r.message);
       })
       .catch((e) => onRefused(errorMessage(e)));
   };

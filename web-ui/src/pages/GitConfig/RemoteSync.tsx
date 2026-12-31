@@ -7,7 +7,7 @@ import {
   useGetStatusQuery,
   useRenameMasterMutation,
 } from "./GitConfig.service";
-import { errorToast } from "./errors";
+import { doneToast, errorToast } from "./errors";
 import ConfigDrawer from "./ConfigDrawer";
 
 // The Versioning page header: where the gateway repository stands against its remote (↑ ahead,
@@ -144,7 +144,7 @@ const RemoteSync = ({ initialized }: { initialized: boolean }) => {
           setConfirmAbort(false);
           abortMerge()
             .unwrap()
-            .then(() => toasts.notifySuccess("Merge aborted"))
+            .then((r) => doneToast(toasts, r, "Merge aborted"))
             .catch(errorToast(toasts, "Could not abort the merge"));
         }}
       />

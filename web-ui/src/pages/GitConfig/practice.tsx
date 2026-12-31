@@ -5,7 +5,7 @@ import {
   useGetPracticeQuery,
   usePracticeTeammateMutation,
 } from "./GitConfig.service";
-import { errorToast } from "./errors";
+import { doneToast, errorToast } from "./errors";
 import { useOpenTab } from "./tabs";
 
 // The practice project: create it, have Grace push, start over, and the coach's steps, each read
@@ -24,7 +24,7 @@ const Practice = () => {
   const build = (startOver: boolean) =>
     create({ startOver })
       .unwrap()
-      .then((r) => toasts.notifySuccess(r.message))
+      .then((r) => doneToast(toasts, r, r.message))
       .catch(
         errorToast(
           toasts,

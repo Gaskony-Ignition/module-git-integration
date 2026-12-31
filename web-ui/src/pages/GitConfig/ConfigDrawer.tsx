@@ -12,7 +12,7 @@ import {
 } from "../../webui";
 import { HelpTip, SelectInput, TextInput as LabelledTextInput } from "./fields";
 import { selectValue } from "./selectValue";
-import { errorToast } from "./errors";
+import { doneToast, errorToast } from "./errors";
 import { useOpenTab } from "./tabs";
 import FirstRun from "./FirstRun";
 import {
@@ -246,7 +246,7 @@ const ConfigDrawer = ({
                         .unwrap()
                         .then((r) =>
                           r.outcome === "ok"
-                            ? toasts.notifySuccess(`Config: ${r.result}`)
+                            ? doneToast(toasts, r, `Config: ${r.result}`)
                             : toasts.notifyError(`Config: ${r.result}`),
                         )
                         .catch(errorToast(toasts, "Sync failed"))

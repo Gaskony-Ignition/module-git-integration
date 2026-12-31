@@ -12,7 +12,7 @@ import {
 } from "./GitConfig.service";
 import DiffViewer from "./DiffViewer";
 import { TextArea } from "./fields";
-import { errorMessage } from "./errors";
+import { doneToast, errorMessage } from "./errors";
 import { GitCommand, useRecordCommand } from "./gitCommand";
 import { combinedFor, commitCmd, discardCmd, repoPrefix } from "./commands";
 
@@ -181,6 +181,12 @@ const CommitPanel = ({
     repo.project,
   );
   const pushed = data.head?.pushed;
+  // Set only while HEAD cannot be amended for being on the remote, or on its way there.
+  const sent = pushed
+    ? `the last commit is already on ${pushed}`
+    : data.head?.pushing
+      ? "the last commit is being pushed"
+      : "";
   const noHead = !data.head;
   const toggle = (p: string, on: boolean) => {
     const next = new Set(ticked);
@@ -210,7 +216,7 @@ const CommitPanel = ({
       .unwrap()
       .then((r) => {
         record(cmd);
-        toasts.notifySuccess(r.message);
+        doneToast(toasts, r, r.message);
         setTicked(new Set());
       })
       .catch((e) => setError(errorMessage(e)));
@@ -297,11 +303,7 @@ const CommitPanel = ({
             setMessage(e.target.value)
           }
         />
-        {pushed ? (
-          <p className="gitcfg-hint">
-            Amend is off: the last commit is already on {pushed}.
-          </p>
-        ) : null}
+        {sent ? <p className="gitcfg-hint">Amend is off: {sent}.</p> : null}
         {refused ? <p className="gitcfg-hint">{refused}</p> : null}
         {error ? (
           <p className="gitcfg-dialog-error" role="alert">
@@ -314,8 +316,8 @@ const CommitPanel = ({
             title={
               noHead
                 ? "There is no commit to amend yet."
-                : pushed
-                  ? `The last commit is already on ${pushed}; amending it would rewrite history others may have.`
+                : sent
+                  ? `T${sent.slice(1)}; amending it would rewrite history others may have.`
                   : "Rewrites the last commit with this message and the ticked resources added to it."
             }
           >
@@ -323,7 +325,7 @@ const CommitPanel = ({
               type="checkbox"
               aria-label="Amend the last commit"
               checked={amend}
-              disabled={noHead || !!pushed}
+              disabled={noHead || !!sent}
               onChange={(e) => {
                 setAmend(e.target.checked);
                 if (e.target.checked && !message.trim() && data.head)

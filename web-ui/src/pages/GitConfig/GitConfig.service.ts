@@ -138,7 +138,13 @@ export interface UncommittedChange {
 export interface UncommittedResp {
   changes: UncommittedChange[];
   // HEAD, for an amend; pushed names the remote branch that already has it.
-  head?: { sha: string; message: string; pushed?: string | null };
+  // pushing: it, or a commit after it, is on its way there now.
+  head?: {
+    sha: string;
+    message: string;
+    pushed?: string | null;
+    pushing?: boolean;
+  };
   // Set by the page (api/index.ts): when this list was asked for.
   askedAt?: number;
 }

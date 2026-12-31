@@ -65,7 +65,42 @@ export const useFillHeight = (ref: React.RefObject<HTMLElement>) => {
     };
     measure();
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    // What the shell adds or resizes later, with no draw of ours to follow it: its trial banner comes
+    // with an answer of its own, after the page's last draw when the gateway is slow. Every element
+    // from this one up to the scrolling box is watched, with what stands beside it.
+    const resized = new ResizeObserver(measure);
+    const watch = () => {
+      resized.disconnect();
+      let e: HTMLElement | null = ref.current;
+      while (e && e !== document.body) {
+        resized.observe(e);
+        const parent: HTMLElement | null = e.parentElement;
+        for (const s of Array.from(parent?.children ?? [])) {
+          if (s !== e) resized.observe(s);
+        }
+        if (/(auto|scroll)/.test(getComputedStyle(e).overflowY)) break;
+        e = parent;
+      }
+    };
+    watch();
+    // Something put beside one of them has no size to change yet: look again.
+    const added = new MutationObserver(() => {
+      watch();
+      measure();
+    });
+    for (
+      let e = ref.current?.parentElement;
+      e && e !== document.body;
+      e = e.parentElement
+    ) {
+      added.observe(e, { childList: true });
+      if (/(auto|scroll)/.test(getComputedStyle(e).overflowY)) break;
+    }
+    return () => {
+      window.removeEventListener("resize", measure);
+      resized.disconnect();
+      added.disconnect();
+    };
   });
   return h;
 };

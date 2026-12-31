@@ -22,6 +22,7 @@ import com.operametrix.ignition.git.managers.ConfigSync;
 import com.operametrix.ignition.git.managers.CredentialCheck;
 import com.operametrix.ignition.git.managers.DataDirGitManager;
 import com.operametrix.ignition.git.managers.GitManager;
+import com.operametrix.ignition.git.managers.ProjectLoad;
 import com.inductiveautomation.ignition.common.gson.Gson;
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonElement;
@@ -479,10 +480,9 @@ public abstract class GatewayRemoteRoutes extends GatewayPageActionRoutes {
     Object handlePush(RequestContext req, HttpServletResponse resp) {
         try {
             DataDirGitManager.Pushed pushed = DataDirGitManager.push();
-            GitConfigRemoteRecord remote = GitConfigRemoteRecord.get();
             GitAudit.record(GitAudit.PUSH, webUser(req).orElse(null), null, pushed.to(),
                     DataDirGitManager.headAndBranch()[0],
-                    "remote=" + (remote == null ? "" : remote.getUri()) + "; from " + pushed.from()
+                    "remote=" + pushed.uri() + "; from " + pushed.from()
                             + (pushed.tags().isEmpty() ? "" : " with tags " + String.join(", ", pushed.tags())));
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);
@@ -658,6 +658,19 @@ public abstract class GatewayRemoteRoutes extends GatewayPageActionRoutes {
 
     interface Handler {
         Object handle(RequestContext req, HttpServletResponse resp);
+    }
+
+    /**
+     * A route whose operation can write projects: its answer says when what it wrote is not live yet
+     * ({@code live: false} and a {@code note}, {@link ProjectLoad}).
+     */
+    static com.inductiveautomation.ignition.gateway.dataroutes.RouteHandler loads(
+            com.inductiveautomation.ignition.gateway.dataroutes.RouteHandler h) {
+        return (req, resp) -> {
+            ProjectLoad.take();
+            Object answer = h.handle(req, resp);
+            return ProjectLoad.answer(answer, ProjectLoad.take());
+        };
     }
 
     /**

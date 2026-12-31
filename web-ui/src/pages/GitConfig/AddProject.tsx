@@ -3,7 +3,7 @@ import { Button, useToastNotifications } from "../../webui";
 import { SelectInput, TextInput } from "./fields";
 import SettingsDrawer from "./SettingsDrawer";
 import { credentialKey, selectValue } from "./selectValue";
-import { errorToast } from "./errors";
+import { doneToast, errorToast } from "./errors";
 import {
   Delivery,
   useAddProjectMutation,
@@ -73,7 +73,7 @@ const AddProject = ({ combined }: { combined: boolean }) => {
       delivery,
       intervalSeconds: 300,
     }).unwrap();
-    toasts.notifySuccess(`Added ${r.project} from ${r.branch}`);
+    doneToast(toasts, r, `Added ${r.project} from ${r.branch}`);
   };
 
   return (

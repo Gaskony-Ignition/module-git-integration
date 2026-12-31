@@ -259,6 +259,14 @@ public final class PageReset {
         if (leaving.isEmpty()) {
             return null;
         }
+        if (PushInFlight.any(r)) {
+            for (ObjectId c : leaving) {
+                if (PushInFlight.holds(r, c)) {
+                    return "Refused: this would drop commit " + c.abbreviate(7).name() + " from " + branch
+                            + " while it is being pushed. Wait for the push to end.";
+                }
+            }
+        }
         String up = new BranchConfig(r.getConfig(), branch).getRemoteTrackingBranch();
         Ref upstream = up == null ? null : r.exactRef(up);
         if (upstream == null) {

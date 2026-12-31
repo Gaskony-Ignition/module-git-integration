@@ -1,0 +1,59 @@
+package com.operametrix.ignition.git.managers;
+
+import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.gson.JsonParser;
+
+/**
+ * Whether what a Git operation wrote is live in the running gateway. The files are in place either way;
+ * Ignition reads them in a project scan, which can take longer than the operation waits, or fail. The
+ * thread that waited ({@link GitProjectManager}) leaves a sentence here, and whoever answers for the
+ * operation takes it, so none answers plain success for a project that is not live.
+ */
+public final class ProjectLoad {
+
+    static final String READING = "The files are in place, but the gateway is still reading its projects, so it may"
+            + " still run the version before. The change goes live when it has read them.";
+
+    private static final ThreadLocal<String> NOTE = new ThreadLocal<>();
+
+    private ProjectLoad() {
+    }
+
+    static String failed(String reason) {
+        return "The files are in place, but the gateway could not read its projects (" + reason + "), so it may still"
+                + " run the version before. The gateway log has the detail.";
+    }
+
+    /** {@code known}: the gateway had the project before; it then keeps the whole of it as it was. */
+    static String unreadable(String project, String reason, boolean known) {
+        return project + "'s project.json cannot be read (" + reason + "), so the gateway "
+                + (known ? "still runs the version before." : "does not show the project.");
+    }
+
+    static void note(String text) {
+        NOTE.set(text);
+    }
+
+    /** What this thread's last load left to say, or null when everything is live; it stays. */
+    public static String peek() {
+        return NOTE.get();
+    }
+
+    /** {@link #peek}, once: also called before an operation, to drop what an earlier one left. */
+    public static String take() {
+        String note = NOTE.get();
+        NOTE.remove();
+        return note;
+    }
+
+    /** A route's JSON answer with {@code live: false} and the {@code note} added when there is one. */
+    public static Object answer(Object json, String note) {
+        if (note == null || !(json instanceof String s)) {
+            return json;
+        }
+        JsonObject o = JsonParser.parseString(s).getAsJsonObject();
+        o.addProperty("live", false);
+        o.addProperty("note", note);
+        return o.toString();
+    }
+}

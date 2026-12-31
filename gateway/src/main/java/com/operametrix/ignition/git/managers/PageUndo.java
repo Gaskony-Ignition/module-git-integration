@@ -159,6 +159,10 @@ public final class PageUndo {
             if (pushed != null) {
                 return new State(a, "The " + what + " can no longer be undone: it is already on " + pushed + ".", null);
             }
+            if (PushInFlight.holds(r, head)) {
+                return new State(a, "The " + what + " cannot be undone now: it is being pushed. Wait for the push to"
+                        + " end.", null);
+            }
         }
         if (a.before() == null) {
             return new State(a, "The first commit of a repository cannot be undone here.", null);

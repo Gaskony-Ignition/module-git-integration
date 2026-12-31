@@ -1008,7 +1008,8 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
         if (changedPaths != null && changedPaths.stream().noneMatch(p -> p.startsWith("projects/"))) {
             return;
         }
-        GitProjectManager.scanProjects(getContext().getProjectManager());
+        GitProjectManager.load(changedPaths == null ? getContext().getProjectManager().getNames()
+                : GitProjectManager.projectsIn(changedPaths), null);
     }
 
     /** Apply on-disk config to the running gateway in-process (no restart). */
