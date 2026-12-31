@@ -294,8 +294,9 @@ public class GatewayHook extends GatewayProjectRoutes {
     }
 
     /**
-     * Also run when the gateway's JVM exits: Ignition can exit within two seconds of being told to stop
-     * without shutting its modules down.
+     * Also run when the gateway's JVM exits: in a run that went through the commissioning screen (a module
+     * just accepted) Ignition exits without shutting its modules down. JGit releases its locks at that
+     * moment, so a commit then running is given up, not finished: the next start commits the change.
      */
     private final Thread atExit = new Thread(this::finishWriters, "git-exit-wait");
 

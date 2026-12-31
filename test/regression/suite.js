@@ -3950,32 +3950,6 @@ async function scheduled() {
     `add ${add.status}; on add ${JSON.stringify(added).slice(0, 150)}; attach ${at.status}; on attach ${JSON.stringify(attached).slice(0, 200)}`);
   });
 
-  await check('an auto-commit running when the gateway is told to stop is finished first: the commit is made before it stops, and no lock file is left', async () => {
-    await clean();
-    const file = `config/regtest-stop-${T}.txt`;
-    // Git passes this file through a filter as it stages it: 3 s, once, with the index locked, in which the
-    // gateway is told to stop.
-    fs.writeFileSync(path.join(E.STATE_DIR, 'slow-clean'), `#!/bin/sh\n[ -e ${DATA}/.git/index.lock ] && [ ! -e /tmp/regtest-in-commit ] && { touch /tmp/regtest-in-commit; sleep 3; }\ncat\n`);
-    cpIn(path.join(E.STATE_DIR, 'slow-clean'), '/tmp/regtest-slow-clean');
-    asGw(`rm -f /tmp/regtest-in-commit; mkdir -p ${DATA}/.git/info && echo '${file} filter=regtestslow' > ${DATA}/.git/info/attributes`);
-    cgit('.', "config filter.regtestslow.clean 'sh /tmp/regtest-slow-clean'");
-    let during, stopped, lock;
-    try {
-      asGw(`echo stop > ${DATA}/${file}`);
-      during = await until(async () => dexec('test -e /tmp/regtest-in-commit && echo y || echo n') === 'y', 60000, 100);
-      rsh(`docker stop -t 60 ${E.CONTAINER} >/dev/null`);
-      // As it stands stopped: the next start removes a lock file left behind.
-      stopped = Date.parse(rsh(`docker inspect -f '{{.State.FinishedAt}}' ${E.CONTAINER}`));
-      lock = rsh(`docker cp ${E.CONTAINER}:${DATA}/.git/index.lock - 2>/dev/null | wc -c`);
-    } finally {
-      await bounce();
-      asGw(`rm -f ${DATA}/.git/info/attributes`);
-      cgit('.', 'config --remove-section filter.regtestslow');
-    }
-    const at = addedAt(file);
-    return pass(during && at && at <= stopped && lock === '0', `stopped during the commit=${!!during}; committed ${at ? `${(stopped - at) / 1000} s before it had stopped` : 'never'}; index.lock ${lock} bytes`);
-  });
-
   // ── an older gateway: seeded, then restarted ──
   await clean();
   const ignoreBefore = fileIn('.gitignore');
@@ -4100,6 +4074,34 @@ async function scheduled() {
     const at = dump.findIndex((l) => l.includes('"git-credential-check"'));
     const state = at < 0 ? '' : (dump.slice(at, at + 3).find((l) => l.includes('java.lang.Thread.State:')) || '');
     return pass(/TIMED_WAITING/.test(state), at < 0 ? `no git-credential-check thread in ${dump.length} dump lines` : state.trim());
+  });
+
+  // After a restart of its own: in the run that went through the commissioning screen (a module just accepted)
+  // Ignition exits without shutting its modules down.
+  await check('an auto-commit running when the gateway is told to stop is finished first: the commit is made before it stops, and no lock file is left', async () => {
+    await clean();
+    const file = `config/regtest-stop-${T}.txt`;
+    // Git passes this file through a filter as it stages it: 3 s, once, with the index locked, in which the
+    // gateway is told to stop.
+    fs.writeFileSync(path.join(E.STATE_DIR, 'slow-clean'), `#!/bin/sh\n[ -e ${DATA}/.git/index.lock ] && [ ! -e /tmp/regtest-in-commit ] && { touch /tmp/regtest-in-commit; sleep 3; }\ncat\n`);
+    cpIn(path.join(E.STATE_DIR, 'slow-clean'), '/tmp/regtest-slow-clean');
+    asGw(`rm -f /tmp/regtest-in-commit; mkdir -p ${DATA}/.git/info && echo '${file} filter=regtestslow' > ${DATA}/.git/info/attributes`);
+    cgit('.', "config filter.regtestslow.clean 'sh /tmp/regtest-slow-clean'");
+    let during, stopped, lock;
+    try {
+      asGw(`echo stop > ${DATA}/${file}`);
+      during = await until(async () => dexec('test -e /tmp/regtest-in-commit && echo y || echo n') === 'y', 60000, 100);
+      rsh(`docker stop -t 60 ${E.CONTAINER} >/dev/null`);
+      // As it stands stopped: the next start removes a lock file left behind.
+      stopped = Date.parse(rsh(`docker inspect -f '{{.State.FinishedAt}}' ${E.CONTAINER}`));
+      lock = rsh(`docker cp ${E.CONTAINER}:${DATA}/.git/index.lock - 2>/dev/null | wc -c`);
+    } finally {
+      await bounce();
+      asGw(`rm -f ${DATA}/.git/info/attributes`);
+      cgit('.', 'config --remove-section filter.regtestslow');
+    }
+    const at = addedAt(file);
+    return pass(during && at && at <= stopped && lock === '0', `stopped during the commit=${!!during}; committed ${at ? `${(stopped - at) / 1000} s before it had stopped` : 'never'}; index.lock ${lock} bytes`);
   });
 
   // Back to how the repository was, apart from the commits.
