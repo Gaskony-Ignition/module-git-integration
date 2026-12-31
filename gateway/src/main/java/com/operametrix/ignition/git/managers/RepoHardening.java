@@ -297,7 +297,7 @@ public final class RepoHardening {
         // After the lock: it asks the host whether the branch is protected, which a start has never
         // done yet, and under the lock that counts as protected, so nothing was committed here.
         if (changed) {
-            DataDirGitManager.commitAllIfDirty("Never version keys, certificates or local config");
+            DataDirGitManager.commitStaged("Never version keys, certificates or local config");
         }
     }
 

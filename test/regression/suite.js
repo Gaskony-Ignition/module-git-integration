@@ -3573,10 +3573,12 @@ async function scheduled() {
 
   await check('a certificate the repository tracks is taken out at start-up, in a commit that says so, and stays on disk', async () => {
     const msg = cgit('.', `log -1 --diff-filter=D --format=%s -- ${cert}`);
+    // Nothing else goes with it: the change made while the gateway was down is the sweep's, in its own commit.
+    const held = cgit('.', `show --name-only --format= ${cgit('.', `log -1 --diff-filter=D --format=%H -- ${cert}`)}`).split('\n').filter((f) => f && f !== '.gitignore').join(',');
     const tracked = cgit('.', `ls-files -- ${cert}`);
     const disk = fileIn(cert).trim();
     dexec(`rm -f ${DATA}/${cert}`);
-    return pass(msg === 'Never version keys, certificates or local config' && !tracked && disk === 'not-a-key', `removed by "${msg}" tracked=${!!tracked} on disk="${disk}"`);
+    return pass(msg === 'Never version keys, certificates or local config' && held === cert && !tracked && disk === 'not-a-key', `commit holds ${held}; removed by "${msg}" tracked=${!!tracked} on disk="${disk}"`);
   });
 
   await check('versionPolicyOnce: the 3.10 records rule is rewritten so the Git policy is versioned', async () => {

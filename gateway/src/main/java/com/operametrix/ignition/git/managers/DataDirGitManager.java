@@ -687,6 +687,30 @@ public class DataDirGitManager extends DataDirRemoteSync {
     }
 
     /**
+     * Commits {@code .gitignore} and what the caller has staged, nothing else: a config change made while
+     * the gateway was down is the start-up sweep's, under a message of its own. Not while the
+     * auto-commit is held (a protected branch) or an operation is open: then it stays staged.
+     */
+    static void commitStaged(String message) throws Exception {
+        if (autoCommitHeld()) {
+            return;
+        }
+        synchronized (DATA_DIR_LOCK) {
+            try (Git git = GitManager.getGit(dataDir())) {
+                if (midOperation(git.getRepository()) != null) {
+                    return;
+                }
+                git.add().addFilepattern(".gitignore").call();
+                Status staged = git.status().call();
+                if (staged.getAdded().isEmpty() && staged.getChanged().isEmpty() && staged.getRemoved().isEmpty()) {
+                    return;
+                }
+                git.commit().setMessage(PolicyGate.trailer(message)).setAuthor(gatewayAuthor(), "").call();
+            }
+        }
+    }
+
+    /**
      * Auto-commit path ({@link ConfigAutoCommitter}): commit all dirty config authored as the
      * gateway (its system name), or no-op on a clean tree (avoids empty commits when a change
      * batch was already covered, e.g. the scan after a restore). Committing does not change
