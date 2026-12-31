@@ -240,9 +240,11 @@ module.exports = (h) => {
   }
   // Starts the Designer the way the launcher does (same JVM, classpath and flags, read off a
   // launcher-started Designer), plus the probe agent, without clicking through the launcher.
-  async function launch() {
+  async function launch(newLayouts) {
     dk(['exec', '-u', 'abc', C, 'sh', '-c', 'pkill -f [B]ootstrapSwing; true']);
     await sleep(2000);
+    // The Designer keeps each workspace's panels in ~/.ignition/<workspace>.layout from one session to the next.
+    if (newLayouts) dk(['exec', '-u', 'abc', C, 'sh', '-c', 'rm -f /config/.ignition/*.layout']);
     const jar = buildProbe();
     dk(['exec', '-u', 'abc', C, 'mkdir', '-p', '/config/dprobe']);
     dk(['cp', '-q', jar, `${C}:/config/dprobe/dprobe.jar`]);
@@ -282,7 +284,8 @@ module.exports = (h) => {
       gateways: [{ name: 'gateway-under-test', url: gwForDesigner, credentials_stanza: 'gw' }] } }), { mode: 0o600 });
     return cfg;
   }
-  async function openProject(name) {
+  // newLayouts: every workspace opens as in a Designer never used before.
+  async function openProject(name, { newLayouts } = {}) {
     if (E.DZ_REUSE) {
       // Development only: carry on in a Designer an earlier run left open on this project.
       try {
@@ -291,7 +294,7 @@ module.exports = (h) => {
       } catch (e) { /* no probe: launch */ }
     }
     gwForDesigner = gwForDesigner || designerUrl();
-    await launch();
+    await launch(newLayouts);
     const r = spawnSync('bash', [path.join(TOOL, 'login.sh'), 'gateway-under-test'],
       { env: { ...DENV, DESIGNER_CONFIG: loginFiles(), DESIGNER_CONTAINER: C }, encoding: 'utf8', timeout: 300000 });
     if (r.status !== 0) throw new Error('login.sh: ' + (r.stderr || r.stdout).slice(0, 300));
@@ -686,23 +689,14 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
     });
 
     // ── session 2: an unversioned project (Example_A's copy), set up locally, then every panel ─
-    await openProject(PL);
+    await openProject(PL, { newLayouts: true });
     // Opening a project the Designer did not make adds its default resources (Vision client tags,
     // Perspective page config and session props) as unsaved edits, and every action that reloads
     // the project refuses while they stand. A person saves them; so does this.
-    // The Perspective ones come when that workspace is first opened, so it is opened first here: on
-    // a Designer never used before they otherwise arrived in the middle of the checks. The project is
-    // not versioned yet, so both workspaces keep a layout without the module's panels, which the
-    // front tab check below needs.
     // Which defaults it adds varies, so there is no one file to wait for: Save All, then a pause
     // for the save to land.
-    for (const w of ['Scripting', 'Perspective', 'Vision']) {
-      await waitFor(() => browserRows().length, 30000, 'the Project Browser');
-      await openWorkspace(w);
-      await sleep(3000);
-    }
-    await menu(MAIN(), 'File', 'Save All');
-    await sleep(5000);
+    const saveDefaults = async () => { await menu(MAIN(), 'File', 'Save All'); await sleep(5000); };
+    await saveDefaults();
 
     await dz('Init Repo › No, initialize locally › Initialize makes the repository and its first commit', async () => {
       await configure();
@@ -714,23 +708,6 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       const log = await until(async () => gq(PL, 'log --format=%s') || null, 60000, 1000) || '';
       return pass(exists(PL, '.git') && log === 'Initial commit' && branchOf(PL) === 'main' && bar === 'main'
         && gq(PL, 'ls-files').includes(CODE), `log=${JSON.stringify(log)} branch=${branchOf(PL)} bar=${bar}`);
-    });
-
-    await dz('Project Browser › stays the front tab when a workspace whose layout has no Commit or History panel is opened, and both are put beside it', async () => {
-      const front = [];
-      for (const w of ['Scripting', 'Perspective']) {
-        await openWorkspace(w);
-        // The panels are added within a second or two of the workspace being shown.
-        const end = Date.now() + 5000;
-        const seen = new Set();
-        while (Date.now() < end) {
-          for (const t of tabsOf(MAIN())) if (t.selected && /^(Project|Commit|History)$/.test(t.title)) seen.add(t.title);
-          await sleep(200);
-        }
-        front.push(`${w}: ${[...seen].join(', then ')}`);
-      }
-      const tabs = tabsOf(MAIN()).map((t) => t.title);
-      return pass(front.every((f) => /: Project$/.test(f)) && tabs.includes('Commit') && tabs.includes('History'), `in front, ${front.join('; ')}; tabs ${tabs.join(', ')}`);
     });
 
     await dz('Commit dock frame opens and docks beside the Project Browser', async () => {
@@ -754,6 +731,28 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${p}`);
       const row = await waitFor(() => historyRow(/^Initial commit/), 20000, 'Initial commit row').catch(() => null);
       return pass(pb && hi && Math.abs(pb.y - hi.y) < 4 && row, JSON.stringify(tabs));
     });
+
+    await dz('Project Browser › stays the front tab when a workspace is opened for the first time and gets the Commit and History panels', async () => {
+      const front = [];
+      for (const w of ['Scripting', 'Perspective']) {
+        await openWorkspace(w);
+        // The panels are added within a second or two of the workspace being shown.
+        const end = Date.now() + 5000;
+        const seen = new Set();
+        while (Date.now() < end) {
+          for (const t of tabsOf(MAIN())) if (t.selected && /^(Project|Commit|History)$/.test(t.title)) seen.add(t.title);
+          await sleep(200);
+        }
+        front.push(`${w}: ${[...seen].join(', then ')}`);
+      }
+      const tabs = tabsOf(MAIN()).map((t) => t.title);
+      return pass(front.every((f) => /: Project$/.test(f)) && tabs.includes('Commit') && tabs.includes('History'), `in front, ${front.join('; ')}; tabs ${tabs.join(', ')}`);
+    });
+    // Perspective adds its session props when its workspace is first opened: saved, and committed so
+    // that the checks after these start with nothing changed.
+    await saveDefaults();
+    g(PL, 'add -A');
+    if (gq(PL, 'status --porcelain')) g(PL, 'commit -q -m "dz perspective defaults"');
 
     await dz('Commit panel › Refresh lists a change made on the gateway at once', async () => {
       await dockTab('Commit');

@@ -155,7 +155,8 @@ definitions those phases would trip over. The three:
   and open the Designer once from the launcher, against any 8.3 gateway, so that its runtime is cached. Then
   `DESIGNER_DRIVE=<tool folder> DESIGNER_CONTAINER=<name> test/regression/run.sh --local <port> --only designer`.
   It needs `javac` and `ssh-keygen` where it runs, and passes on a volume no Designer has used before as well as on a used one:
-  a release runs both, as the first opening of a workspace differs from later ones.
+  the phase deletes the volume's saved workspace layouts (`~/.ignition/*.layout`) before its second session, so that
+  each workspace opens as it does the first time.
   When the container cannot reach the gateway the phase says which part is missing: the container does
   not exist or is not running, or the ssh forward failed, with ssh's own words (`designer-reach.js`;
   `node test/regression/designer-reach-check.js` checks each message with a stub docker and ssh).
@@ -749,7 +750,7 @@ definitions those phases would trip over. The three:
 | Status bar: Configure button (repository not set up) (real Designer) | designer | `test/regression/designer.js` "Status bar › Configure opens Initialize Git Repository" | designer |
 | Status bar: layout notice (real Designer) | designer | `test/regression/designer.js` "Status bar › layout notice appears when the gateway switches layout" | designer |
 | Commit dock frame opens and docks (real Designer) | designer | `test/regression/designer.js` "Commit dock frame opens and docks beside the Project Browser" | designer |
-| The Project Browser stays the front tab when a workspace whose layout has no Commit or History panel is opened (real Designer) | designer | `test/regression/designer.js` "Project Browser › stays the front tab when a workspace whose layout has no Commit or History panel is opened, and both are put beside it" | designer |
+| The Project Browser stays the front tab when a workspace is opened for the first time and gets the Commit and History panels (real Designer) | designer | `test/regression/designer.js` "Project Browser › stays the front tab when a workspace is opened for the first time and gets the Commit and History panels" | designer |
 | The front tab after the Commit and History panels are shown: the Project Browser, or Commit or History when that was in front (mock docking manager) | designer | `designer/src/test/java/com/operametrix/ignition/git/PanelTabsTest.java` showingThePanelsLeavesTheProjectBrowserInFront, theCommitOrHistoryTabTheUserPickedStaysInFront | designer-unit |
 | History dock frame opens and docks (real Designer) | designer | `test/regression/designer.js` "History dock frame opens and docks beside the Project Browser" | designer |
 | Commit panel: Commit button (real Designer) | designer | `test/regression/designer.js` "Commit panel › Commit commits only the ticked file, with the message typed" | designer |
