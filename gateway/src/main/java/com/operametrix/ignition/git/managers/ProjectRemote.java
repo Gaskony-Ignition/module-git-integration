@@ -69,7 +69,8 @@ public final class ProjectRemote {
         }
     }
 
-    public record Pushed(String from, String to, String commit, List<String> tags, String user) {
+    /** {@code url}: where it went, which need not be the project's remote any more. */
+    public record Pushed(String from, String to, String commit, List<String> tags, String user, String url) {
     }
 
     /**
@@ -452,7 +453,7 @@ public final class ProjectRemote {
                     }
                 }
             }
-            return new Pushed(local, upstream, head.getName(), tags.send(), t.user());
+            return new Pushed(local, upstream, head.getName(), tags.send(), t.user(), url);
         } finally {
             if (sending != null) {
                 sending.close();

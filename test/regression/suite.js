@@ -1843,9 +1843,10 @@ async function whileHeld(file, op, meanwhile) {
 async function amendAndUndoDuring(rel, body, bareName, hold, push, designer) {
   const T = Date.now().toString(36).slice(-6);
   const f = `${body.project ? '' : 'config/'}inflight-${T}.txt`;
-  if (!body.project) await api('POST', '/commit-hold', { repo: 'config' });
-  const relp = rel === '.' ? '' : `${rel}/`;
-  writeIn(`${relp}${f}`, 'one\n');
+  // The auto-commit's commits would move HEAD.
+  if (rel === '.') await api('POST', '/commit-hold', { repo: 'config' });
+  // In Combined the page names a project's file from the project's folder.
+  writeIn(`${body.project ? `projects/${body.project}/` : ''}${f}`, 'one\n');
   const c = await api('POST', '/commit-changes', { ...body, paths: [f], message: `in flight ${T}` });
   const sha = c.json.sha;
   const qs = body.project ? `project=${body.project}` : 'repo=config';
@@ -2061,14 +2062,17 @@ async function meanwhileCombined() {
     await api('POST', '/push', {});
     return amendAndUndoDuring('.', { project: 'Example_A' }, 'gateway', 'hold-gateway', () => api('POST', '/push', {}), 'Example_A');
   });
-  await check('A commit cannot be amended, undone or reset away while a Designer\'s Push sends it (Combined), by the page or by a Designer: each says it is being pushed, and the remote gets it as it was', async () =>
-    amendAndUndoDuring('.', { project: 'Example_A' }, 'gateway', 'hold-gateway', designerPush, 'Example_A'));
-  await check('The gateway\'s remote changed, then removed, while its Push runs is not put back, by the page\'s Push or a Designer\'s: origin stays what it was set to, no tracking ref of the old one is written, and the new remote gets nothing', async () => {
+  await check('A commit cannot be amended, undone or reset away while a Designer\'s Push sends it (Combined), by the page or by a Designer: each says it is being pushed, and the remote gets it as it was', async () => {
+    await quiet();
+    return amendAndUndoDuring('.', { project: 'Example_A' }, 'gateway', 'hold-gateway', designerPush, 'Example_A');
+  });
+  await check('The gateway\'s remote changed, then removed, while its Push runs is not put back, by the page\'s Push or a Designer\'s: origin stays what it was set to, no tracking ref is moved to what went to the old one, and the new remote gets nothing', async () => {
     const T = Date.now().toString(36).slice(-6);
     const other = `gateway-${T}`;
     srv(`cd ${D}/dev && git init -q --bare -b main ${other}.git && git -C ${other}.git config http.receivepack true && chmod -R a+rwX ${other}.git`);
     const set = (repo) => api('POST', '/remote', { uri: `${SRV.dev}/${repo}.git`, branch: 'main', mode: 'inline', username: 'writer', password: E.W_PW });
-    const now = () => ({ url: cgit('.', 'config --get remote.origin.url || true').replace(/.*\//, ''), refs: cgit('.', "for-each-ref --format='%(refname)' refs/remotes/origin/main"), sent: bareRev('dev', other, 'refs/heads/main') });
+    const tracking = () => cgit('.', 'rev-parse -q --verify refs/remotes/origin/main || true');
+    const now = () => ({ url: cgit('.', 'config --get remote.origin.url || true').replace(/.*\//, ''), tracking: tracking(), sent: srv(`git -C ${D}/dev/${other}.git rev-parse -q --verify refs/heads/main || true`) });
     const bad = [];
     for (const [who, push, good] of [['page', () => api('POST', '/push', {}), ok], ['Designer', designerPush, (r) => r.value === true]]) {
       await quiet();
@@ -2083,12 +2087,13 @@ async function meanwhileCombined() {
       await api('POST', '/config-fetch', {});
       writeIn(`projects/Example_A/rmt-${who}-${T}.txt`, 'r2\n');
       await api('POST', '/commit-changes', { project: 'Example_A', paths: [`rmt-${who}-${T}.txt`], message: `remote 2 ${who} ${T}` });
+      const head2 = cgit('.', 'rev-parse HEAD');
       const b = await whileHeld(file, push, () => api('POST', '/remote-remove', {}));
       const removed = now();
       await set('gateway');
       await api('POST', '/config-fetch', {});
-      if (!a.held || !ok(a.got) || !good(a.done) || !arrived || changed.url !== `${other}.git` || changed.refs || changed.sent) bad.push(`${who}, changed: held=${a.held} save ${a.got && a.got.status} push ${JSON.stringify(a.done).slice(0, 160)} arrived=${arrived} ${JSON.stringify(changed)}`);
-      if (!b.held || !ok(b.got) || !good(b.done) || removed.url || removed.refs) bad.push(`${who}, removed: held=${b.held} remove ${b.got && b.got.status} push ${JSON.stringify(b.done).slice(0, 160)} ${JSON.stringify(removed)}`);
+      if (!a.held || !ok(a.got) || !good(a.done) || !arrived || changed.url !== `${other}.git` || changed.tracking || changed.sent) bad.push(`${who}, changed: held=${a.held} save ${a.got && a.got.status} push ${JSON.stringify(a.done).slice(0, 160)} arrived=${arrived} ${JSON.stringify(changed)}`);
+      if (!b.held || !ok(b.got) || !good(b.done) || removed.url || removed.tracking === head2) bad.push(`${who}, removed: held=${b.held} remove ${b.got && b.got.status} push ${JSON.stringify(b.done).slice(0, 160)} ${JSON.stringify(removed)}`);
     }
     return pass(!bad.length, bad.join('; '));
   });
@@ -3945,23 +3950,6 @@ async function scheduled() {
     `add ${add.status}; on add ${JSON.stringify(added).slice(0, 150)}; attach ${at.status}; on attach ${JSON.stringify(attached).slice(0, 200)}`);
   });
 
-  // ── an older gateway: seeded, then restarted ──
-  await clean();
-  const ignoreBefore = fileIn('.gitignore');
-  const RECORDS = ['**/com.operametrix.ignition.git/*', '!**/com.operametrix.ignition.git/git-policy/'];
-  const ROOT_RULES = ['/*', '!/config/', '!/.gitignore', '# Only config/ is versioned by default; tick a data-root path on the Git ignore tab to add it.'];
-  const rootFile = `regtest-root-${T}.txt`;
-  // Before 3.9.12 there were no root rules (each other root entry is listed here so nothing else
-  // turns up untracked); before 4.1.0 one line kept every record of this module out, the policy too.
-  const others = dexec(`ls -A ${DATA}`).split('\n').filter((x) => x && !['.git', '.gitignore', 'config'].includes(x));
-  const older = ignoreBefore.split('\n').filter((l) => !ROOT_RULES.includes(l.trim()))
-    .map((l) => (l.trim() === RECORDS[0] ? '**/com.operametrix.ignition.git/' : l)).filter((l) => l.trim() !== RECORDS[1])
-    .concat(others.map((x) => `/${x}`)).join('\n') + '\n';
-  fs.writeFileSync(path.join(E.STATE_DIR, 'older.gitignore'), older);
-  cpIn(path.join(E.STATE_DIR, 'older.gitignore'), '/tmp/older.gitignore');
-  dexec(`cp /tmp/older.gitignore ${DATA}/.gitignore && echo root > ${DATA}/${rootFile} && chown 2003:2003 ${DATA}/.gitignore ${DATA}/${rootFile}`);
-  cgit('.', `add -f .gitignore ${rootFile}`);
-  cgit('.', 'commit -q -m "an older repository"');
   await check('an auto-commit running when the gateway is told to stop is finished first: the commit is made before it stops, and no lock file is left', async () => {
     await clean();
     const file = `config/regtest-stop-${T}.txt`;
@@ -3988,6 +3976,23 @@ async function scheduled() {
     return pass(during && at && at <= stopped && lock === '0', `stopped during the commit=${!!during}; committed ${at ? `${(stopped - at) / 1000} s before it had stopped` : 'never'}; index.lock ${lock} bytes`);
   });
 
+  // ── an older gateway: seeded, then restarted ──
+  await clean();
+  const ignoreBefore = fileIn('.gitignore');
+  const RECORDS = ['**/com.operametrix.ignition.git/*', '!**/com.operametrix.ignition.git/git-policy/'];
+  const ROOT_RULES = ['/*', '!/config/', '!/.gitignore', '# Only config/ is versioned by default; tick a data-root path on the Git ignore tab to add it.'];
+  const rootFile = `regtest-root-${T}.txt`;
+  // Before 3.9.12 there were no root rules (each other root entry is listed here so nothing else
+  // turns up untracked); before 4.1.0 one line kept every record of this module out, the policy too.
+  const others = dexec(`ls -A ${DATA}`).split('\n').filter((x) => x && !['.git', '.gitignore', 'config'].includes(x));
+  const older = ignoreBefore.split('\n').filter((l) => !ROOT_RULES.includes(l.trim()))
+    .map((l) => (l.trim() === RECORDS[0] ? '**/com.operametrix.ignition.git/' : l)).filter((l) => l.trim() !== RECORDS[1])
+    .concat(others.map((x) => `/${x}`)).join('\n') + '\n';
+  fs.writeFileSync(path.join(E.STATE_DIR, 'older.gitignore'), older);
+  cpIn(path.join(E.STATE_DIR, 'older.gitignore'), '/tmp/older.gitignore');
+  dexec(`cp /tmp/older.gitignore ${DATA}/.gitignore && echo root > ${DATA}/${rootFile} && chown 2003:2003 ${DATA}/.gitignore ${DATA}/${rootFile}`);
+  cgit('.', `add -f .gitignore ${rootFile}`);
+  cgit('.', 'commit -q -m "an older repository"');
   // A certificate the repository tracks, as one from before the never-versioned paths can.
   const cert = `config/regtest-${T}.pem`;
   asGw(`echo not-a-key > ${DATA}/${cert}`);

@@ -283,6 +283,7 @@ public class GatewayHook extends GatewayProjectRoutes {
         context.getConfigurationManager().addListener(autoCommitter);
         // Changes made while the gateway/module was offline can't reach the listener — sweep them.
         autoCommitter.commitLeftovers();
+        Runtime.getRuntime().addShutdownHook(atExit);
 
         // Deletes and renames made while the module was not running reach no listener.
         projectRecords = new ProjectRecords();
@@ -292,21 +293,40 @@ public class GatewayHook extends GatewayProjectRoutes {
         logger.info("startup()");
     }
 
+    /**
+     * Also run when the gateway's JVM exits: Ignition can exit within two seconds of being told to stop
+     * without shutting its modules down.
+     */
+    private final Thread atExit = new Thread(this::finishWriters, "git-exit-wait");
+
+    /**
+     * A commit cut off part way leaves an index.lock, and nothing is committed until it is gone: gives what
+     * is running a few seconds, all in all, and starts no further auto-commit.
+     */
+    private void finishWriters() {
+        long until = System.currentTimeMillis() + SHUTDOWN_WAIT_MS;
+        if (autoCommitter != null) {
+            autoCommitter.shutdown(until - System.currentTimeMillis());
+        }
+        if (!GitManager.awaitWriters(until - System.currentTimeMillis())) {
+            logger.warn("A Git operation was still running {} ms after the module was told to stop.", SHUTDOWN_WAIT_MS);
+        }
+    }
+
     @Override
     public void shutdown() {
         if (projectRecords != null) {
             context.getProjectManager().removeListener(projectRecords);
             projectRecords.shutdown();
         }
-        // A commit cut off part way leaves an index.lock, and nothing is committed until it is gone: give
-        // what is running a few seconds, all in all, before anything is stopped.
-        long until = System.currentTimeMillis() + SHUTDOWN_WAIT_MS;
         if (autoCommitter != null) {
             context.getConfigurationManager().removeListener(autoCommitter);
-            autoCommitter.shutdown(until - System.currentTimeMillis());
         }
-        if (!GitManager.awaitWriters(until - System.currentTimeMillis())) {
-            logger.warn("A Git operation was still running {} ms after the module was told to stop.", SHUTDOWN_WAIT_MS);
+        finishWriters();
+        try {
+            Runtime.getRuntime().removeShutdownHook(atExit);
+        } catch (IllegalStateException e) {
+            logger.debug("The gateway is exiting; its own wait for running commits stays.");
         }
         SyncScheduler.shutdown();
         CredentialCheck.shutdown();

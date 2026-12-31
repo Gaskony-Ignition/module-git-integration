@@ -217,7 +217,7 @@ public abstract class GatewayPageActionRoutes extends GatewayRouteBase {
             project = optString(body, "project");
             ProjectRemote.Pushed p = ProjectRemote.push(project);
             String name = project.trim();
-            String url = GitManager.getRemoteUrl(GitManager.repoFor(name).root(), ProjectRemote.target(name).remote());
+            String url = p.url();
             String tags = p.tags().isEmpty() ? "" : " with tags " + String.join(", ", p.tags());
             GitEvents.fire(GitEvent.of(GitEvent.PUSH).project(name).user(who).remote(url).branch(p.to())
                     .commit(p.commit()).message("Pushed " + p.from() + " to " + p.to() + tags).success());

@@ -155,6 +155,9 @@ public class ConfigAutoCommitter implements ResourceCollectionListener {
      * leaves an index.lock, which stops every later commit ({@link StaleLock}).
      */
     public void shutdown(long ms) {
+        if (executor.isShutdown()) {
+            return;
+        }
         synchronized (scheduleLock) {
             stopped = true;
             if (scheduled != null) {
