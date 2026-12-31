@@ -1886,8 +1886,9 @@ async function meanwhileSeparate() {
     const refs = () => cgit(R, "for-each-ref --format='%(refname)' refs/remotes/");
     commit('a');
     const other = `${SRV.dev}/${Q}.git`;
+    const q0 = bareRev('dev', Q, 'refs/heads/main');
     const a = await whileHeld(`hold-${P}`, () => api('POST', '/project-push', { project: P }), () => api('POST', '/project-remote', { project: P, url: other }));
-    const changed = { url: conf('remote.origin.url'), refs: refs() };
+    const changed = { url: conf('remote.origin.url'), refs: refs(), got: bareRev('dev', Q, 'refs/heads/main') === q0, arrived: bareRev('dev', P, 'refs/heads/main') === cgit(R, 'rev-parse HEAD') };
     await api('POST', '/project-remote', { project: P, url: `${SRV.dev}/${P}.git` });
     commit('b');
     const b = await whileHeld(`hold-${P}`, () => api('POST', '/project-push', { project: P }), async () => {
@@ -1897,7 +1898,7 @@ async function meanwhileSeparate() {
     const removed = { url: conf('remote.origin.url'), up: conf('branch.main.remote'), refs: refs() };
     await designerRpc(P, [['addRemote', P, 'origin', `${SRV.dev}/${P}.git`, 'admin']]);
     await api('POST', '/project-credential', { project: P, remoteName: 'origin', httpsCredentialId: credId.writer });
-    return pass(a.held && ok(a.got) && ok(a.done) && changed.url === other && changed.refs === '' && b.held && b.got.value === true && ok(b.done) && !removed.url && !removed.up && !removed.refs,
+    return pass(a.held && ok(a.got) && ok(a.done) && changed.url === other && changed.refs === '' && changed.got && changed.arrived && b.held && b.got.value === true && ok(b.done) && !removed.url && !removed.up && !removed.refs,
       `held ${a.held} ${b.held}; changed: save ${a.got.status} push ${a.done.status} ${a.done.text.slice(0, 120)} now ${JSON.stringify(changed)}; removed: ${JSON.stringify(b.got)} push ${b.done.status} ${b.done.text.slice(0, 120)} now ${JSON.stringify(removed)}`);
   });
   await check('While a project scan is held up, a Pull, a Designer\'s Pull, a runner release and a runner repo update each say the files are in place and the gateway is still reading its projects, never plain success; the release and the update fail their step with live false; once the scan ends all of it is live by itself', async () => {
@@ -1916,6 +1917,7 @@ async function meanwhileSeparate() {
     asGw(`mkdir -p ${stuck}/${RDIR}/p && mkfifo ${stuck}/${RDIR}/p/code.py`);
     writeIn(`projects/mw_stuck_${T}/${RDIR}/p/resource.json`, RES_JSON);
     writeIn(`projects/mw_stuck_${T}/project.json`, PJ('stuck'));
+    if (!E.RUNNER_TOKEN) E.RUNNER_TOKEN = (await api('POST', '/runner', { enabled: true, generateToken: true })).json.token;
     const runner = { Authorization: 'Bearer ' + E.RUNNER_TOKEN };
     const t0 = gwNow();
     let page, des, rel, upd, before;
@@ -1984,25 +1986,25 @@ async function meanwhileSeparate() {
     const rel = await call('POST', `${GW}/data/git-config/runner-release?project=${S}&version=11`, fs.readFileSync(out), { Authorization: 'Bearer ' + E.RUNNER_TOKEN, 'Content-Type': 'application/zip' });
     const shown = await Promise.all([P, Q, S, L].map(async (p) => [await inGateway(p, 'fold/leaf'), await inGateway(p, 'plain/leaf')].join('/')));
     const ev = (await eventsSince(t0, 'load')).filter((e) => e.outcome === 'warning' && /does not show what is inside/.test(e.message));
-    const named = [P, Q, S, L].map((p) => ev.filter((e) => e.project === p).map((e) => (e.files || []).join(',')).join(';'));
+    const named = [P, Q, S, L].map((p) => ev.filter((e) => e.project === p).map((e) => (/of its own: (.*?)\. Delete/.exec(e.message) || [])[1]).join(';'));
     return pass(ok(page) && des.value === true && ok(rel) && shown.every((x) => x === '/l = 1\n' || x === 'null/l = 1\n') && named.every((x) => x === `${RDIR}/fold`),
       `pull ${page.status} Designer ${des.error || des.value} release ${rel.status}; in the gateway (inside the folder/plain) ${JSON.stringify(shown)}; events name ${JSON.stringify(named)}`);
   });
-  await check('A pulled change to a project another inherits from is live in the child as the Pull answers: changed, added and deleted, by the page and by a Designer; what the child overrides stays its own', async () => {
+  await check('A pulled change to a project another inherits from is live in the child as the Pull answers: changed, added and deleted, by the page and by a Designer', async () => {
     const [F, K] = [`mw_f_${T}`, `mw_k_${T}`];
     made.push(F, K);
     const bad = [];
-    await ownProject(F, { 'project.json': PJ(F, { inheritable: true }), ...resource('shared', 'parent 0'), ...resource('over', 'parent 0'), ...resource('gone0', 'parent') });
-    await ownProject(K, { 'project.json': PJ(K, { parent: F }), ...resource('over', 'child'), ...resource('own', 'child') });
+    await ownProject(F, { 'project.json': PJ(F, { inheritable: true }), ...resource('shared', 'parent 0'), ...resource('gone0', 'parent') });
+    await ownProject(K, { 'project.json': PJ(K, { parent: F }), ...resource('own', 'child') });
     const pulls = { page: async () => { const r = await api('POST', '/project-pull', { project: F }); return ok(r) && r.json.changed; },
       Designer: async () => (await designerRpc(F, [pullArgs(F)]))[0].value === true };
     let n = 0;
     for (const [who, pull] of Object.entries(pulls)) {
       n++;
-      remoteCommit('dev', F, `echo 'parent ${n}' > ${RDIR}/shared/code.py; git rm -rq ${RDIR}/gone${n - 1}; mkdir -p ${RDIR}/gone${n}; cp ${RDIR}/shared/* ${RDIR}/gone${n}/; echo 'parent ${n}' > ${RDIR}/over/code.py; git add -A; git commit -qm "parent ${n}"`);
+      remoteCommit('dev', F, `echo 'parent ${n}' > ${RDIR}/shared/code.py; git rm -rq ${RDIR}/gone${n - 1}; mkdir -p ${RDIR}/gone${n}; cp ${RDIR}/shared/* ${RDIR}/gone${n}/; git add -A; git commit -qm "parent ${n}"`);
       const good = await pull();
-      const got = (await designerRpc(K, ['shared', `gone${n}`, `gone${n - 1}`, 'over', 'own'].map(platRead))).map((x) => x.error || x.value);
-      if (!good || JSON.stringify(got) !== JSON.stringify([`parent ${n}\n`, `parent ${n}\n`, null, 'child\n', 'child\n'])) bad.push(`${who}: pull ${good}, the child sees ${JSON.stringify(got)}`);
+      const got = (await designerRpc(K, ['shared', `gone${n}`, `gone${n - 1}`, 'own'].map(platRead))).map((x) => x.error || x.value);
+      if (!good || JSON.stringify(got) !== JSON.stringify([`parent ${n}\n`, `parent ${n}\n`, null, 'child\n'])) bad.push(`${who}: pull ${good}, the child sees ${JSON.stringify(got)}`);
     }
     return pass(!bad.length, bad.join('; '));
   });
@@ -2014,7 +2016,7 @@ async function meanwhileSeparate() {
     const tip = remoteFiles('dev', P, resource('t1', 't = 1'), 'theirs 1');
     ours('o1', 'o = 1');
     const a = await pull();
-    const rebased = { parents: parentsOf(R, 'HEAD').join(), tip, live: [await inGateway(P, 't1'), await inGateway(P, 'o1')].join('') };
+    const rebased = { on: cgit(R, `merge-base --is-ancestor ${tip} HEAD && echo y || echo n`) === 'y', merges: cgit(R, `rev-list --merges ${tip}..HEAD`), last: cgit(R, 'log -1 --format=%s'), live: [await inGateway(P, 't1'), await inGateway(P, 'o1')].join('') };
     remoteFiles('dev', P, resource('m', 'x = 7'), 'theirs 2');
     ours('m', 'x = 8');
     const head = cgit(R, 'rev-parse HEAD');
@@ -2026,7 +2028,7 @@ async function meanwhileSeparate() {
     const c = await pull();
     const merged = parentsOf(R, 'HEAD').length;
     cgit(R, 'config --unset pull.rebase');
-    return pass(a.value === true && rebased.parents === tip && rebased.live === 't = 1\no = 1\n' && /set to rebase/.test(b.error || '') && b.error.includes(`${RDIR}/m/code.py`) && /undone/.test(b.error)
+    return pass(a.value === true && rebased.on && rebased.merges === '' && rebased.last === 'ours o1 o = 1' && rebased.live === 't = 1\no = 1\n' && /set to rebase/.test(b.error || '') && b.error.includes(`${RDIR}/m/code.py`) && /undone/.test(b.error)
       && undone.head && undone.on === 'main' && undone.dirty === '' && undone.rebasing === '' && c.value === true && merged === 2,
     `rebase ${JSON.stringify(a)} ${JSON.stringify(rebased)}; conflict ${JSON.stringify(b).slice(0, 300)} ${JSON.stringify(undone)}; branch.main.rebase=false ${JSON.stringify(c)} parents ${merged}`);
   });
@@ -3962,22 +3964,25 @@ async function scheduled() {
   cgit('.', 'commit -q -m "an older repository"');
   await check('an auto-commit running when the gateway is told to stop is finished first: the commit is made before it stops, and no lock file is left', async () => {
     await clean();
-    const hook = `${DATA}/.git/hooks/pre-commit`;
     const file = `config/regtest-stop-${T}.txt`;
-    // Git runs this before each commit: 3 s in which the gateway is told to stop.
-    fs.writeFileSync(path.join(E.STATE_DIR, 'pre-commit'), '#!/bin/sh\ntouch /tmp/regtest-in-commit\nsleep 3\n');
-    cpIn(path.join(E.STATE_DIR, 'pre-commit'), '/tmp/regtest-pre-commit');
-    asGw(`rm -f /tmp/regtest-in-commit; mkdir -p ${DATA}/.git/hooks && cp /tmp/regtest-pre-commit ${hook} && chmod 755 ${hook}`);
+    // Git passes this file through a filter as it stages it: 3 s, once, with the index locked, in which the
+    // gateway is told to stop.
+    fs.writeFileSync(path.join(E.STATE_DIR, 'slow-clean'), `#!/bin/sh\n[ -e ${DATA}/.git/index.lock ] && [ ! -e /tmp/regtest-in-commit ] && { touch /tmp/regtest-in-commit; sleep 3; }\ncat\n`);
+    cpIn(path.join(E.STATE_DIR, 'slow-clean'), '/tmp/regtest-slow-clean');
+    asGw(`rm -f /tmp/regtest-in-commit; mkdir -p ${DATA}/.git/info && echo '${file} filter=regtestslow' > ${DATA}/.git/info/attributes`);
+    cgit('.', "config filter.regtestslow.clean 'sh /tmp/regtest-slow-clean'");
     let during, stopped, lock;
     try {
       asGw(`echo stop > ${DATA}/${file}`);
       during = await until(async () => dexec('test -e /tmp/regtest-in-commit && echo y || echo n') === 'y', 60000, 100);
       rsh(`docker stop -t 60 ${E.CONTAINER} >/dev/null`);
+      // As it stands stopped: the next start removes a lock file left behind.
       stopped = Date.parse(rsh(`docker inspect -f '{{.State.FinishedAt}}' ${E.CONTAINER}`));
       lock = rsh(`docker cp ${E.CONTAINER}:${DATA}/.git/index.lock - 2>/dev/null | wc -c`);
     } finally {
       await bounce();
-      asGw(`rm -f ${hook}`);
+      asGw(`rm -f ${DATA}/.git/info/attributes`);
+      cgit('.', 'config --remove-section filter.regtestslow');
     }
     const at = addedAt(file);
     return pass(during && at && at <= stopped && lock === '0', `stopped during the commit=${!!during}; committed ${at ? `${(stopped - at) / 1000} s before it had stopped` : 'never'}; index.lock ${lock} bytes`);

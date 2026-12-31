@@ -357,6 +357,20 @@ public final class ProjectRemote {
         return false;
     }
 
+    /** Moves the remote's tracking refs to what a push has just put on its branches. */
+    public static void track(Repository r, String remote, PushResult result) throws java.io.IOException {
+        for (RemoteRefUpdate u : result.getRemoteUpdates()) {
+            if (u.getRemoteName().startsWith(Constants.R_HEADS) && (u.getStatus() == RemoteRefUpdate.Status.OK
+                    || u.getStatus() == RemoteRefUpdate.Status.UP_TO_DATE)) {
+                RefUpdate ru = r.updateRef(Constants.R_REMOTES + remote + "/"
+                        + Repository.shortenRefName(u.getRemoteName()));
+                ru.setNewObjectId(u.getNewObjectId());
+                ru.setForceUpdate(true);
+                ru.update();
+            }
+        }
+    }
+
     /**
      * Pushes the checked-out branch to its upstream (the first time: the same name, recorded as its
      * upstream), with the tags on it the remote does not have. Never forces; a tag the remote has at
@@ -373,6 +387,8 @@ public final class ProjectRemote {
             String local;
             String upstream;
             String url;
+            LsRemoteCommand ls = git.lsRemote();
+            PushCommand push = git.push();
             synchronized (GitManager.lockFor(t.repo())) {
                 head = r.resolve(Constants.HEAD);
                 if (head == null) {
@@ -381,10 +397,13 @@ public final class ProjectRemote {
                 local = r.getBranch();
                 upstream = ProjectScope.pushTarget(r, t.remote(), null);
                 url = r.getConfig().getString("remote", t.remote(), "url");
+                // Both go to the address read here, with its credential: the remote may be changed or
+                // removed while the first of them waits for an answer.
+                GitManager.setAuthentication(ls, name, t.user(), t.remote());
+                GitManager.setAuthentication(push, name, t.user(), t.remote());
                 sending = PushInFlight.begin(r, List.of(head));
             }
-            LsRemoteCommand ls = git.lsRemote().setRemote(t.remote()).setTags(true);
-            GitManager.setAuthentication(ls, name, t.user(), t.remote());
+            ls.setRemote(url).setTags(true);
             TagPush.Plan tags;
             try {
                 tags = TagPush.plan(r, head, TagPush.remoteTags(ls.call()));
@@ -398,9 +417,7 @@ public final class ProjectRemote {
             // The commit, not the branch: one made meanwhile goes with the next push.
             specs.add(new RefSpec(head.name() + ":" + Constants.R_HEADS + upstream));
             specs.addAll(TagPush.specs(tags.send()));
-            PushCommand push = git.push().setRemote(t.remote()).setRefSpecs(specs)
-                    .setRefLeaseSpecs(TagPush.leases(tags.send()));
-            GitManager.setAuthentication(push, name, t.user(), t.remote());
+            push.setRemote(url).setRefSpecs(specs).setRefLeaseSpecs(TagPush.leases(tags.send()));
             Iterable<PushResult> results;
             try {
                 results = push.call();

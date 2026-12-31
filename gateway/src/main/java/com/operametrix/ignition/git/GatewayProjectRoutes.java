@@ -457,7 +457,11 @@ public abstract class GatewayProjectRoutes extends GatewayRemoteRoutes {
                 throw new RuntimeException("A project and a remote URL are required.");
             }
             String remoteName = (name == null || name.isBlank()) ? "origin" : name.trim();
-            boolean ok = scriptModule.addRemote(project, remoteName, url.trim(), actor(req));
+            // Changing the one there is: added again, git kept both addresses and pushed to each.
+            boolean there = GitManager.listRemotes(GitManager.repoFor(project.trim()).root()).stream()
+                    .anyMatch(r -> r[0].equals(remoteName));
+            boolean ok = there ? scriptModule.setRemoteUrl(project, remoteName, url.trim(), actor(req))
+                    : scriptModule.addRemote(project, remoteName, url.trim(), actor(req));
             JsonObject o = new JsonObject();
             o.addProperty("ok", ok);
             return o.toString();

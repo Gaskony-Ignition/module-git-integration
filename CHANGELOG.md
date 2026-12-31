@@ -21,6 +21,9 @@ upstream's; everything below is this fork.
 - After a Pull, a link or a release, Logs names folders that hold a `resource.json` of their own: Ignition
   shows nothing of what is inside them.
 - A remote changed or removed while a push runs is no longer put back when the push ends.
+  It delivers to the remote it began with, never to the new one.
+- Projects › Edit on the page: changing a project's Repository URL replaces the address. Git kept the old one beside it,
+  and a push then went to both.
 - The Designer's Pull on a project of its own repository follows `pull.rebase` as well as
   `branch.<name>.rebase`. A rebase that meets a conflict is undone and names the files; it used to leave the project in the
   middle of the rebase.

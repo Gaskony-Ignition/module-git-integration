@@ -570,6 +570,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             PushCommand push = git.push();
             push.setRemote(remoteName);
             setAuthentication(push, projectName, userName, remoteName);
+            String url = git.getRepository().getConfig().getString("remote", remoteName, "url");
             // Force with lease: each remote branch may only be overwritten if it is still where this
             // repository last saw it, so a colleague's commits pushed since then are not lost. Read
             // before the layout probe below fetches, or the lease would expect the newest state.
@@ -644,7 +645,13 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 }
                 push.setRefLeaseSpecs(leases);
             }
-            String url = git.getRepository().getConfig().getString("remote", remoteName, "url");
+            // To the address the credential above was picked for: the remote may have been changed while the
+            // check of its branches waited. A set-up git resolves by the remote's name is left to it.
+            boolean byAddress = upstream != null || pushAllBranches
+                    || pushesToItself(git.getRepository(), remoteName, local);
+            if (byAddress) {
+                push.setRemote(url);
+            }
             Iterable<PushResult> results = push.call();
             for (PushResult result : results) {
                 logger.trace(result.getMessages());
@@ -664,9 +671,17 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             }
             synchronized (lock) {
                 org.eclipse.jgit.lib.Repository r = git.getRepository();
-                // The upstream is the checked-out branch's: not another one's, switched to meanwhile.
-                if (ProjectRemote.stillAt(r, remoteName, url) && upstream != null && r.getBranch().equals(local)) {
-                    ProjectScope.setUpstream(r, remoteName, upstream);
+                if (ProjectRemote.stillAt(r, remoteName, url)) {
+                    if (byAddress) {
+                        // Git moves the tracking refs only for a push by the remote's name.
+                        for (PushResult result : results) {
+                            ProjectRemote.track(r, remoteName, result);
+                        }
+                    }
+                    // The upstream is the checked-out branch's: not another one's, switched to meanwhile.
+                    if (upstream != null && r.getBranch().equals(local)) {
+                        ProjectScope.setUpstream(r, remoteName, upstream);
+                    }
                 }
             }
 
