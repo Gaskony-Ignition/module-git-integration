@@ -48,4 +48,38 @@ class DeleteRepoRaceTest {
             assertThat(git).as("round " + round).doesNotExist();
         }
     }
+
+    /** The copy a link, a release and a Pull with no commit yet keep of the project folder first: the same clean-up. */
+    @Test
+    void aFileThatComesAndGoesMeanwhileDoesNotStopTheCopy() throws Exception {
+        Path git = Files.createDirectories(dir.resolve("p").resolve(".git"));
+        for (int i = 0; i < 40; i++) {
+            Files.writeString(Files.createDirectories(git.resolve("objects/" + i)).resolve("o"), "x" + i);
+        }
+        AtomicBoolean stop = new AtomicBoolean();
+        Thread gc = new Thread(() -> {
+            for (int n = 0; !stop.get(); n = (n + 1) % 40) {
+                Path lock = git.resolve("objects/" + n + "/gc.lock");
+                try {
+                    Files.createFile(lock);
+                    Files.deleteIfExists(lock);
+                } catch (IOException e) {
+                    // Nothing else writes here.
+                }
+            }
+        });
+        gc.start();
+        try {
+            for (int round = 0; round < 200; round++) {
+                Path copy = dir.resolve("copy" + round);
+                ProjectBackup.copyTree(dir.resolve("p"), copy);
+                for (int i = 0; i < 40; i++) {
+                    assertThat(copy.resolve(".git/objects/" + i + "/o")).hasContent("x" + i);
+                }
+            }
+        } finally {
+            stop.set(true);
+            gc.join();
+        }
+    }
 }

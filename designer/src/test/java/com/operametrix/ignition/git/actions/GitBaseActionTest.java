@@ -103,6 +103,28 @@ class GitBaseActionTest {
         verify(hook, never()).refreshCommitPanel();
     }
 
+    // ---------------------------------------------------------------- live on the gateway
+
+    @Test
+    void aPullWhoseProjectIsNotLiveYetSaysSoOnceItIsLoaded() throws Exception {
+        doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
+        doReturn("The files are in place, but the gateway is still reading its projects.").when(fx.rpc).takeLoadNote(PROJECT);
+        Edt.run(() -> GitBaseAction.handlePullAction("origin", false, false, false));
+        Edt.await("the warning", () -> !fx.dialogsSaying("still reading its projects").isEmpty());
+        verify(fx.rpc).pull(PROJECT, USER, "origin", false, false, false);
+        assertThat(fx.dialogsSaying("File > Update Project")).hasSize(1);
+    }
+
+    @Test
+    void aPullWhoseProjectIsLiveSaysNothingMore() throws Exception {
+        doReturn(true).when(fx.rpc).hasRemoteRepository(PROJECT);
+        doReturn("").when(fx.rpc).takeLoadNote(PROJECT);
+        Edt.run(() -> GitBaseAction.handlePullAction("origin", false, false, false));
+        verify(fx.rpc, timeout(10_000)).takeLoadNote(PROJECT);
+        Edt.flush();
+        assertThat(fx.dialogs).isEmpty();
+    }
+
     // ---------------------------------------------------------------- push
 
     @Test

@@ -76,6 +76,12 @@ would put repository-supplied shell beside the project store.
   folder. Each release keeps one full copy of the project for 7 days: allow that much disk. The
   swap waits for the project's other git writers (a Designer or page commit, pull, switch) and they
   for it.
+- **Is it live? (4.12.1)** Both runner routes answer `live`: `true` once the running gateway has what
+  was delivered. If its project scan takes longer than the gateway waits (30 s, twice) or fails, the
+  files are in place but the gateway may still run the version before: the answer is then a 500 with
+  `"ok": false`, `"live": false` and the reason in `error`, and Logs has a warning. A release also
+  says `"installed": true`, so a workflow can tell "installed, not live yet" from "not installed". The
+  change goes live by itself when the scan ends.
 - **Repo updates.** The workflow calls `RunnerTrigger` (`POST /runner-sync`) and
   the gateway pulls, using the project's sync record for branch and credential
   (kept, disabled, for exactly this) or its checked-out branch.
@@ -220,6 +226,17 @@ catch { $_.Exception.Response.StatusCode.value__ }
 
 A repo update is `POST /data/git-config/runner-sync` with the body
 `{"project": "<name>"}`.
+
+Have the workflow's step fail unless the project is live. The status alone does it (curl's
+`--fail-with-body`), or test the field:
+
+```bash
+curl -sS --fail-with-body -X POST -H 'Authorization: Bearer <token>' \
+  -H 'Content-Type: application/zip' --data-binary @project.zip \
+  "http://<gateway>/data/git-config/runner-release?project=<project>&version=<version>" \
+  | tee answer.json
+jq -e .live answer.json
+```
 
 **Push or pull?** A runner (push) can build, gate and report success back to
 GitHub, and a release needs no git credentials on the gateway. Sync (pull) needs

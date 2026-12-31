@@ -995,6 +995,46 @@ docker exec -u 0 ${E.CONTAINER} chown -R 2003:2003 ${DATA}/projects/${PA} ${DATA
       }
     });
 
+    await check('Layout › at 1366×640, the trial banner arriving after the page\'s last draw leaves no tab or sub-tab with a scroll, and the page does not overflow while its status is loading', async () => {
+      const over = () => pg.evaluate(() => {
+        let box = document.querySelector('.gitcfg');
+        while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+        return box ? box.scrollHeight - box.clientHeight : null;
+      });
+      // One answer of the gateway's kept back until let() is called.
+      const held = async (url) => {
+        let go;
+        const wait = new Promise((done) => { go = done; });
+        await pg.route((u) => u.pathname === url, async (rt) => { await wait; await rt.continue().catch(() => {}); });
+        return { let: async () => { go(); await sleep(50); await pg.unrouteAll({ behavior: 'wait' }); } };
+      };
+      const banner = pg.getByText(/^Trial Mode/).first();
+      const scrolled = {};
+      let came = 0;
+      for (const t of SWEEP) {
+        const late = await held('/data/api/v1/overview/banners');
+        try {
+          await open(t);
+          await sleep(1200);
+          if (await banner.count()) throw new Error(`the banner was there before its answer, on ${t}`);
+        } finally { await late.let(); }
+        came += await banner.waitFor({ timeout: 15000 }).then(() => 1, () => 0);
+        await sleep(500);
+        const px = await over();
+        if (px > 1) scrolled[t] = px;
+      }
+      const slow = await held('/data/git-config/status');
+      const loading = [];
+      try {
+        await pg.goto(base + '/app/config-versioning', { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await pg.locator('.gitcfg').waitFor({ timeout: 60000 });
+        await banner.waitFor({ timeout: 30000 });
+        for (let i = 0; i < 10; i++) { await sleep(100); loading.push(await over()); }
+      } finally { await slow.let(); }
+      return pass(came === SWEEP.length && !Object.keys(scrolled).length && loading.every((px) => px !== null && px <= 1),
+        `banner came late ${came} of ${SWEEP.length}; overflow px left ${JSON.stringify(scrolled)}; while loading ${JSON.stringify(loading)}`);
+    });
+
     await check('Header › only the state, Abort merge and Configure versioning: no Fetch, Pull, Match remote or Push', async () => {
       await open('Changes');
       await toolbar().waitFor({ timeout: 15000 });
@@ -3205,6 +3245,28 @@ with zipfile.ZipFile(out, 'w') as z:
         `file=${pulled} ancestor=${anc} drawn=${drawn} ↑↓ after "${ab}"; last "${await lastLine().innerText().catch(() => '')}" want "${want}" ${await toastText()}`);
     });
 
+    await check('History › toolbar Pull that brings an unreadable project.json says it pulled and that the gateway still runs the version before, in a warning that stays, not as success', async () => {
+      const good = cgit(RA, 'show HEAD:project.json');
+      remoteFiles('dev', 'example-a', { 'project.json': '{ not json\n' }, `web broken ${RUN}`);
+      let warned, plain;
+      try {
+        await api('POST', '/project-fetch', { project: PA });
+        await graph(PA, head(RA));
+        await button('Pull', toolbar()).click();
+        const note = pg.getByText(/project\.json cannot be read \(.+\), so the gateway still runs the version before/).first();
+        warned = await note.waitFor({ timeout: 30000 }).then(() => true, () => false);
+        await sleep(7000);
+        warned = warned && await note.isVisible() && await pg.getByText(/^Pulled origin\/main into main/).first().isVisible();
+        plain = await pg.getByText(/^Success/).count();
+        await shot('versioning-not-live.png', { height: 640 });
+      } finally {
+        remoteFiles('dev', 'example-a', { 'project.json': good + '\n' }, `web mended ${RUN}`);
+        await api('POST', '/project-pull', { project: PA });
+      }
+      const mended = dexec(`cat ${DATA}/${RA}/project.json`).trim() === good.trim();
+      return pass(warned && plain === 0 && mended, `warning stays=${warned}; success toasts ${plain}; mended=${mended} ${await toastText()}`);
+    });
+
     // ── Reset, Discard and Undo on a project (Separate) ──
     const undoBtn = () => pg.locator('.gitcfg-undo button');
     const undoWhy = async () => (await pg.locator('.gitcfg-undo').getAttribute('title').catch(() => '')) || '';
@@ -3763,6 +3825,36 @@ with zipfile.ZipFile(out, 'w') as z:
       const off = await undoOffered(null);
       const why = await undoWhy();
       return pass(h && was && off && /HEAD has moved since/.test(why), `commit ${h} offered first=${!!was} off after=${!!off} title "${why}"`);
+    });
+
+    await check('History › while the toolbar\'s Push is sending a commit, Undo commit… is refused, saying so, and Amend is off with the reason; the commit stays and arrives', async () => {
+      asGw(`echo p > ${DATA}/${RA}/web-uf-${RUN}.txt`);
+      const at = head(RA);
+      await graph(PA, at);
+      await panelRow(`web-uf-${RUN}.txt`).waitFor({ timeout: 30000 });
+      await panelRow(`web-uf-${RUN}.txt`).locator('input[type="checkbox"]').check();
+      await panel().getByLabel('Commit message').fill(`web in flight ${RUN}`);
+      await button('Commit 1', panel()).click();
+      const { h } = await movedOff(RA, at);
+      const offered = await undoOffered('commit');
+      const n = logLines().length;
+      srv(`touch ${D}/hold-example-a`);
+      let held, said, hint, amendOff, kept;
+      try {
+        await button('Push…', toolbar()).click();
+        await confirm('Push');
+        held = !!(await until(async () => logLines().slice(n).some((l) => / HOLD .*example-a/.test(l)), 20000, 200));
+        await undoBtn().click();
+        await confirm('Undo');
+        said = await pg.getByText('The commit cannot be undone now: it is being pushed. Wait for the push to end.').first().waitFor({ timeout: 15000 }).then(() => true, () => false);
+        await graph(PA, h);
+        hint = await panel().getByText('Amend is off: the last commit is being pushed.').waitFor({ timeout: 15000 }).then(() => true, () => false);
+        amendOff = await panel().getByLabel('Amend the last commit').isDisabled();
+        kept = head(RA) === h;
+      } finally { srv(`rm -f ${D}/hold-example-a`); }
+      const arrived = await until(async () => bareRev('dev', 'example-a', 'refs/heads/main') === h, 60000);
+      return pass(h && offered && held && said && hint && amendOff && kept && arrived,
+        `commit ${h} offered=${!!offered} push held=${held}; Undo refused=${said}; Amend hint=${hint} off=${amendOff}; HEAD kept=${kept}; arrived=${!!arrived} ${await toastText()}`);
     });
 
     await check('History › toolbar Undo is off once the commit is pushed, and says why', async () => {

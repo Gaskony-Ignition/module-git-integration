@@ -21,11 +21,6 @@ public abstract class DataDirIgnoreTree {
     // .gitignore management (the Versioning page's Excluded-files tree)
     // ------------------------------------------------------------------
 
-    /**
-     * Everything the page appends lives below this marker, so the template above it — and any
-     * hand-written rule a user added — is never rewritten, reordered or lost.
-     */
-
     /** How many entries a folder's include/exclude roll-up will visit before giving up. */
     static final int ROLLUP_BUDGET = 2000;
 

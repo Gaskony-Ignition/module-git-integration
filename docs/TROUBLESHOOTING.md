@@ -1,5 +1,37 @@
 # Troubleshooting
 
+## "Not live yet": a Pull or a release worked, but the gateway runs the version before (4.12.1)
+
+The files are in place; Ignition has not read them. The message says which of these it is:
+
+- **Still reading its projects.** Ignition reads every project in one scan, so one slow or hung
+  folder (network storage, usually) holds up all of them. The change goes live when the scan ends. If it
+  never does, look for the folder that does not answer.
+- **Could not read its projects.** The scan failed; the gateway log says why.
+- **project.json cannot be read.** Ignition keeps the whole project as it was. **Put the file right
+  before the gateway is restarted: Ignition 8.3.10 does not start with a project.json it cannot read.** Fix it
+  in the repository and pull again, or correct the file in `data/projects/<project>/`.
+
+## Resources from the repository are missing in the Designer (4.12.1)
+
+**Symptom.** Logs warns that Ignition does not show what is inside a folder.
+
+**Cause.** The folder holds a `resource.json` of its own. Ignition then takes the folder for a resource
+and drops everything below it. Ignition writes no such file for a folder; it comes from a repository
+made by hand or by another tool.
+
+**Fix.** Delete that `resource.json` where it is only a folder, or move what is inside elsewhere, and commit.
+
+## Nothing can be committed: a lock file is in the way (4.12.1)
+
+**Symptom.** A commit, or the auto-commit, fails and names `.git/index.lock`.
+
+**Cause.** Git makes that file while it writes a commit. Either another git is writing the repository
+at that moment, or a gateway was killed in the middle of one and the file stayed.
+
+**Fix.** If it is still there a minute later and no git is running on the gateway, delete it. A gateway
+restart removes one left from before, unless another process may be using it; Logs says which.
+
 ## A remote over HTTPS fails with a certificate error (4.3.0)
 
 **Symptom.** Push, Pull or Test connection fails with `PKIX path building failed` or

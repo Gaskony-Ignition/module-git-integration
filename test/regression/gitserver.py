@@ -8,6 +8,7 @@
 # /api/v3/repos/<owner>/<repo>/branches/<b> answers as GitHub's branch API (never protected; see hold-api).
 # While a file hold-<repo> exists beside ROOT, a fetch's first request to <repo> is held (up to 50 s)
 # and logged "<server> <user> HOLD <path> -" when it starts, so the suite can keep a sync in flight.
+# hold-push-<repo> does the same to the first request of the push itself (git-receive-pack).
 import base64, http.server, os, ssl, subprocess, sys, time
 
 NAME, BIND, PORT, ROOT, CERT, KEY, USERS, LOG = sys.argv[1:9]
@@ -65,8 +66,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if user is None or user.startswith("!"):
             self.answer(401, [("WWW-Authenticate", 'Basic realm="git"')])
             return 401
-        hold = os.path.join(os.path.dirname(ROOT.rstrip("/")), "hold-" + path.strip("/").split("/")[0].removesuffix(".git"))
-        if self.command == "GET" and "service=git-upload-pack" in qs and os.path.exists(hold):
+        what = "hold-push-" if "service=git-receive-pack" in qs else "hold-"
+        hold = os.path.join(os.path.dirname(ROOT.rstrip("/")), what + path.strip("/").split("/")[0].removesuffix(".git"))
+        if self.command == "GET" and "service=git-" in qs and os.path.exists(hold):
             log.write(f"{NAME} {user} HOLD {self.path} -\n")
             end = time.time() + 50
             while os.path.exists(hold) and time.time() < end:

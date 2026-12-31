@@ -5,7 +5,7 @@
 
 <!--
     Gaskony standard Checkstyle configuration.
-    Used with ignoreFailures = true for gradual adoption.
+    Any finding fails the build: build.gradle.kts sets isIgnoreFailures = false and maxWarnings = 0.
 -->
 <module name="Checker">
     <property name="charset" value="UTF-8"/>

@@ -27,7 +27,8 @@ public final class ProjectLoad {
     /** {@code known}: the gateway had the project before; it then keeps the whole of it as it was. */
     static String unreadable(String project, String reason, boolean known) {
         return project + "'s project.json cannot be read (" + reason + "), so the gateway "
-                + (known ? "still runs the version before." : "does not show the project.");
+                + (known ? "still runs the version before." : "does not show the project.")
+                + " Put the file right before the gateway is restarted: Ignition does not start with one it cannot read.";
     }
 
     static void note(String text) {

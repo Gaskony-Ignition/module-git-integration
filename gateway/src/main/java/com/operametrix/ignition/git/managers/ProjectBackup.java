@@ -4,10 +4,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -132,18 +136,61 @@ public final class ProjectBackup {
         return dest;
     }
 
-    /** Copies every directory and regular file under {@code from} to {@code to}. */
+    /**
+     * Copies every directory and regular file under {@code from} to {@code to}. Git's own clean-up runs in
+     * the background after a fetch and removes files in {@code .git} meanwhile (gc.log.lock, objects it has
+     * packed): when one goes behind the walk, another pass takes what took its place.
+     */
     public static void copyTree(Path from, Path to) throws IOException {
-        try (Stream<Path> walk = Files.walk(from)) {
-            for (Path p : walk.sorted().toList()) {
-                Path dest = to.resolve(from.relativize(p).toString());
-                if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
-                    Files.createDirectories(dest);
-                } else if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
-                    Files.copy(p, dest, StandardCopyOption.COPY_ATTRIBUTES);
-                }
+        if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) {
+            throw new NoSuchFileException(from.toString());
+        }
+        for (int pass = 0; pass < 50; pass++) {
+            if (copyPass(from, to)) {
+                return;
             }
         }
+        throw new IOException("Could not copy " + from + ": its files kept changing");
+    }
+
+    /** One pass over the tree, leaving what is copied already; whether no file went meanwhile. */
+    private static boolean copyPass(Path from, Path to) throws IOException {
+        boolean[] whole = {true};
+        Files.walkFileTree(from, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) throws IOException {
+                Files.createDirectories(to.resolve(from.relativize(d).toString()));
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path p, BasicFileAttributes attrs) throws IOException {
+                Path dest = to.resolve(from.relativize(p).toString());
+                if (attrs.isRegularFile() && !Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
+                    try {
+                        Files.copy(p, dest, StandardCopyOption.COPY_ATTRIBUTES);
+                    } catch (NoSuchFileException e) {
+                        return visitFileFailed(p, e);
+                    }
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path p, IOException e) throws IOException {
+                if (!(e instanceof NoSuchFileException)) {
+                    throw e;
+                }
+                whole[0] = false;
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path d, IOException e) throws IOException {
+                return e == null ? FileVisitResult.CONTINUE : visitFileFailed(d, e);
+            }
+        });
+        return whole[0];
     }
 
     private static void delete(Path root) throws IOException {

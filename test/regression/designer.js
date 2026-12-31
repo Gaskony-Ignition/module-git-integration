@@ -1306,6 +1306,23 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
       return pass(done && fileOf(PL, 'dz-b.txt') === 'theirs r1 b' && statusOf('dz-b.txt') === 'Took theirs',
         `b=${fileOf(PL, 'dz-b.txt')} unmerged=${unmerged()}`);
     });
+    await dzk('Merge Conflict › one side taken and then the other on the same file, in both orders: file, index and row show the side taken last', async () => {
+      // Each ends as the two checks above left it, which Finish merge below reads.
+      const blob = (ref, file) => gq(PL, `rev-parse ${ref}:${file}`);
+      const bad = [];
+      for (const [file, sides] of [['dz-a.txt', ['theirs', 'ours']], ['dz-b.txt', ['ours', 'theirs']]]) {
+        for (const side of sides) {
+          await selectConflict(file);
+          await press(MC, `Take ${side}`);
+          const want = `${side} r1 ${file[3]}`;
+          const index = `100644 ${blob(side === 'ours' ? 'HEAD' : 'MERGE_HEAD', file)} 0`;
+          const state = () => ({ disk: fileOf(PL, file), index: gq(PL, `ls-files -s -- ${file}`).split('\t')[0], row: statusOf(file) });
+          const good = () => { const s = state(); return s.disk === want && s.index === index && s.row === `Took ${side}`; };
+          if (!await until(async () => good() || null, 15000, 500)) bad.push(`${file} take ${side}: ${JSON.stringify(state())} want ${want}, ${index}`);
+        }
+      }
+      return pass(!bad.length && mergeHead(), bad.join('; ') || `merging=${mergeHead()}`);
+    });
     await dzk('Merge Conflict › Finish merge commits a merge with both parents', async () => {
       await press(MC, 'Finish merge');
       const gone = await waitGone(MC, 30000).catch(() => false);

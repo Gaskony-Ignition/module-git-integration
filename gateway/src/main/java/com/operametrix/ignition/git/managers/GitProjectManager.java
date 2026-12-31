@@ -13,8 +13,11 @@ import com.operametrix.ignition.git.automation.GitEvents;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -254,7 +257,8 @@ public class GitProjectManager {
                                 + ", because each holds a resource.json of its own: "
                                 + String.join(", ", folders.stream().limit(10).toList())
                                 + (folders.size() > 10 ? ", …" : "")
-                                + ". A folder needs none: delete that file and commit."));
+                                + ". Delete that file where it is only a folder, or move what is inside"
+                                + " elsewhere, and commit."));
             }
         } catch (IOException | RuntimeException e) {
             logger.warn("Could not look for folders Ignition takes for resources in '" + project + "'", e);
@@ -266,15 +270,20 @@ public class GitProjectManager {
      * folders that hold resources: relative to the project, sorted.
      */
     static List<String> foldersTakenForResources(Path project) throws IOException {
-        List<Path> resources;
-        try (var walk = Files.walk(project)) {
-            resources = walk.filter(p -> p.endsWith("resource.json"))
-                    .map(p -> project.relativize(p.getParent()))
-                    .filter(p -> p.getNameCount() >= 2 && !p.startsWith(".git"))
-                    .sorted().toList();
-        } catch (java.io.UncheckedIOException e) {
-            throw e.getCause();
-        }
+        List<Path> resources = new ArrayList<>();
+        Files.walkFileTree(project, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                Path folder = project.relativize(dir);
+                if (folder.startsWith(".git")) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                if (folder.getNameCount() >= 2 && Files.isRegularFile(dir.resolve("resource.json"))) {
+                    resources.add(folder);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
         Set<Path> all = new HashSet<>(resources);
         Set<String> out = new java.util.TreeSet<>();
         for (Path r : resources) {

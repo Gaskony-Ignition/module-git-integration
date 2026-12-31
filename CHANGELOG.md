@@ -3,9 +3,33 @@
 Gaskony builds of the OperaMetrix Git module. Versions up to 2.1.0 are
 upstream's; everything below is this fork.
 
-## [Unreleased]
+## [4.12.1] - 2027-01-01
 
 ### Fixed
+- A commit can no longer be amended, undone or reset away while it is being pushed. The push ran on and delivered
+  it all the same, and the gateway's branch and the remote's then no longer matched. The page and the
+  Designer now say that it is being pushed. A push sends the commits that were there when it began; later ones go
+  with the next push.
+- A Pull, a release or any other operation that changes a project no longer says plain success when the running gateway does
+  not have the change yet, because its project scan is still running or has failed. The page and the Designer say that the files are
+  in place and the gateway is still reading its projects, and Logs has a warning. The change now goes live by itself
+  when the scan ends; before, it could wait for the next one.
+- A runner release or repo update whose project is not live yet fails its workflow step (500) instead of
+  looking deployed. Both answers have a new field, `live`, that a workflow can test (docs/AUTOMATION.md).
+- A Pull that brings a project.json Ignition cannot read says that it pulled and that the gateway still runs
+  the version before, where it showed a parser error. It also warns that Ignition does not start with such a file.
+- After a Pull, a link or a release, Logs names folders that hold a `resource.json` of their own: Ignition
+  shows nothing of what is inside them.
+- A remote changed or removed while a push runs is no longer put back when the push ends.
+- The Designer's Pull on a project of its own repository follows `pull.rebase` as well as
+  `branch.<name>.rebase`. A rebase that meets a conflict is undone and names the files; it used to leave the project in the
+  middle of the rebase.
+- A `.git/index.lock` left by a gateway that was stopped during a commit no longer blocks every commit after it: a stop
+  waits a few seconds for a running commit, and start-up removes a left-over lock unless another process may be
+  using it. A commit that meets one names the file.
+- Linking a project could fail with an internal error when git's background clean-up ran at that moment.
+- The Versioning page no longer stays scrolled when the trial banner arrives late, nor scrolls for a
+  moment while it loads.
 - Designer, Merge Conflicts: Take theirs after Take ours on the same file (or the reverse) left the
   first side in the file and in the merge while the dialog showed the second. The side taken last is
   now the one kept, until Finish merge. Take ours on a file this gateway had deleted kept the incoming
@@ -35,6 +59,9 @@ upstream's; everything below is this fork.
   own message; it was left to the auto-commit's next sweep.
 - Tests: the `designer` phase says when the Designer container does not exist or is not running, and
   prints ssh's error when the forward fails.
+- Copy SHA, Copy command and the runner token's Copy did nothing, and said nothing, on a gateway opened
+  over plain HTTP at an address other than localhost, where browsers give a page no clipboard. They now
+  copy there too, and say so if the browser refuses.
 
 ### Changed
 - Libraries: Ignition SDK 8.3.11 (was 8.3.6; the module still installs on 8.3.0), Apache MINA sshd
@@ -42,11 +69,6 @@ upstream's; everything below is this fork.
   and newer web-ui packages (webpack-cli 8, sass 2.3.0 and minor releases).
 - The build runs Checkstyle 14.4.0 in `check`. The code changes it asked for alter no behaviour.
 - The Ignition 2027 file is tested on 2027.2.0-beta5 (was beta4).
-
-### Fixed
-- Copy SHA, Copy command and the runner token's Copy did nothing, and said nothing, on a gateway opened
-  over plain HTTP at an address other than localhost, where browsers give a page no clipboard. They now
-  copy there too, and say so if the browser refuses.
 
 ### Removed
 - The web page's standalone developer page (`yarn run:dev`), which had stopped rendering outside a
