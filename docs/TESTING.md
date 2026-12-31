@@ -894,8 +894,6 @@ the rig tool's `win` rig. `--rig oci` is tried first when `--rig` is left out.
 - For the `designer` suite, start the `ignition-designer-web` container before the run: the phase does not
   start it.
 
-On 30/12/2026 the regression suite passed there, 198 of 198.
-
 ### Ignition 2027
 
 Each release is two files from the same code: `GitIntegration-<version>.modl` for 8.3 (`./gradlew build`) and

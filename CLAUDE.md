@@ -40,12 +40,11 @@ No Vision client scope.
   support, so without it every `Dataset`-returning RPC round-trips empty with
   no error.
 - **After any gateway-side project mutation (pull, checkout, init, snapshot),
-  the Designer must call `GitBaseAction.pullProjectFromGateway()`** — it
-  discards stale edits via `DesignableProject.discardChanges`, then reflectively
-  calls `IgnitionDesigner.updateProject()`, or gateway changes never show.
+  the Designer must call `GitBaseAction.pullProjectFromGateway()`**, or gateway
+  changes never show.
 - **The config-as-code repo is rooted at the data directory and `.gitignore` is
   the only thing deciding what it versions** (never reintroduce a
-  staging scope; a file nothing ignored was silently never committed).
+  staging scope).
   `/*` + `!/config/` keep out other modules' runtimes (CPython, Chromium).
 - **`ConfigAutoCommitter` (a `ResourceCollectionListener`) is the only live
   config-change notification**; per-resource listeners are never notified and a
@@ -57,8 +56,7 @@ No Vision client scope.
   `git add .` races the tag value store and dies with `FileNotFoundException`,
   so init never completes on a live gateway.
 - **Git ignore tree**: excluding a tracked path also runs `git rm --cached`;
-  re-including under a glob appends a negation, never edits it. Rules in
-  `docs/INTERNALS.md`.
+  re-including under a glob appends a negation, never edits it.
 - **Change badges are a `DotBorder`, not `addBadge`** (the renderer stops painting
   added badges after the first commit).
 - **The platform's `TextInput`/`SelectInput`/`TextArea` render their `label`
@@ -66,7 +64,7 @@ No Vision client scope.
   `web-ui/src/pages/GitConfig/fields.tsx`, not from `../../webui`.
 - **`Radio` is a radio GROUP** (a `radios` array; a single `label`/`checked`
   blanks the page). `SelectInput` needs `values`, and its `onChange` hands back
-  MUI's event — sweep every form in a browser before releasing.
+  MUI's event.
 - **Ignition rewrites the JSON it imports** (final newline, apostrophes, `"parent"`,
   `files` order), so git sees those files modified with identical content. Count changes through `IgnitionReformat`,
   never raw `Status`, or Pull always refuses.

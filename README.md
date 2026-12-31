@@ -161,8 +161,9 @@ tested on, and what a gateway does with the other version's file:
 - **Delivery:** **Versioning → Projects → Edit**, choose the delivery, Save. The project must
   exist on the gateway first; for its first release, create it empty under **Platform → Projects**.
 
-A runner delivery needs no git credential on the gateway; Sync needs one and a route to the git
-host ([docs/AUTOMATION.md](docs/AUTOMATION.md)). Remotes are HTTPS or SSH with TLS checked;
+A runner's answer has `live`: true once the running gateway has the project. A runner delivery
+needs no git credential on the gateway; Sync needs one and a route to the git host
+([docs/AUTOMATION.md](docs/AUTOMATION.md)). Remotes are HTTPS or SSH with TLS checked;
 private CAs and a production checklist are in
 [docs/MODES.md](docs/MODES.md) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
