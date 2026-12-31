@@ -1735,7 +1735,10 @@ git add -A && git commit -qm "dz tags theme images"`).split('\n').pop();
         await until(async () => ((await api('GET', '/status')).json.initialized ? true : null), 60000, 1000);
       }
       const r = await api('POST', '/layout', { layout: 'combined', restoreHistory: false });
-      return r.status === 200 && !!(await until(async () => ((await api('GET', '/status')).json.layout === 'combined' ? true : null), 60000, 1000));
+      const done = r.status === 200 && !!(await until(async () => ((await api('GET', '/status')).json.layout === 'combined' ? true : null), 60000, 1000));
+      // The Designer says so in its status bar a few seconds later, and that moves the bar's buttons.
+      if (done) await waitFor(() => find(MAIN(), '^JLabel ', '^Layout is now Combined').some((c) => c.showing), 30000, 'the layout notice');
+      return done;
     }
     // A loose file at the project root, as a real project's README: with the merge and fetch
     // checks' dz-*.txt it stays through the Combined checks below, and the last one checks it.
