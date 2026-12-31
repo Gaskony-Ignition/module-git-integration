@@ -30,6 +30,7 @@ import org.eclipse.jgit.transport.RemoteRefUpdate;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -1098,20 +1099,35 @@ public class DataDirGitManager extends DataDirRemoteSync {
         }
     }
 
-    /** Recursively delete a path (depth-first), tolerating a missing root. */
-    private static void deleteRecursively(Path root) throws IOException {
-        if (!Files.exists(root)) {
-            return;
+    /**
+     * Deletes a folder and all in it. Git's own clean-up runs in the background after a fetch or a
+     * commit and adds and removes files here meanwhile (gc.log.lock): one already gone is deleted, and
+     * one that appeared behind the walk is taken by the next pass.
+     */
+    static void deleteRecursively(Path root) throws IOException {
+        IOException last = null;
+        for (int pass = 0; pass < 50 && Files.exists(root, LinkOption.NOFOLLOW_LINKS); pass++) {
+            last = null;
+            List<Path> all = new ArrayList<>();
+            try (var walk = Files.walk(root)) {
+                walk.forEach(all::add);
+            } catch (java.io.UncheckedIOException e) {
+                last = e.getCause();
+            }
+            all.sort(java.util.Comparator.reverseOrder());
+            for (Path p : all) {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException e) {
+                    last = e;
+                }
+            }
+            if (last != null) {
+                java.util.concurrent.locks.LockSupport.parkNanos(20_000_000L);
+            }
         }
-        try (var walk = Files.walk(root)) {
-            walk.sorted(java.util.Comparator.reverseOrder())
-                    .forEach(p -> {
-                        try {
-                            Files.delete(p);
-                        } catch (IOException e) {
-                            throw new RuntimeException("Could not delete " + p, e);
-                        }
-                    });
+        if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Could not delete " + root + (last == null ? "" : ": " + last), last);
         }
     }
 

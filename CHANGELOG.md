@@ -29,6 +29,8 @@ upstream's; everything below is this fork.
 - A Pull or a branch switch started while the gateway was already asking the host whether the branch is
   protected did not wait for the answer and took the branch as protected: the Pull was refused as "only
   fast-forwards", the switch left the config change pending. It now waits for that same answer.
+- Delete versioning could stop part way ("Could not delete … gc.log.lock") when git's background clean-up was
+  running, and left a broken `.git`. It now deletes all of it.
 - At start-up, taking tracked keys and certificates out of the repository is committed at once with its
   own message; it was left to the auto-commit's next sweep.
 - Tests: the `designer` phase says when the Designer container does not exist or is not running, and
