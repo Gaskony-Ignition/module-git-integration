@@ -11,6 +11,7 @@ const { spawnSync } = require('child_process');
 const PW = process.env.PLAYWRIGHT_DIR ||
   '/Home-Claude/ignition-claude-toolkit/plugins/ignition/skills/verify-view/tool/node_modules/playwright';
 const { chromium } = require(PW);
+const { secureOriginLaunch } = require('./secure-origin');
 
 const E = process.env;
 const GW = E.GW_URL.replace(/\/+$/, '');
@@ -79,28 +80,43 @@ const logLines = () => srv(`cat ${D}/requests.log 2>/dev/null || true`).split('\
 let browser, ctx, csrf;
 async function login() {
   if (browser) await browser.close().catch(() => {});
-  browser = await chromium.launch();
+  browser = await chromium.launch(secureOriginLaunch(GW));
   ({ ctx, csrf } = await session('admin', E.GW_PASS));
 }
 // A signed-in browser context of its own for one gateway user, and its CSRF token.
-async function session(user, password) {
+async function session(user, password, { on = browser, gw = GW } = {}) {
   // SHOTS (shots.sh): the pictures at twice the pixels, as the README's are.
-  const ctx = await browser.newContext({ ignoreHTTPSErrors: true, deviceScaleFactor: E.SHOTS ? 2 : 1 });
+  const ctx = await on.newContext({ ignoreHTTPSErrors: true, deviceScaleFactor: E.SHOTS ? 2 : 1 });
   // The Create token page is on the git server, which a rig keeps on its own docker network; the check is the URL the
   // button opens, so serve a stub for that path where this browser cannot reach the server.
   if (!E.LOCAL) await ctx.route(`https://${BR}:${PORT}/settings/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'token page' }));
   const pg = await ctx.newPage();
-  await pg.goto(GW + '/web/home', { waitUntil: 'load', timeout: 90000 });
+  await pg.goto(gw + '/web/home', { waitUntil: 'load', timeout: 90000 });
   const btn = pg.locator('text=Log In').first();
   await btn.waitFor({ state: 'visible', timeout: 30000 }); await pg.waitForTimeout(1500); await btn.click();
   const u = pg.locator('input').first(); await u.waitFor({ timeout: 30000 }); await u.fill(user); await u.press('Enter');
   const p = pg.locator('input[type="password"]').first(); await p.waitFor({ timeout: 30000 }); await p.fill(password); await p.press('Enter');
   await pg.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
   await pg.waitForTimeout(2000);
-  const csrf = (await (await ctx.request.get(GW + '/data/git-config/csrf')).json()).token;
+  // Read in the page where gw is a name only that browser resolves (plainSession).
+  const csrf = gw === GW ? (await (await ctx.request.get(GW + '/data/git-config/csrf')).json()).token
+    : await pg.evaluate(async () => (await (await fetch('/data/git-config/csrf')).json()).token);
   if (!csrf) throw new Error(`login as ${user} failed: no CSRF token`);
   await pg.close();
   return { ctx, csrf };
+}
+// The gateway as a person meets it on plain HTTP: a browser of its own, without secureOriginLaunch, at a
+// made-up name that resolves to the gateway's address, so no page of it is a secure context.
+async function plainSession() {
+  const u = new URL(GW);
+  const gw = `http://gitreg-plain.test:${u.port || 80}`;
+  const on = await chromium.launch({ args: [`--host-resolver-rules=MAP gitreg-plain.test ${u.hostname === 'localhost' ? '127.0.0.1' : u.hostname}`] });
+  try {
+    return { gw, ctx: (await session('admin', E.GW_PASS, { on, gw })).ctx, close: () => on.close() };
+  } catch (e) {
+    await on.close();
+    throw e;
+  }
 }
 async function call(method, url, body, headers = {}, as = { ctx, csrf }) {
   const opts = { method, headers: { 'X-CSRF-Token': as.csrf, 'Content-Type': 'application/json', ...headers }, timeout: 180000, failOnStatusCode: false };
@@ -3418,7 +3434,7 @@ async function scheduled() {
 }
 
 const web = require('./web.js')({ E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, VIEW, commitFiles, remoteFiles, viewText, parentsOf, api, plat, call, ok, check, pass, until, sleep, rsh, cgit,
-  dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, ctx: () => ctx, setPhase: (p) => { phase = p; } });
+  dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, ctx: () => ctx, plainSession, setPhase: (p) => { phase = p; } });
 const designer = require('./designer.js')({ E, GW, SRV, BR, D, DATA, srv, fromSrv, CODE, api, plat, call, session, ok, check, pass, until, sleep, rsh,
   cgit, dexec, remoteCommit, bareRev, logLines, events, project, topCommit, q, setPhase: (p) => { phase = p; } });
 

@@ -19,6 +19,7 @@ import {
   useGetStatusQuery,
   useGetDefinitionQuery,
 } from "./GitConfig.service";
+import { copyText } from "./copyText";
 import { errorMessage, errorToast } from "./errors";
 import { selectValue } from "./selectValue";
 import SettingsDrawer from "./SettingsDrawer";
@@ -596,17 +597,7 @@ export function Snippet({ text }: { text: string }) {
     <div className="gitcfg-snippet">
       <div className="gitcfg-snippet-bar">
         <span>Runner token</span>
-        <button
-          type="button"
-          onClick={() => {
-            navigator.clipboard
-              ?.writeText(text)
-              .then(() => toasts.notifySuccess("Copied"))
-              .catch(() =>
-                toasts.notifyError("Could not copy — select the text instead"),
-              );
-          }}
-        >
+        <button type="button" onClick={() => copyText(toasts, text, "Copied")}>
           Copy
         </button>
       </div>

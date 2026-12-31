@@ -497,6 +497,9 @@ definitions those phases would trip over. The three:
 | History: Create branch here… Cancel | web | `test/regression/web.js` "History › Create branch here… › Cancel creates nothing" | web, web2027 |
 | History: keyboard: row Enter, Actions menu › Create tag here… (annotated) | web | `test/regression/web.js` "History › keyboard: a row, Enter, Actions › Create tag here… with a message makes an annotated tag" | web, web2027 |
 | History: right-click › Create tag here… (lightweight) | web | `test/regression/web.js` "History › right-click › Create tag here… without a message makes a lightweight tag" | web, web2027 |
+| Copy SHA and Copy command (in a dialog) on plain HTTP: copied, and said so | web | `test/regression/web.js` "Copy on plain HTTP › Copy SHA and, in a dialog, Copy command say they copied, and a paste gives the text" | web, web2027 |
+| Copy when the browser refuses it: the page says it could not | web | `test/regression/web.js` "Copy on plain HTTP › a browser that refuses the copy: the page says it could not" | web, web2027 |
+| Settings › Runner: Copy token on plain HTTP | web | `test/regression/web.js` "Copy on plain HTTP › Runner › Copy says it copied, and a paste gives the token" | web, web2027 |
 | History: right-click › Copy SHA | web | `test/regression/web.js` "History › right-click › Copy SHA puts that commit's SHA on the clipboard" | web, web2027 |
 | History: commit panel › tick, message, Commit (project, Separate) | web | `test/regression/web.js` "History › commit panel (project) › tick one resource, a message, Commit: only it is committed, as the signed-in user" | web, web2027 |
 | History: N uncommitted — Commit… (back to the panel from a commit's detail) | web | `test/regression/web.js` "History › commit panel (project) › Amend the last commit: message prefilled, the ticked file goes into it" | web, web2027 |
@@ -805,6 +808,22 @@ and the designer suite its own rig name, so any of them can run at the same time
 removes another's gateway.
 Everyday runs without a signed file use `test/regression/docker.sh` (add `--only web` for the page),
 which builds and installs the unsigned module, or `test/regression/run.sh --local` with `--only <phase>`.
+
+### Copying on plain HTTP
+
+A browser gives a page no clipboard API on plain HTTP, except on localhost. The page's Copy buttons fall
+back to the browser's older copy command there. Two parts of the `web` phase meet this:
+
+- "Copy on plain HTTP" checks open the gateway in a browser of their own at a made-up host name that
+  resolves to it, which is never a secure address, press Copy and paste the result.
+- The other Copy checks read the clipboard through the API. When the gateway under test is itself at a
+  plain-HTTP address that is not loopback (the Windows rig), `secure-origin.js` starts Playwright's full
+  Chromium with `--unsafely-treat-insecure-origin-as-secure` for that one origin. The headless shell ignores
+  the flag, so both builds must be installed (`playwright install chromium` does that).
+  `node test/regression/secure-origin-probe.js` checks this with no gateway.
+
+`LOCAL_ADDR=<this machine's LAN address> test/regression/run.sh --local 8098 --only web` meets a local
+gateway the way a rig's is met.
 
 ### The Windows rig
 

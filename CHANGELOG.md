@@ -10,6 +10,17 @@ upstream's; everything below is this fork.
   2.21.0 (was 2.20.1, with its security fixes of 26/12/2026), JUnit 6.1.3, Gradle 9.9.4, Node 26.15.1,
   and newer web-ui packages (webpack-cli 8, sass 2.3.0 and minor releases).
 - The build runs Checkstyle 14.4.0 in `check`. The code changes it asked for alter no behaviour.
+- The Ignition 2027 file is tested on 2027.2.0-beta5 (was beta4).
+
+### Fixed
+- Copy SHA, Copy command and the runner token's Copy did nothing, and said nothing, on a gateway opened
+  over plain HTTP at an address other than localhost, where browsers give a page no clipboard. They now
+  copy there too, and say so if the browser refuses.
+
+### Removed
+- The web page's standalone developer page (`yarn run:dev`), which had stopped rendering outside a
+  gateway, with html-webpack-plugin, html-minifier-terser (Dependabot #139 to #147, less minimatch's, which
+  11.0.31 fixes) and webpack-dev-server. Build tooling only: the shipped page is unchanged by it.
 
 ## [4.12.0] - 2026-12-24
 
