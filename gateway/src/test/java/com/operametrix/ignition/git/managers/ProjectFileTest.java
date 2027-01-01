@@ -140,6 +140,23 @@ class ProjectFileTest {
         }
     }
 
+    /** Each refusal says something that can be done: a commit or a stash cannot be put right where it is. */
+    @Test
+    void theRefusalSaysWhatCanBeDone() throws Exception {
+        RevCommit bad = side("theirs", Map.of(PJ, BAD));
+        assertThatThrownBy(() -> ProjectFile.check(r, bad)).hasMessageContaining("choose another one");
+        assertThatThrownBy(() -> ProjectFile.check(r, bad, null, "Stash \"WIP on a/b\"")).hasMessageContaining("drop it");
+        assertThatThrownBy(() -> ProjectFile.check(r, bad, null, "the release zip")).hasMessageContaining("right in the release zip first");
+        assertThatThrownBy(() -> ProjectFile.check(r, bad, null, "theirs")).hasMessageContaining("Take the other side");
+        var ref = r.updateRef("refs/remotes/origin/theirs");
+        ref.setNewObjectId(bad);
+        ref.update();
+        assertThatThrownBy(() -> ProjectFile.check(r, bad)).hasMessageContaining("to that branch in the remote");
+        RevCommit last = commit(git, "bad", Map.of(PJ, BAD));
+        Files.writeString(work.resolve(PJ), GOOD);
+        assertThatThrownBy(() -> ProjectFile.check(r, last)).hasMessageContaining("Commit the one that is in the project's folder now");
+    }
+
     @Test
     void aPullIsRefusedFastForwardMergedOrRebased() throws Exception {
         RevCommit bad = side("theirs", Map.of(PJ, BAD));

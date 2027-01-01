@@ -264,10 +264,14 @@ class SeparatePullLockTest {
     }
 
     @Test
-    void aFailureAtOneAddressSaysWhichOnesHaveThePushWithoutTheirPasswords() {
-        assertThat(ProjectRemote.andSent("no", List.of())).isEqualTo("no");
-        assertThat(ProjectRemote.andSent("no" + PullGuard.DETAILS + "x", List.of("https://u:secret@a.example/x.git")))
-                .isEqualTo("no\nThe push did reach https://a.example/x.git." + PullGuard.DETAILS + "x");
+    void aFailureAtOneAddressOfSeveralNamesItAndThoseThatHaveThePushWithoutTheirPasswords() {
+        Refusal no = new Refusal("no");
+        assertThat(ProjectRemote.failed(no, List.of("https://u:secret@b.example/x.git"), List.of())).isSameAs(no);
+        assertThat(ProjectRemote.failed(no, List.of("https://u:secret@b.example/x.git"), List.of("https://u:secret@a.example/x.git")))
+                .isInstanceOf(Refusal.class)
+                .hasMessage("no\nThis is the answer of https://b.example/x.git. The push did reach https://a.example/x.git.");
+        assertThat(ProjectRemote.failed(new RuntimeException("no" + PullGuard.DETAILS + "x"), List.of("https://b", "https://c"), List.of()))
+                .hasMessage("no\nThis is the answer of https://b. It failed at https://c too." + PullGuard.DETAILS + "x");
     }
 
     private static org.eclipse.jgit.revwalk.RevCommit commit(Git git, Path root, String file, String text)

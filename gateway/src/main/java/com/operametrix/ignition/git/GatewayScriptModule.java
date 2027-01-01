@@ -646,6 +646,8 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             boolean byAddress = !specs.isEmpty();
             List<PushResult> results = new ArrayList<>();
             List<String> reached = new ArrayList<>();
+            List<String> failed = new ArrayList<>();
+            RuntimeException first = null;
             for (String to : byAddress ? urls : List.of(remoteName)) {
                 PushCommand push = git.push().setRemote(to).setForce(forcePush).setRefLeaseSpecs(leases);
                 setAuthentication(push, projectName, userName, remoteName);
@@ -657,30 +659,33 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 }
                 try {
                     for (PushResult result : push.call()) {
-                        DesignerPush.refuseRejected(result);
                         results.add(result);
+                        DesignerPush.refuseRejected(result);
                     }
-                } catch (GitAPIException e) {
-                    throw new RuntimeException(ProjectRemote.andSent(PullGuard.error(e).getMessage(), reached), e);
-                } catch (com.operametrix.ignition.git.managers.Refusal e) {
-                    throw new RuntimeException(ProjectRemote.andSent(e.getMessage(), reached));
+                    reached.add(to);
+                } catch (GitAPIException | com.operametrix.ignition.git.managers.Refusal e) {
+                    failed.add(to);
+                    first = first != null ? first : e instanceof RuntimeException refusal ? refusal : PullGuard.error(e);
                 }
-                reached.add(to);
             }
             synchronized (lock) {
                 org.eclipse.jgit.lib.Repository r = git.getRepository();
                 if (ProjectRemote.stillAt(r, remoteName, urls)) {
                     if (byAddress) {
-                        // Git moves the tracking refs only for a push by the remote's name.
+                        // Git moves the tracking refs only for a push by the remote's name. Also after a
+                        // failure: what one address has must not be amended away.
                         for (PushResult result : results) {
                             ProjectRemote.track(r, remoteName, result);
                         }
                     }
                     // The upstream is the checked-out branch's: not another one's, switched to meanwhile.
-                    if (upstream != null && r.getBranch().equals(local)) {
+                    if (upstream != null && !reached.isEmpty() && r.getBranch().equals(local)) {
                         ProjectScope.setUpstream(r, remoteName, upstream);
                     }
                 }
+            }
+            if (first != null) {
+                throw ProjectRemote.failed(first, failed, reached);
             }
             return DesignerPush.Sent.of(results, upstream != null ? upstream : local);
         } catch (GitAPIException e) {

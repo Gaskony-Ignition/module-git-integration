@@ -25,8 +25,10 @@ cannot be read".
 many, text after the end, conflict markers), an empty file, a list or a plain value instead of an object, a null
 or an object where a text or a yes/no belongs, or a folder of that name. A missing project.json does not stop it.
 
-**Fix.** Correct `project.json` in the remote, commit, and try again. In Combined one project's file refuses the
-whole Pull, as the gateway has one repository.
+**Fix.** Commit a corrected `project.json` in the remote and try again. In Combined one project's file refuses the
+whole Pull, as the gateway has one repository. A commit that has the bad file stays as it is: for a switch, a
+reset, a revert or a cherry-pick choose another one. A branch here that ends with one: correct it in the remote,
+delete the branch here and switch to the remote's.
 
 **In conflict.** When both sides changed the same lines of a project.json, the file on disk stays this gateway's until
 you resolve it, so the merged text starts from it, without conflict markers.

@@ -1236,6 +1236,8 @@ public class DataDirGitManager extends DataDirRemoteSync {
             String target;
             ObjectId head;
             synchronized (DATA_DIR_LOCK) {
+                // Before syncOrigin writes, which would leave a .git that is no repository.
+                requireInitialised();
                 try (Git git = GitManager.getGit(dataDir())) {
                     Repository repo = git.getRepository();
                     GitConfigRemoteRecord now = GitConfigRemoteRecord.get();

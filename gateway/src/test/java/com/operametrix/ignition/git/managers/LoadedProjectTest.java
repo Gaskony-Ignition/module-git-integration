@@ -121,4 +121,46 @@ class LoadedProjectTest {
         assertThat(live()).as("no project there, but the gateway runs one").isFalse();
         assertThat(LoadedProject.isOnDisk(gateway(), "other", project)).as("no project there nor in the gateway").isTrue();
     }
+
+    private void resource(String rel, byte[] json) throws Exception {
+        Path r = Files.createDirectories(project.resolve("ignition/script-python/" + rel));
+        Files.writeString(r.resolve("code.py"), "x = 1\n");
+        Files.write(r.resolve("resource.json"), json);
+    }
+
+    private static final byte[] JSON = "{\"scope\":\"A\",\"version\":1,\"files\":[\"code.py\"],\"attributes\":{\"k\":\"v\"}}".getBytes();
+
+    /** Each folder as Ignition stores the name, and the name its loaded resource has. */
+    @Test
+    void aNameIgnitionStoresEncodedIsMatched() throws Exception {
+        String digest = digests.get("ignition/script-python/a/m");
+        for (String[] n : new String[][] {{"Load %25", "Load %"}, {"a%22b", "a\"b"}, {"a%2ab", "a*b"}, {"a%3ab", "a:b"},
+                {"a%3cb", "a<b"}, {"a%3eb", "a>b"}, {"a%3fb", "a?b"}, {"a%5cb", "a\\b"}, {"a%7cb", "a|b"},
+                {"50%25/in %25", "50%/in %"}, {"x %2525", "x %25"}, {"a%2Fb", "a%2fb"}, {"a%2fc", "a%2fc"}, {"a+b", "a+b"}}) {
+            resource(n[0], JSON);
+            assertThat(live()).as(n[0] + " not in the gateway").isFalse();
+            digests.put("ignition/script-python/" + n[1], "0");
+            assertThat(live()).as(n[0] + " with other contents").isFalse();
+            digests.put("ignition/script-python/" + n[1], digest);
+            assertThat(live()).as(n[0]).isTrue();
+        }
+    }
+
+    /** No difference is known there, and a release must not fail for it. */
+    @Test
+    void whatCannotBeComparedCountsAsLive() throws Exception {
+        resource("not %zz", JSON);
+        resource(".hidden", JSON);
+        assertThat(live()).as("names Ignition does not take").isTrue();
+        resource("latin", new String(JSON).replace("\"v\"}", "\"v\",\"lastModification\":\"f\u00fcr\"}").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        digests.put("ignition/script-python/latin", digests.get("ignition/script-python/a/m"));
+        assertThat(live()).as("not UTF-8").isTrue();
+        digests.remove("ignition/script-python/latin");
+        assertThat(live()).as("not UTF-8, and not in the gateway").isFalse();
+        ProjectManager broken = (ProjectManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {ProjectManager.class},
+                (proxy, m, args) -> {
+                    throw new IllegalStateException("cannot tell");
+                });
+        assertThat(LoadedProject.isOnDisk(broken, "p", project)).isTrue();
+    }
 }

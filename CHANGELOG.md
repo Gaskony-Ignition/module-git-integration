@@ -28,6 +28,9 @@ upstream's; everything below is this fork.
 - A remote changed or removed while a push runs is no longer put back when the push ends.
   It delivers to the remote it began with, never to the new one. The event and the audit row name what was sent and where.
 - Two pushes of one project at the same time no longer make one of them fail: the second waits for the first.
+- A push to a remote with several addresses tries each, as git does. When one fails, the message names it and those
+  that have the commits, and what was sent counts as sent: it can no longer be amended, undone or reset away.
+- Push of the gateway repository before Initialize is refused. It left a `.git` folder that Initialize took for a repository.
 - Projects › Edit on the page: changing a project's Repository URL leaves that one address. Git kept the old one beside it,
   and a push then went to both. It changes the project's own remote when that is not called `origin`.
 - The Designer's Pull on a project of its own repository follows `pull.rebase` as well as

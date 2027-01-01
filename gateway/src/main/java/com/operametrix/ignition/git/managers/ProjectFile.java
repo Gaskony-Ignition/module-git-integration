@@ -47,6 +47,10 @@ public final class ProjectFile {
     /** Stands for a folder of that name (or a submodule), which a checkout makes a folder: Ignition stops at it too. */
     private static final byte[] FOLDER = "a folder".getBytes(StandardCharsets.UTF_8);
 
+    /** What a refusal calls the commit that is checked out. */
+    private static final String HEAD = "the last commit";
+    private static final String FIRST = "the first commit";
+
     private ProjectFile() {
     }
 
@@ -108,14 +112,32 @@ public final class ProjectFile {
         byte[] json = in(r, commit).get(NAME);
         String fault = json == null ? null : fault(json);
         if (fault != null) {
-            throw refusal(name, NAME, where(r, commit), fault);
+            throw refusal(name, NAME, named(r, commit), fault);
         }
     }
 
     private static Refusal refusal(String project, String file, String where, String fault) {
         return new Refusal("Nothing was changed: " + project + "'s project.json in " + where + " cannot be read ("
-                + fault + ").\nIgnition does not start with a project.json it cannot read. Put " + file + " right in "
-                + (where.contains("/") ? "the remote" : where) + " first, then try again.");
+                + fault + ").\nIgnition does not start with a project.json it cannot read. " + advice(file, where));
+    }
+
+    /** What the user can do about it. What is committed or stashed cannot be put right there, only after it. */
+    private static String advice(String file, String where) {
+        if (where.equals(HEAD)) {
+            return "Commit the one that is in the project's folder now instead.";
+        }
+        if (where.startsWith("commit ") || where.equals(FIRST)) {
+            return "A commit cannot be changed: choose another one. To use a branch that ends with this one, commit a"
+                    + " corrected " + file + " to it in the remote, delete the branch here and switch to the remote's.";
+        }
+        if (where.startsWith("Stash ")) {
+            return "A stash cannot be changed: take the other files out of it with git, or drop it.";
+        }
+        if (where.startsWith("the ")) {
+            return "Put " + file + " right in " + where + " first, then try again.";
+        }
+        return where.contains("/") ? "Commit a corrected " + file + " to that branch in the remote, then use that commit."
+                : "Take the other side, or write the merged text yourself.";
     }
 
     /**
@@ -172,7 +194,7 @@ public final class ProjectFile {
                     result = b;
                 }
             }
-            check(r, p, result, theirs == null ? "the first commit" : where(r, theirs));
+            check(r, p, result, theirs == null ? FIRST : where(r, theirs));
         }
         return conflicts;
     }
@@ -257,8 +279,15 @@ public final class ProjectFile {
         return Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS) ? Files.readAllBytes(f) : null;
     }
 
-    /** {@code origin/main} for a remote branch's tip, else the commit. */
+    /** {@link #HEAD}, {@code origin/main} for a remote branch's tip, else the commit. */
     private static String where(Repository r, ObjectId commit) throws IOException {
+        if (commit.equals(r.resolve(Constants.HEAD))) {
+            return HEAD;
+        }
+        return named(r, commit);
+    }
+
+    private static String named(Repository r, ObjectId commit) throws IOException {
         for (Ref ref : r.getRefDatabase().getRefsByPrefix(Constants.R_REMOTES)) {
             if (commit.equals(ref.getObjectId())) {
                 return Repository.shortenRefName(ref.getName());

@@ -450,15 +450,25 @@ public final class ProjectRemote {
         return false;
     }
 
-    /** A failure at one address, saying which ones before it took the push; no password of an address is named. */
-    public static String andSent(String failure, List<String> before) {
-        if (before.isEmpty()) {
-            return failure;
+    /**
+     * What to throw when a push to several addresses failed at some: the first failure, with the addresses it
+     * failed at and those that took it, without any password in them. One address: the failure as it is.
+     */
+    public static RuntimeException failed(RuntimeException first, List<String> failed, List<String> reached) {
+        if (failed.size() + reached.size() < 2) {
+            return first;
         }
-        String reached = String.join(", ", before.stream().map(u -> u.replaceFirst("//[^/@]*@", "//")).toList());
-        int details = failure.indexOf(PullGuard.DETAILS);
-        int end = details < 0 ? failure.length() : details;
-        return failure.substring(0, end) + "\nThe push did reach " + reached + "." + failure.substring(end);
+        String all = first.getMessage() == null ? first.toString() : first.getMessage();
+        int details = all.indexOf(PullGuard.DETAILS);
+        int end = details < 0 ? all.length() : details;
+        String message = all.substring(0, end) + "\nThis is the answer of " + shown(failed.subList(0, 1)) + "."
+                + (failed.size() < 2 ? "" : " It failed at " + shown(failed.subList(1, failed.size())) + " too.")
+                + (reached.isEmpty() ? "" : " The push did reach " + shown(reached) + ".") + all.substring(end);
+        return first instanceof Refusal ? new Refusal(message) : new RuntimeException(message, first);
+    }
+
+    private static String shown(List<String> addresses) {
+        return String.join(", ", addresses.stream().map(u -> u.replaceFirst("//[^/@]*@", "//")).toList());
     }
 
     /** Moves the remote's tracking refs to what a push has just put on its branches. */
@@ -519,46 +529,48 @@ public final class ProjectRemote {
                 }
                 sending = PushInFlight.begin(r, List.of(head));
             }
-            List<TagPush.Plan> plans = new ArrayList<>();
-            for (LsRemoteCommand ls : looks) {
-                TagPush.Plan tags;
-                try {
-                    tags = TagPush.plan(r, head, TagPush.remoteTags(ls.call()));
-                } catch (GitAPIException e) {
-                    throw PullGuard.error(e);
-                }
-                if (!tags.conflicts().isEmpty()) {
-                    throw new Refusal(TagPush.refusal(tags.conflicts(), t.remote()));
-                }
-                plans.add(tags);
-            }
             Set<String> sentTags = new TreeSet<>();
+            List<PushResult> results = new ArrayList<>();
+            List<String> reached = new ArrayList<>();
+            List<String> failed = new ArrayList<>();
+            RuntimeException first = null;
+            // One address after the other, as git does: one that fails does not keep the next from getting it.
             for (int i = 0; i < urls.size(); i++) {
-                TagPush.Plan tags = plans.get(i);
-                List<RefSpec> specs = new ArrayList<>();
-                // The commit, not the branch: one made meanwhile goes with the next push.
-                specs.add(new RefSpec(head.name() + ":" + Constants.R_HEADS + upstream));
-                specs.addAll(TagPush.specs(tags.send()));
                 try {
-                    refuseRejected(pushes.get(i).setRefSpecs(specs).setRefLeaseSpecs(TagPush.leases(tags.send())).call(),
-                            t.remote(), upstream, local);
-                } catch (GitAPIException e) {
-                    throw new RuntimeException(andSent(PullGuard.error(e).getMessage(), urls.subList(0, i)), e);
-                } catch (Refusal e) {
-                    throw new Refusal(andSent(e.getMessage(), urls.subList(0, i)));
+                    TagPush.Plan tags = TagPush.plan(r, head, TagPush.remoteTags(looks.get(i).call()));
+                    if (!tags.conflicts().isEmpty()) {
+                        throw new Refusal(TagPush.refusal(tags.conflicts(), t.remote()));
+                    }
+                    List<RefSpec> specs = new ArrayList<>();
+                    // The commit, not the branch: one made meanwhile goes with the next push.
+                    specs.add(new RefSpec(head.name() + ":" + Constants.R_HEADS + upstream));
+                    specs.addAll(TagPush.specs(tags.send()));
+                    for (PushResult result : pushes.get(i).setRefSpecs(specs)
+                            .setRefLeaseSpecs(TagPush.leases(tags.send())).call()) {
+                        results.add(result);
+                        refuseRejected(result, t.remote(), upstream, local);
+                    }
+                    reached.add(urls.get(i));
+                    sentTags.addAll(tags.send());
+                } catch (GitAPIException | Refusal e) {
+                    failed.add(urls.get(i));
+                    first = first != null ? first : e instanceof Refusal refusal ? refusal : PullGuard.error(e);
                 }
-                sentTags.addAll(tags.send());
             }
             synchronized (GitManager.lockFor(t.repo())) {
                 if (stillAt(r, t.remote(), urls)) {
-                    RefUpdate ru = r.updateRef(Constants.R_REMOTES + t.remote() + "/" + upstream);
-                    ru.setNewObjectId(head);
-                    ru.setForceUpdate(true);
-                    ru.update();
-                    if (local.equals(r.getBranch()) && r.getConfig().getString("branch", local, "merge") == null) {
+                    // Also after a failure: what one address has must not be amended away.
+                    for (PushResult result : results) {
+                        track(r, t.remote(), result);
+                    }
+                    if (!reached.isEmpty() && local.equals(r.getBranch())
+                            && r.getConfig().getString("branch", local, "merge") == null) {
                         ProjectScope.setUpstream(r, t.remote(), upstream);
                     }
                 }
+            }
+            if (first != null) {
+                throw failed(first, failed, reached);
             }
             return new Pushed(local, upstream, head.getName(), List.copyOf(sentTags), t.user(), String.join(", ", urls));
         } finally {
@@ -568,22 +580,20 @@ public final class ProjectRemote {
         }
     }
 
-    private static void refuseRejected(Iterable<PushResult> results, String remote, String upstream, String local) {
-        for (PushResult result : results) {
-            for (RemoteRefUpdate u : result.getRemoteUpdates()) {
-                RemoteRefUpdate.Status st = u.getStatus();
-                if (st == RemoteRefUpdate.Status.OK || st == RemoteRefUpdate.Status.UP_TO_DATE) {
-                    continue;
-                }
-                if (u.getRemoteName().startsWith(Constants.R_TAGS)) {
-                    throw new Refusal(TagPush.refusal(List.of(Repository.shortenRefName(u.getRemoteName())), remote));
-                }
-                if (st == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
-                    throw new Refusal("Push rejected: " + remote + "/" + upstream + " has commits " + local
-                            + " does not. Pull first; it never force-pushes.");
-                }
-                throw new Refusal("Push rejected: " + st + (u.getMessage() == null ? "" : " — " + u.getMessage()));
+    private static void refuseRejected(PushResult result, String remote, String upstream, String local) {
+        for (RemoteRefUpdate u : result.getRemoteUpdates()) {
+            RemoteRefUpdate.Status st = u.getStatus();
+            if (st == RemoteRefUpdate.Status.OK || st == RemoteRefUpdate.Status.UP_TO_DATE) {
+                continue;
             }
+            if (u.getRemoteName().startsWith(Constants.R_TAGS)) {
+                throw new Refusal(TagPush.refusal(List.of(Repository.shortenRefName(u.getRemoteName())), remote));
+            }
+            if (st == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
+                throw new Refusal("Push rejected: " + remote + "/" + upstream + " has commits " + local
+                        + " does not. Pull first; it never force-pushes.");
+            }
+            throw new Refusal("Push rejected: " + st + (u.getMessage() == null ? "" : " — " + u.getMessage()));
         }
     }
 }
