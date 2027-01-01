@@ -274,6 +274,7 @@ class ProjectFileTest {
         refused(() -> PageReset.reset(git, repo, false, bad.name(), PageReset.Mode.HARD, "t"));
         refused(() -> GitManager.restoreTree(work, bad.name()));
         refused(() -> PageCommit.revert(git, repo, good.name(), "t", "t@x"));
+        refused(() -> DataDirRemoteSync.moveToRemote(git, "main", bad, true));
         // Undo of a hard reset puts the branch and the files back where they were: at the bad commit here.
         PageUndo.record(r, "reset", "p", "t", bad, good, null, List.of(), null, null, "hard");
         refused(() -> PageUndo.undo(git, repo, "p", null));
@@ -310,6 +311,22 @@ class ProjectFileTest {
         assertThat(GitManager.mergeInTree(git, good, MergeCommand.FastForwardMode.FF, "m", false, null)
                 .getMergeStatus().isSuccessful()).isTrue();
         assertThat(Files.readString(work.resolve(PJ))).isEqualTo(GOOD);
+    }
+
+    /** A link: refused before the folder's copy is made, and a switch the Designer makes to a remote's branch. */
+    @Test
+    void aLinkAndASwitchToARemoteBranchAreRefused() throws Exception {
+        TestDataDir.install(dir.resolve("data"));
+        Path origin = dir.resolve("origin");
+        try (Git o = Git.cloneRepository().setURI(work.toUri().toString()).setDirectory(origin.toFile()).call()) {
+            o.checkout().setCreateBranch(true).setName("broken").call();
+            commit(o, "broken", Map.of(PJ, BAD));
+            git.remoteAdd().setName("origin").setUri(new org.eclipse.jgit.transport.URIish(origin.toUri().toString())).call();
+            git.fetch().call();
+            refused(() -> ProjectLink.checkoutOver(git, "p", "origin", "broken"));
+            assertThat(dir.resolve("data/var")).doesNotExist();
+            refused(() -> GitManager.checkoutBranch(work, "origin/broken"));
+        }
     }
 
     /** The gateway repository: projects/&lt;name&gt;/project.json is one, deeper or elsewhere is not. */
