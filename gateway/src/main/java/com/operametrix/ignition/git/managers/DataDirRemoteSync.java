@@ -1029,7 +1029,7 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
         if (changedPaths != null && changedPaths.stream().noneMatch(p -> p.startsWith("projects/"))) {
             return;
         }
-        GitProjectManager.load(changedPaths == null ? GitProjectManager.allOnDisk()
+        GitProjectManager.load(changedPaths == null ? GitProjectManager.all()
                 : GitProjectManager.projectsIn(changedPaths), null);
     }
 

@@ -263,6 +263,13 @@ class SeparatePullLockTest {
         });
     }
 
+    @Test
+    void aFailureAtOneAddressSaysWhichOnesHaveThePushWithoutTheirPasswords() {
+        assertThat(ProjectRemote.andSent("no", List.of())).isEqualTo("no");
+        assertThat(ProjectRemote.andSent("no" + PullGuard.DETAILS + "x", List.of("https://u:secret@a.example/x.git")))
+                .isEqualTo("no\nThe push did reach https://a.example/x.git." + PullGuard.DETAILS + "x");
+    }
+
     private static org.eclipse.jgit.revwalk.RevCommit commit(Git git, Path root, String file, String text)
             throws Exception {
         Files.writeString(root.resolve(file), text);

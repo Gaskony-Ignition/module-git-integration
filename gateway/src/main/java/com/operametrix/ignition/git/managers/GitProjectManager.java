@@ -218,21 +218,22 @@ public class GitProjectManager {
      * something else, as after an earlier load that did not finish. What is left goes to {@link ProjectLoad}.
      */
     public static void loadIfStale(String project) {
-        List<String> stale = stale(project != null ? List.of(project) : allOnDisk());
+        List<String> stale = stale(project != null ? List.of(project) : all());
         if (!stale.isEmpty()) {
             load(stale, project);
         }
     }
 
-    /** Every folder of data/projects with a project.json. */
-    static List<String> allOnDisk() {
+    /** Every project on disk (a folder of data/projects with a project.json) and every one the gateway has. */
+    static List<String> all() {
+        Set<String> names = new java.util.TreeSet<>(getContext().getProjectManager().getNames());
         try (Stream<Path> folders = Files.list(GitManager.getDataFolderPath().resolve("projects"))) {
-            return folders.filter(f -> Files.exists(f.resolve("project.json"))).map(f -> f.getFileName().toString())
-                    .sorted().toList();
+            folders.filter(f -> Files.exists(f.resolve("project.json"))).map(f -> f.getFileName().toString())
+                    .forEach(names::add);
         } catch (IOException e) {
             logger.warn("Could not list the projects", e);
-            return List.of();
         }
+        return List.copyOf(names);
     }
 
     private static final long SCAN_WAIT_MS = 30_000;
@@ -340,7 +341,8 @@ public class GitProjectManager {
      */
     public static List<String> reportEdited(org.eclipse.jgit.api.Git git, List<String> changed, String project,
                                             String user) {
-        (project == null ? projectsIn(changed) : List.of(project)).forEach(p -> reportHidden(p, user));
+        (project == null ? projectsIn(changed) : List.of(project)).stream()
+                .filter(p -> Files.isDirectory(getProjectFolderPath(p))).forEach(p -> reportHidden(p, user));
         try {
             Set<String> edited = new java.util.TreeSet<>(IgnitionReformat.realChanges(git.getRepository(),
                     git.status().call()));
@@ -361,10 +363,9 @@ public class GitProjectManager {
         }
     }
 
-    /** The projects that gateway repository paths ({@code projects/<name>/…}) belong to, those still on disk. */
+    /** The projects that gateway repository paths ({@code projects/<name>/…}) belong to. */
     static List<String> projectsIn(List<String> paths) {
         return paths.stream().filter(p -> p.startsWith("projects/") && p.indexOf('/', 9) > 9)
-                .map(p -> p.substring(9, p.indexOf('/', 9))).distinct()
-                .filter(p -> Files.isDirectory(getProjectFolderPath(p))).toList();
+                .map(p -> p.substring(9, p.indexOf('/', 9))).distinct().toList();
     }
 }

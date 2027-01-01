@@ -118,6 +118,7 @@ class LoadedProjectTest {
         }
         assertThat(live()).isTrue();
         Files.delete(project.resolve("project.json"));
-        assertThat(live()).as("no project there").isTrue();
+        assertThat(live()).as("no project there, but the gateway runs one").isFalse();
+        assertThat(LoadedProject.isOnDisk(gateway(), "other", project)).as("no project there nor in the gateway").isTrue();
     }
 }

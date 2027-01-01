@@ -450,9 +450,15 @@ public final class ProjectRemote {
         return false;
     }
 
-    /** A failure at one address, saying which ones before it took the push. */
+    /** A failure at one address, saying which ones before it took the push; no password of an address is named. */
     public static String andSent(String failure, List<String> before) {
-        return before.isEmpty() ? failure : failure + "\nThe push did reach " + String.join(", ", before) + ".";
+        if (before.isEmpty()) {
+            return failure;
+        }
+        String reached = String.join(", ", before.stream().map(u -> u.replaceFirst("//[^/@]*@", "//")).toList());
+        int details = failure.indexOf(PullGuard.DETAILS);
+        int end = details < 0 ? failure.length() : details;
+        return failure.substring(0, end) + "\nThe push did reach " + reached + "." + failure.substring(end);
     }
 
     /** Moves the remote's tracking refs to what a push has just put on its branches. */

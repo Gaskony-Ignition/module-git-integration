@@ -2265,6 +2265,15 @@ async function meanwhileSeparate() {
       cgit(W, 'config --unset-all remote.origin.pushurl');
       await api('POST', '/project-push', { project: A2 });
     }
+    // The second address can be read but takes no push: what the first one has is said.
+    srv(`git -C ${D}/dev/${B2}.git config http.receivepack false`);
+    cgit(W, `config --add remote.origin.url ${url(B2)}`);
+    for (const [who, push] of [['page', async () => (await api('POST', '/project-push', { project: A2 })).json.error], ['Designer', async () => (await designerRpc(A2, [['push', A2, 'admin', 'origin', false, false, false]]))[0].error]]) {
+      const h = commit(`partly-${who}`);
+      const said = await push();
+      if (at(A2) !== h || at(B2) === h || !(said || '').split('\n\nDetails')[0].includes(`The push did reach ${url(A2)}.`)) bad.push(`${who}, second address refuses: ${String(said).slice(0, 260)} a=${at(A2) === h}`);
+    }
+    cgit(W, `config --replace-all remote.origin.url ${url(A2)}`);
     cgit(W, `config --add remote.origin.url ${url(B2)}`);
     cgit(W, `config remote.origin.pushurl ${url(C2)}`);
     const set = await api('POST', '/project-remote', { project: A2, url: url(B2) });
@@ -2367,6 +2376,41 @@ async function unreadableProjectFileCombined() {
     const inNow = fileIn(`projects/Example_A/up-${T}.txt`).trim() === T;
     return pass(ok(pushed) && Object.values(got).every((r) => r.status >= 400 && REFUSED('Example_B').test(r.json.error)) && REFUSED('Example_B').test(des.error || '') && same && ok(then) && inNow,
       `push ${pushed.status}; unchanged=${same}; ${Object.entries(got).map(([k, r]) => `${k} ${r.status} ${r.text.slice(0, 200)}`).join('; ')}; Designer ${JSON.stringify(des).slice(0, 200)}; then ${then.status} ${then.text.slice(0, 160)} in=${inNow}`);
+  });
+}
+// A project a Pull removes: the gateway runs it until its scan has ended.
+async function removedProjectCombined() {
+  await check('A project that a Pull of the gateway repository removes (Combined) is not said to be live while the gateway still runs it: with the scan held up the Pull, and the same Pull again, say so; once it ends the project is gone and a Pull says plain success', async () => {
+    const T = Date.now().toString(36).slice(-6);
+    const [G1, G2] = [`gone_${T}`, `bare_${T}`];
+    const quiet = () => until(async () => (await api('GET', '/remote')).json.holdMs === 0 && cgit('.', 'status --porcelain') === '', 90000, 1000);
+    await quiet();
+    const pushed = await api('POST', '/push', {});
+    const put = (p) => Object.entries({ 'project.json': PJ(p), ...resource('m', 'x = 0') }).map(([f, t]) => `mkdir -p "$(dirname projects/${p}/${f})" && echo ${b64(t)} | base64 -d > projects/${p}/${f}`).join(' && ');
+    remoteCommit('dev', 'gateway', `${put(G1)} && ${put(G2)} && git add -A && git commit -qm "two projects ${T}"`);
+    const came = await api('POST', '/config-pull', {});
+    const had = [await inGateway(G1, 'm'), await inGateway(G2, 'm')];
+    const stuck = `${DATA}/projects/mw_stuck_${T}`;
+    asGw(`mkdir -p ${DATA}/.git/info; echo /projects/mw_stuck_${T}/ >> ${DATA}/.git/info/exclude`);
+    let held, again, before;
+    try {
+      asGw(`mkdir -p ${stuck}/${RDIR}/p && mkfifo ${stuck}/${RDIR}/p/code.py`);
+      writeIn(`projects/mw_stuck_${T}/${RDIR}/p/resource.json`, RES_JSON);
+      writeIn(`projects/mw_stuck_${T}/project.json`, PJ('stuck'));
+      // One goes whole, the other loses only its project.json.
+      remoteCommit('dev', 'gateway', `git rm -rq projects/${G1} projects/${G2}/project.json && git commit -qm "one gone ${T}"`);
+      held = await api('POST', '/config-pull', {});
+      again = await api('POST', '/config-pull', {});
+      before = await inGateway(G1, 'm');
+    } finally {
+      asGw(`mv ${stuck} /tmp/mw_stuck_${T}; for i in 1 2 3; do timeout 2 sh -c 'echo x > /tmp/mw_stuck_${T}/${RDIR}/p/code.py' || true; done; rm -rf /tmp/mw_stuck_${T}`);
+    }
+    const READING = /files are in place, but the gateway is still reading its projects/;
+    let now;
+    const gone = await until(async () => { now = [await inGateway(G1, 'm'), await inGateway(G2, 'm')]; return now.every((x) => x !== 'x = 0\n'); }, 30000, 1000);
+    const after = await api('POST', '/config-pull', {});
+    return pass(ok(pushed) && ok(came) && came.json.live === undefined && had.join() === 'x = 0\n,x = 0\n' && [held, again].every((r) => ok(r) && r.json.live === false && READING.test(r.json.note)) && before === 'x = 0\n' && gone && ok(after) && after.json.live === undefined,
+      `first ${came.status} ${came.text.slice(0, 160)} had ${JSON.stringify(had)}; held ${held.status} ${held.text.slice(0, 240)}; again ${again.status} ${again.text.slice(0, 240)}; then ${JSON.stringify(before)}; after ${JSON.stringify(now)}, ${after.status} ${after.text.slice(0, 240)}`);
   });
 }
 async function meanwhileCombined() {
@@ -2865,6 +2909,7 @@ async function comb() {
   await editsDuringPull(true);
   await meanwhileCombined();
   await unreadableProjectFileCombined();
+  await removedProjectCombined();
   await check('Update from remote waiting on a slow remote holds up no commit (Combined): the page\'s and the Designer\'s are made while it waits, and it then refuses rather than discard them', async () => {
     const T = Date.now().toString(36);
     await until(async () => cgit('.', 'status --porcelain') === '', 60000, 1000);

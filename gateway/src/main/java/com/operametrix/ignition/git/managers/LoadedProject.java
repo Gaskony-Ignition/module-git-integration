@@ -35,11 +35,11 @@ final class LoadedProject {
     private LoadedProject() {
     }
 
-    /** True also for a folder that is gone or has no project.json: there is nothing in it to run. */
+    /** A folder that is gone, or has no project.json, is no project: then the gateway must not have one either. */
     static boolean isOnDisk(ProjectManager projects, String name, Path folder) {
         Path json = folder.resolve("project.json");
         if (!Files.exists(json)) {
-            return true;
+            return !projects.getManifests().containsKey(name);
         }
         try {
             ResourceCollectionManifest want = new ProjectEncoder().resourceCollectionManifestFromJson(Files.readString(json));
