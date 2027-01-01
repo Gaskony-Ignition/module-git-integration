@@ -2059,7 +2059,7 @@ async function unreadableProjectFile() {
     cgit(W, 'config --unset pull.rebase');
     // A project that is not linked yet keeps its folder without a repository; one added is not made.
     const LN = `nm_link_${T}`;
-    named.push(LN);
+    named.push(LN, `nm_add_${T}`);
     asGw(`mkdir -p ${DATA}/projects/${LN}`);
     writeIn(`projects/${LN}/project.json`, PJ(LN));
     await until(async () => { await plat('POST', '/scan/projects'); return (await titleOf(LN)) === LN; }, 30000, 1000);
