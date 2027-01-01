@@ -301,6 +301,17 @@ class ProjectFileTest {
         refused(() -> PageStash.save(git, repo, false, "x", "t", "t@x"));
     }
 
+    /** The open merge brought the good file in; going back would put the unreadable one on disk again. */
+    @Test
+    void abortDoesNotPutAnUnreadableCommittedFileBack() throws Exception {
+        commit(git, "bad", Map.of(PJ, BAD));
+        RevCommit theirs = side("theirs", Map.of(PJ, GOOD, X, "{\"x\":\"theirs\"}\n"));
+        commit(git, "ours", Map.of(X, "{\"x\":\"ours\"}\n"));
+        GitManager.mergeInTree(git, theirs, MergeCommand.FastForwardMode.FF, "m", true, null);
+        assertThat(Files.readString(work.resolve(PJ))).isEqualTo(GOOD);
+        refused(() -> PageMerge.abort(git, "t"));
+    }
+
     @Test
     void aProjectWhoseOwnFileIsUnreadableTakesTheGoodVersionAndEverythingElse() throws Exception {
         commit(git, "bad", Map.of(PJ, BAD));
