@@ -5,6 +5,7 @@ import com.inductiveautomation.ignition.common.model.ApplicationScope;
 import com.inductiveautomation.ignition.common.resourcecollection.Resource;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourceCollectionManifest;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
+import com.inductiveautomation.ignition.common.util.ResourceUtil;
 import com.inductiveautomation.ignition.gateway.project.ProjectManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -135,10 +136,12 @@ class LoadedProjectTest {
     void aNameIgnitionStoresEncodedIsMatched() throws Exception {
         String digest = digests.get("ignition/script-python/a/m");
         for (String[] n : new String[][] {{"Load %25", "Load %"}, {"a%22b", "a\"b"}, {"a%2ab", "a*b"}, {"a%3ab", "a:b"},
-                {"a%3cb", "a<b"}, {"a%3eb", "a>b"}, {"a%3fb", "a?b"}, {"a%5cb", "a\\b"}, {"a%7cb", "a|b"},
+                {"a%3cb", "a<b"}, {"a%3eb", "a>b"}, {"a%3fb", "a?b"}, {"a%7cb", "a|b"},
                 {"50%25/in %25", "50%/in %"}, {"x %2525", "x %25"}, {"a%2Fb", "a%2fb"}, {"a%2fc", "a%2fc"}, {"a+b", "a+b"}}) {
             resource(n[0], JSON);
-            assertThat(live()).as(n[0] + " not in the gateway").isFalse();
+            // One Ignition would not take as a new name may never come in: no known difference.
+            assertThat(live()).as(n[0] + " not in the gateway")
+                    .isEqualTo(java.util.stream.Stream.of(n[1].split("/")).anyMatch(x -> !ResourceUtil.isLegalName(x) || x.contains("%2f")));
             digests.put("ignition/script-python/" + n[1], "0");
             assertThat(live()).as(n[0] + " with other contents").isFalse();
             digests.put("ignition/script-python/" + n[1], digest);
@@ -151,6 +154,8 @@ class LoadedProjectTest {
     void whatCannotBeComparedCountsAsLive() throws Exception {
         resource("not %zz", JSON);
         resource(".hidden", JSON);
+        // A backslash is a separator to Ignition's own path, whichever way it is written.
+        resource("a%5cb", JSON);
         assertThat(live()).as("names Ignition does not take").isTrue();
         resource("latin", new String(JSON).replace("\"v\"}", "\"v\",\"lastModification\":\"f\u00fcr\"}").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
         digests.put("ignition/script-python/latin", digests.get("ignition/script-python/a/m"));
