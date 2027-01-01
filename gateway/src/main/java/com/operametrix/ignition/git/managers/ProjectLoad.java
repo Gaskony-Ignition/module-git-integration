@@ -38,6 +38,15 @@ public final class ProjectLoad {
                 + " cannot be read, and does not start with it either. Put that file right first.";
     }
 
+    /** Nothing loads either while a folder has a name Ignition cannot decode ({@link FolderNames}). */
+    static String named(java.util.List<String> stale, String project, String folder) {
+        String stored = FolderNames.stored(folder);
+        return "The files are in place, but the gateway still runs the version before of " + String.join(", ", stale)
+                + ": Ignition loads no project while " + project + " has the folder " + folder + ", whose name it cannot"
+                + " read, and does not start with it either. Rename it to " + FolderNames.last(stored)
+                + " in data/projects/" + project + ", or install a release of " + project + ", which replaces it.";
+    }
+
     /** {@code text} null: everything is live. */
     static void note(String text) {
         NOTE.set(text == null ? "" : text);

@@ -461,7 +461,9 @@ public final class ProjectRemote {
         String all = first.getMessage() == null ? first.toString() : first.getMessage();
         int details = all.indexOf(PullGuard.DETAILS);
         int end = details < 0 ? all.length() : details;
-        String message = all.substring(0, end) + "\nThis is the answer of " + shown(failed.subList(0, 1)) + "."
+        // A tag's refusal says so of its own address; another one has the push.
+        String said = reached.isEmpty() ? all.substring(0, end) : all.substring(0, end).replace(TagPush.NOTHING, "");
+        String message = said + "\nThis is the answer of " + shown(failed.subList(0, 1)) + "."
                 + (failed.size() < 2 ? "" : " It failed at " + shown(failed.subList(1, failed.size())) + " too.")
                 + (reached.isEmpty() ? "" : " The push did reach " + shown(reached) + ".") + all.substring(end);
         return first instanceof Refusal ? new Refusal(message) : new RuntimeException(message, first);

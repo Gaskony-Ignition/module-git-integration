@@ -13,7 +13,7 @@ upstream's; everything below is this fork.
 - A Pull, a release or any other operation that changes a project no longer says plain success when the running gateway does
   not have the change. The module now compares the loaded project with its folder. What keeps it back is
   named, on the page, in the Designer and in Logs: a project scan that is still running or failed, or another project's unreadable
-  project.json, with which Ignition loads no project at all. A Pull with nothing new loads what is still missing.
+  project.json or folder name, with which Ignition loads no project at all. A Pull with nothing new loads what is still missing.
 - A runner release or repo update whose project is not live fails its workflow step (500) instead of
   looking deployed, and so does the same call sent again until it is. Both answers have a new field, `live`, that a
   workflow can test (docs/AUTOMATION.md).
@@ -21,6 +21,10 @@ upstream's; everything below is this fork.
   again. A Pull, a sync, a branch switch, a restore, a reset, a revert, a cherry-pick, a stash, a link, a release or
   any other operation that would bring one is refused before it changes anything, and says which project and why. The
   good version always comes in. Before, a Pull took it and showed a parser error.
+- The same goes for a folder whose name Ignition cannot read, such as `Load %`. Ignition stores that resource as
+  `Load %25`, but its own project export has `Load %`; with that folder in one project it loads none, and does not start
+  again. A release now gives such folders the name Ignition stores, so an export works as it is. Everything that comes in
+  from git is refused, with the project, the folder and the right name.
 - A project.json that both sides of a merge changed on the same lines stays in conflict as before, but with this
   gateway's version on disk, not one full of conflict markers, which stopped a restart too.
 - After a Pull, a link or a release, Logs names folders that hold a `resource.json` of their own: Ignition
@@ -29,7 +33,9 @@ upstream's; everything below is this fork.
   It delivers to the remote it began with, never to the new one. The event and the audit row name what was sent and where.
 - Two pushes of one project at the same time no longer make one of them fail: the second waits for the first.
 - A push to a remote with several addresses tries each, as git does. When one fails, the message names it and those
-  that have the commits, and what was sent counts as sent: it can no longer be amended, undone or reset away.
+  that have the commits, and what was sent counts as sent: it cannot be amended, undone or reset away, as long as no later
+  Fetch finds the first address without it (Fetch reads the first one only). The Designer's first push of a new branch
+  still stops at the first address that fails.
 - Push of the gateway repository before Initialize is refused. It left a `.git` folder that Initialize took for a repository.
 - Projects › Edit on the page: changing a project's Repository URL leaves that one address. Git kept the old one beside it,
   and a push then went to both. It changes the project's own remote when that is not called `origin`.

@@ -11,6 +11,9 @@ these it is:
 - **Could not read its projects.** The scan failed; the gateway log says why.
 - **Ignition loads no project while the project.json of another one cannot be read.** One such file, in any
   project, holds up all of them. Put the one that is named right; the next Pull, release or repo update loads the rest.
+- **Ignition loads no project while one has a folder whose name it cannot read**, such as `Load %`. Ignition stores that
+  resource as `Load %25`. **Rename the folder as the message says before the gateway is restarted: Ignition does not
+  start with it.** A release of the named project, or a Pull that has the right name, puts it right too.
 - **project.json cannot be read.** The file was on disk already: the module brings none in (next section).
   Ignition keeps the whole project as it was. **Put the file right before the gateway is restarted: Ignition
   does not start with a project.json it cannot read.** Pull the good version, or correct the file in
@@ -29,6 +32,11 @@ or an object where a text or a yes/no belongs, or a folder of that name. A missi
 whole Pull, as the gateway has one repository. A commit that has the bad file stays as it is: for a switch, a
 reset, a revert or a cherry-pick choose another one. A branch here that ends with one: correct it in the remote,
 delete the branch here and switch to the remote's.
+
+**"has a name Ignition cannot read" (4.12.1).** Refused in the same way: a folder with a `%` that is not
+an encoding, such as `Load %`. It comes from a project export that was unzipped and committed. Rename it in the
+remote to the name in the message (`Load %25`) and commit. In a release zip the gateway does this itself. A script
+whose name is only dots or slashes is refused too, as the gateway hangs at its next start: give it another name.
 
 **In conflict.** When both sides changed the same lines of a project.json, the file on disk stays this gateway's until
 you resolve it, so the merged text starts from it, without conflict markers.

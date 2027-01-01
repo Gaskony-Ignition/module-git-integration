@@ -24,6 +24,9 @@ import java.util.Map;
  */
 public final class TagPush {
 
+    /** In a refusal: untrue for a push that reached another address. */
+    static final String NOTHING = " Nothing was pushed.";
+
     private TagPush() {
     }
 
@@ -71,8 +74,8 @@ public final class TagPush {
     public static String refusal(List<String> conflicts, String remote) {
         boolean one = conflicts.size() == 1;
         return "Push rejected: " + (one ? "tag " : "tags ") + String.join(", ", conflicts) + (one ? " is" : " are")
-                + " already on " + remote + " at another commit, and a tag there is never overwritten. Nothing was"
-                + " pushed. Delete or rename " + (one ? "it" : "them") + " here (History › Tags), then push again.";
+                + " already on " + remote + " at another commit, and a tag there is never overwritten."
+                + NOTHING + " Delete or rename " + (one ? "it" : "them") + " here (History › Tags), then push again.";
     }
 
     public static List<RefSpec> specs(List<String> tags) {

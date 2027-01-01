@@ -45,7 +45,7 @@ public final class DesignerPush {
                         + " contains commits that the local branch does not have. "
                         + "This typically happens after amending a commit that was already pushed.");
                 case REJECTED_REMOTE_CHANGED -> throw new Refusal("Force push refused: " + update.getRemoteName()
-                        + " has commits pushed since this repository last fetched. Fetch, look at them, then push again.");
+                        + " is not at the commit this repository last saw there. Fetch, look at what it has, then push again.");
                 case REJECTED_NODELETE, REJECTED_OTHER_REASON -> throw new Refusal("Push rejected: " + update.getMessage());
                 default -> {
                 }

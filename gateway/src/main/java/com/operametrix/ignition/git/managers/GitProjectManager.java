@@ -170,11 +170,16 @@ public class GitProjectManager {
         ProjectManager projectManager = getContext().getProjectManager();
         List<String> known = projectManager.getNames();
         String note = scanProjects(projectManager, SCAN_WAIT_MS);
-        List<String> stale = stale(written);
+        List<String> stale = stale(written, false);
         if (!stale.isEmpty() && note == null) {
             // A file saved as the scan passed it: the next one has it.
             note = scanProjects(projectManager, SCAN_WAIT_MS);
-            stale = stale(stale);
+            stale = stale(stale, false);
+        }
+        if (stale.isEmpty()) {
+            // Missing under a name Ignition may not take: it is only not in yet when the scan took nothing in.
+            List<String> unsure = stale(written, true);
+            stale = !unsure.isEmpty() && (note != null || !holdUps().isEmpty()) ? unsure : stale;
         }
         note = stale.isEmpty() ? null : notLive(stale, known, note);
         ProjectLoad.note(note);
@@ -185,28 +190,47 @@ public class GitProjectManager {
     }
 
     /** Those of {@code projects} whose folder holds something else than the gateway runs. */
-    private static List<String> stale(List<String> projects) {
+    private static List<String> stale(List<String> projects, boolean strict) {
         return projects.stream().filter(p -> !LoadedProject.isOnDisk(getContext().getProjectManager(), p,
-                getProjectFolderPath(p))).toList();
+                getProjectFolderPath(p), strict)).toList();
+    }
+
+    /**
+     * What on disk keeps Ignition from loading any project, by project: the fault of its project.json, or a
+     * {@code /} and the folder whose name Ignition cannot decode.
+     */
+    private static java.util.Map<String, String> holdUps() {
+        java.util.Map<String, String> out = new java.util.TreeMap<>();
+        try (Stream<Path> folders = Files.list(GitManager.getDataFolderPath().resolve("projects"))) {
+            for (Path project : folders.filter(f -> Files.exists(f.resolve("project.json"))
+                    && !FolderNames.passedOver(f.getFileName().toString(), 1, false)).toList()) {
+                Path json = project.resolve("project.json");
+                String fault = Files.isRegularFile(json) ? ProjectFile.fault(Files.readAllBytes(json)) : "it is a folder";
+                List<String> names = fault != null ? List.of() : FolderNames.in(project).stream()
+                        .filter(f -> FolderNames.undecodable(FolderNames.last(f))).toList();
+                if (fault != null || !names.isEmpty()) {
+                    out.put(project.getFileName().toString(), fault != null ? fault : "/" + names.get(0));
+                }
+            }
+        } catch (IOException e) {
+            logger.warn("Could not look for what keeps the projects from loading", e);
+        }
+        return out;
     }
 
     /** Why {@code stale} are not live, for a person: {@code scan} is what the scan itself left to say, or null. */
     private static String notLive(List<String> stale, List<String> known, String scan) {
         List<String> said = new ArrayList<>();
         List<String> broken = new ArrayList<>();
-        try (Stream<Path> folders = Files.list(getProjectFolderPath(stale.get(0)).getParent())) {
-            for (Path json : folders.map(f -> f.resolve("project.json")).filter(Files::exists).sorted().toList()) {
-                String name = json.getParent().getFileName().toString();
-                String fault = Files.isRegularFile(json) ? ProjectFile.fault(Files.readAllBytes(json)) : "it is a folder";
-                if (fault != null && stale.contains(name)) {
-                    said.add(ProjectLoad.unreadable(name, fault, known.contains(name)));
-                } else if (fault != null) {
-                    broken.add(name);
-                }
+        holdUps().forEach((name, fault) -> {
+            if (fault.startsWith("/")) {
+                said.add(ProjectLoad.named(stale, name, fault.substring(1)));
+            } else if (stale.contains(name)) {
+                said.add(ProjectLoad.unreadable(name, fault, known.contains(name)));
+            } else {
+                broken.add(name);
             }
-        } catch (IOException e) {
-            logger.warn("Could not look for a project.json that keeps the projects from loading", e);
-        }
+        });
         if (said.isEmpty()) {
             said.add(!broken.isEmpty() ? ProjectLoad.held(stale, broken) : scan != null ? scan : ProjectLoad.READING);
         }
@@ -218,7 +242,7 @@ public class GitProjectManager {
      * something else, as after an earlier load that did not finish. What is left goes to {@link ProjectLoad}.
      */
     public static void loadIfStale(String project) {
-        List<String> stale = stale(project != null ? List.of(project) : all());
+        List<String> stale = stale(project != null ? List.of(project) : all(), true);
         if (!stale.isEmpty()) {
             load(stale, project);
         }

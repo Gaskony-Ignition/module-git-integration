@@ -49,8 +49,13 @@ final class LoadedProject {
 
     /** A folder that is gone, or has no project.json, is no project: then the gateway must not have one either. */
     static boolean isOnDisk(ProjectManager projects, String name, Path folder) {
+        return isOnDisk(projects, name, folder, false);
+    }
+
+    /** {@code strict}: a resource the gateway does not have counts also when Ignition may not take its name. */
+    static boolean isOnDisk(ProjectManager projects, String name, Path folder, boolean strict) {
         try {
-            String differs = difference(projects, name, folder);
+            String differs = difference(projects, name, folder, strict);
             if (differs != null) {
                 logger.debug("{}: {}", name, differs);
             }
@@ -61,7 +66,8 @@ final class LoadedProject {
         }
     }
 
-    private static String difference(ProjectManager projects, String name, Path folder) throws IOException {
+    private static String difference(ProjectManager projects, String name, Path folder, boolean strict)
+            throws IOException {
         Path json = folder.resolve("project.json");
         ResourceCollectionManifest has = projects.getManifests().get(name);
         if (!Files.exists(json)) {
@@ -87,7 +93,7 @@ final class LoadedProject {
                 }
                 Optional<Resource> loaded = names.stream().map(n -> projects.getResource(name, path(n)))
                         .flatMap(Optional::stream).filter(r -> name.equals(r.getDefiningCollectionName())).findFirst();
-                if (loaded.isPresent() ? !same(loaded.get(), manifest, dir) : legal(rel)) {
+                if (loaded.isPresent() ? !same(loaded.get(), manifest, dir) : strict || legal(rel)) {
                     return "the gateway does not have " + rel + " as it is on disk";
                 }
                 if (loaded.isEmpty()) {

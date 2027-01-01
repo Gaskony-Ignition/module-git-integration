@@ -2,6 +2,7 @@ package com.operametrix.ignition.git.automation;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.gateway.dataroutes.RequestContext;
+import com.operametrix.ignition.git.managers.FolderNames;
 import com.operametrix.ignition.git.managers.GitManager;
 import com.operametrix.ignition.git.managers.GitProjectManager;
 import com.operametrix.ignition.git.managers.ProjectBackup;
@@ -141,6 +142,8 @@ public final class ReleaseReceiver {
             }
             try {
                 ProjectFile.checkFolder(staged, project, "the release zip");
+                // Ignition's own export has "Load %" for the folder it stores as "Load %25", and cannot read that.
+                FolderNames.store(staged);
             } catch (Refusal e) {
                 throw new Refused(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
             }

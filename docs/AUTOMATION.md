@@ -59,7 +59,9 @@ would put repository-supplied shell beside the project store.
 - **Release.** The workflow uploads a project export zip to `ReleaseReceiver`
   (`POST /runner-release`). The gateway replaces the whole project — a file
   dropped from the release disappears — keeping `.git` and
-  `ignition/global-props/data.bin` (see Project properties below). Staged under `var/git-release`, moved in and
+  `ignition/global-props/data.bin` (see Project properties below). Ignition's own export has a
+  resource `Load %` in a folder of that name, which its scan cannot read: the release stores it as
+  Ignition does, `Load %25`. A zip with both is refused (400). Staged under `var/git-release`, moved in and
   scanned: no restart, no repository needed on the gateway. Uncommitted changes in the project are
   overwritten. Before anything is replaced, every time, the whole project folder (its `.git`,
   gitignored files and uncommitted edits included) is moved to
@@ -78,7 +80,7 @@ would put repository-supplied shell beside the project store.
   for it.
 - **Is it live? (4.12.1)** Both runner routes answer `live`: `true` once the running gateway has what
   was delivered: the module compares the loaded project with its folder. Otherwise, as when the project scan
-  takes longer than the gateway waits (30 s, twice) or another project's project.json cannot be read, the files
+  takes longer than the gateway waits (30 s, twice) or another project's project.json or folder name cannot be read, the files
   are in place but the gateway runs the version before: the answer is a 500 with
   `"ok": false`, `"live": false` and the reason in `error`, and Logs has a warning. A release also
   says `"installed": true`, so a workflow can tell "installed, not live yet" from "not installed". The same

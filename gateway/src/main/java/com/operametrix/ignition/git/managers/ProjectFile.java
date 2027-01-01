@@ -38,7 +38,8 @@ import java.util.TreeSet;
  * start again. Every operation that writes a project's files asks here first, before it changes a file, the
  * index or a branch, and is refused ({@link Refusal}) when what it would write is one. A file that is
  * already on disk is never a reason to refuse, so a project whose own is unreadable can still take the
- * good version. What Ignition can read is asked of Ignition's own reader.
+ * good version. What Ignition can read is asked of Ignition's own reader. A folder whose name does the same
+ * ({@link FolderNames}) is refused with it.
  */
 public final class ProjectFile {
 
@@ -85,6 +86,34 @@ public final class ProjectFile {
         for (Map.Entry<String, byte[]> f : files.entrySet()) {
             check(r, f.getKey(), f.getValue(), where);
         }
+        Set<String> folders = folders(r, commit).keySet();
+        if (paths != null) {
+            folders.removeIf(f -> paths.stream().noneMatch(p -> p.startsWith(f + "/")));
+        }
+        checkFolders(r, folders, where);
+    }
+
+    /** Before {@code folders} (repo-relative, {@link #folders}) come in; one on disk already is no reason. */
+    private static void checkFolders(Repository r, Collection<String> folders, String where) throws IOException {
+        for (String f : folders) {
+            String[] own = ownPath(r, f);
+            if (!FolderNames.in(r.getWorkTree().toPath().resolve(f.substring(0, f.length() - own[1].length()))).contains(own[1])) {
+                throw refusal(own[0], own[1], where);
+            }
+        }
+    }
+
+    private static Refusal refusal(String project, String folder, String where) {
+        if (!FolderNames.undecodable(FolderNames.last(folder))) {
+            return new Refusal("Nothing was changed: " + project + "'s script folder " + folder + " in " + where
+                    + " has a name of only dots or slashes.\nIgnition does not start with it. "
+                    + advice("give that folder another name on", "the folder as it is now", where));
+        }
+        String stored = FolderNames.stored(folder);
+        return new Refusal("Nothing was changed: " + project + "'s folder " + folder + " in " + where + " has a name"
+                + " Ignition cannot read.\nIgnition loads no project while one is there, and does not start with it. "
+                + advice("rename that folder to " + FolderNames.last(stored)
+                        + " (Ignition's own way to store it) on", "the folder as it is now", where));
     }
 
     /** Before {@code json} is written to {@code path} (repo-relative); any other file passes. */
@@ -114,29 +143,33 @@ public final class ProjectFile {
         if (fault != null) {
             throw refusal(name, NAME, named(r, commit), fault);
         }
+        for (String folder : folders(r, commit).keySet()) {
+            throw refusal(name, folder, named(r, commit));
+        }
     }
 
     private static Refusal refusal(String project, String file, String where, String fault) {
         return new Refusal("Nothing was changed: " + project + "'s project.json in " + where + " cannot be read ("
-                + fault + ").\nIgnition does not start with a project.json it cannot read. " + advice(file, where));
+                + fault + ").\nIgnition does not start with a project.json it cannot read. "
+                + (where.startsWith("the ") && !where.equals(HEAD) && !where.equals(FIRST)
+                        ? "Put " + file + " right in " + where + " first, then try again."
+                        : advice("commit a corrected " + file + " to", "the one that is in the project's folder now", where)));
     }
 
     /** What the user can do about it. What is committed or stashed cannot be put right there, only after it. */
-    private static String advice(String file, String where) {
+    private static String advice(String fix, String now, String where) {
         if (where.equals(HEAD)) {
-            return "Commit the one that is in the project's folder now instead.";
+            return "Commit " + now + " instead.";
         }
         if (where.startsWith("commit ") || where.equals(FIRST)) {
-            return "A commit cannot be changed: choose another one. To use a branch that ends with this one, commit a"
-                    + " corrected " + file + " to it in the remote, delete the branch here and switch to the remote's.";
+            return "A commit cannot be changed: choose another one. To use a branch that ends with this one, "
+                    + fix + " it in the remote, delete the branch here and switch to the remote's.";
         }
         if (where.startsWith("Stash ")) {
             return "A stash cannot be changed: take the other files out of it with git, or drop it.";
         }
-        if (where.startsWith("the ")) {
-            return "Put " + file + " right in " + where + " first, then try again.";
-        }
-        return where.contains("/") ? "Commit a corrected " + file + " to that branch in the remote, then use that commit."
+        return where.contains("/") ? Character.toUpperCase(fix.charAt(0)) + fix.substring(1)
+                + " that branch in the remote, then use that commit."
                 : "Take the other side, or write the merged text yourself.";
     }
 
@@ -196,6 +229,13 @@ public final class ProjectFile {
             }
             check(r, p, result, theirs == null ? FIRST : where(r, theirs));
         }
+        // A merge takes a folder from theirs only where they changed it.
+        Map<String, ObjectId> names = folders(r, theirs);
+        if (!names.isEmpty()) {
+            Map<String, ObjectId> was = base != null ? folders(r, base) : mergeBaseFolders(r, ours, theirs);
+            names.entrySet().removeIf(f -> f.getValue().equals(was.get(f.getKey())));
+            checkFolders(r, names.keySet(), where(r, theirs));
+        }
         return conflicts;
     }
 
@@ -213,20 +253,75 @@ public final class ProjectFile {
 
     /** The project files of the merge base; of several, of the one git merges them into. */
     private static Map<String, byte[]> mergeBase(Repository r, ObjectId ours, ObjectId theirs) throws IOException {
+        return mergeBase(r, ours, theirs, (reader, tree) -> in(r, reader, tree), Map.of());
+    }
+
+    private static Map<String, ObjectId> mergeBaseFolders(Repository r, ObjectId ours, ObjectId theirs) throws IOException {
+        return mergeBase(r, ours, theirs, (reader, tree) -> folders(r, reader, tree), Map.of());
+    }
+
+    private interface Look<T> {
+        T at(org.eclipse.jgit.lib.ObjectReader reader, ObjectId tree) throws IOException;
+    }
+
+    private static <T> T mergeBase(Repository r, ObjectId ours, ObjectId theirs, Look<T> look, T none) throws IOException {
         if (ours == null || theirs == null) {
-            return Map.of();
+            return none;
         }
         class Base extends RecursiveMerger {
             Base() {
                 super(r, true);
             }
 
-            Map<String, byte[]> files() throws IOException {
+            T look() throws IOException {
                 RevCommit b = getBaseCommit(walk.parseCommit(ours), walk.parseCommit(theirs));
-                return b == null ? Map.of() : in(r, reader, b.getTree());
+                return b == null ? none : look.at(reader, b.getTree());
             }
         }
-        return new Base().files();
+        return new Base().look();
+    }
+
+    /** The folders of a commit or tree whose name stops Ignition ({@link FolderNames}), by repo-relative path; none for null. */
+    private static Map<String, ObjectId> folders(Repository r, ObjectId commit) throws IOException {
+        if (commit == null) {
+            return new TreeMap<>();
+        }
+        try (RevWalk w = new RevWalk(r)) {
+            return folders(r, w.getObjectReader(), w.parseTree(commit));
+        }
+    }
+
+    private static Map<String, ObjectId> folders(Repository r, org.eclipse.jgit.lib.ObjectReader reader, ObjectId tree)
+            throws IOException {
+        Map<String, ObjectId> out = new TreeMap<>();
+        int above = own(r) ? 0 : 2;
+        try (TreeWalk tw = new TreeWalk(reader)) {
+            tw.addTree(tree);
+            while (tw.next()) {
+                int mode = tw.getFileMode(0).getObjectType();
+                if (mode == Constants.OBJ_BLOB) {
+                    continue;
+                }
+                // A submodule is checked out as a folder too.
+                int depth = tw.getDepth() + 1 - above;
+                String name = tw.getNameString();
+                if (depth < 1) {
+                    if (tw.isSubtree() && (depth == 0 || name.equals("projects"))) {
+                        tw.enterSubtree();
+                    }
+                    continue;
+                }
+                boolean resource = tw.isSubtree() && TreeWalk.forPath(reader, "resource.json", tw.getObjectId(0)) != null;
+                if (depth > 2 && !FolderNames.passedOver(name, depth, false) && FolderNames.undecodable(name)
+                        || FolderNames.nameless(above == 0 ? tw.getPathString() : tw.getPathString().split("/", 3)[2], resource)) {
+                    out.put(tw.getPathString(), tw.getObjectId(0));
+                }
+                if (tw.isSubtree() && !FolderNames.passedOver(name, depth, resource)) {
+                    tw.enterSubtree();
+                }
+            }
+        }
+        return out;
     }
 
     /** The project.json files of a commit or tree by repo-relative path; none for null. */
@@ -263,11 +358,21 @@ public final class ProjectFile {
 
     /** A project's own repository has it at the top; the gateway's, in {@code projects/<name>/}. */
     private static boolean isProjectFile(Repository r, String path) {
-        Path work = r.getWorkTree().toPath();
-        boolean own = work.getParent() != null && work.getParent().endsWith("projects")
-                || !Files.isDirectory(work.resolve("projects"));
-        return own ? path.equals(NAME)
+        return own(r) ? path.equals(NAME)
                 : path.startsWith("projects/") && path.endsWith("/" + NAME) && path.split("/").length == 3;
+    }
+
+    /** Whether {@code r} is a project's own repository, not the gateway's. */
+    private static boolean own(Repository r) {
+        Path work = r.getWorkTree().toPath();
+        return work.getParent() != null && work.getParent().endsWith("projects")
+                || !Files.isDirectory(work.resolve("projects"));
+    }
+
+    /** The project a repo-relative path is in, and the path in that project. */
+    private static String[] ownPath(Repository r, String path) {
+        return own(r) ? new String[] {r.getWorkTree().getName(), path}
+                : new String[] {path.split("/")[1], path.split("/", 3)[2]};
     }
 
     private static String project(Repository r, String path) {
