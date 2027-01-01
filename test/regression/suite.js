@@ -1962,14 +1962,17 @@ async function unreadableProjectFile() {
   await dropProjects(all);
 }
 // op while the git server holds it at file (hold-<repo>: its first fetch; hold-push-<repo>: the push itself);
-// meanwhile() runs once it is held, and the hold ends when that has answered.
-async function whileHeld(file, op, meanwhile) {
+// meanwhile() runs once it is held, and the hold ends when that has answered. sending, for a push: the
+// repository as /uncommitted names it, whose head must be on its way first (the check of a credential asks
+// the server the same questions as a push, so a held request alone may be the check's).
+async function whileHeld(file, op, meanwhile, sending) {
   const n = logLines().length;
   srv(`touch ${D}/${file}`);
   let done = null, held = false, got, going;
   try {
     going = op().then((r) => { done = r; }, (e) => { done = { status: 0, text: e.message, json: {} }; });
     held = !!await until(async () => logLines().slice(n).some((l) => l.includes(' HOLD ')), 20000, 200);
+    if (sending) held = !!await until(async () => (await api('GET', `/uncommitted?${sending}`)).json.head.pushing, 20000, 200) && held;
     got = await meanwhile();
     held = held && !done;
   } finally { srv(`rm -f ${D}/${file}`); }
@@ -1995,7 +1998,7 @@ async function amendAndUndoDuring(rel, body, bareName, hold, push, designer) {
     reset: await api('POST', '/reset', { ...body, sha: cgit(rel, `rev-parse ${sha}~1`), mode: 'soft' }),
     designer: (await designerRpc(designer, [amendArgs(designer)]))[0],
     head: cgit(rel, 'rev-parse HEAD'),
-  }));
+  }), qs);
   const g = r.got;
   const sent = bareRev('dev', bareName, 'refs/heads/main');
   const after = await api('POST', '/undo', body);
@@ -2028,7 +2031,7 @@ async function meanwhileSeparate() {
     const t0 = gwNow();
     const other = `${SRV.dev}/${Q}.git`;
     const q0 = bareRev('dev', Q, 'refs/heads/main');
-    const a = await whileHeld(`hold-${P}`, () => api('POST', '/project-push', { project: P }), () => api('POST', '/project-remote', { project: P, url: other }));
+    const a = await whileHeld(`hold-${P}`, () => api('POST', '/project-push', { project: P }), () => api('POST', '/project-remote', { project: P, url: other }), `project=${P}`);
     const changed = { url: conf('remote.origin.url'), refs: refs(), got: bareRev('dev', Q, 'refs/heads/main') === q0, arrived: bareRev('dev', P, 'refs/heads/main') === cgit(R, 'rev-parse HEAD') };
     const ev = (await eventsSince(t0, 'push')).find((e) => e.project === P) || {};
     await api('POST', '/project-remote', { project: P, url: `${SRV.dev}/${P}.git` });
@@ -2036,7 +2039,7 @@ async function meanwhileSeparate() {
     const b = await whileHeld(`hold-${P}`, () => api('POST', '/project-push', { project: P }), async () => {
       cgit(R, 'config --remove-section branch.main');
       return (await designerRpc(P, [['removeRemote', P, 'origin', 'admin']]))[0];
-    });
+    }, `project=${P}`);
     const removed = { url: conf('remote.origin.url'), up: conf('branch.main.remote'), refs: refs() };
     await designerRpc(P, [['addRemote', P, 'origin', `${SRV.dev}/${P}.git`, 'admin']]);
     await api('POST', '/project-credential', { project: P, remoteName: 'origin', httpsCredentialId: credId.writer });
@@ -2283,7 +2286,7 @@ async function meanwhileSeparate() {
     const desPush = async () => (await designerRpc(N, [['push', N, 'admin', 'origin', false, false, false]]))[0];
     let t0 = gwNow();
     const sent = commit('sent');
-    const a = await whileHeld(`hold-push-${N}`, desPush, async () => { commit('later'); return api('POST', '/project-remote', { project: N, url: `${SRV.dev}/${Q}.git` }); });
+    const a = await whileHeld(`hold-push-${N}`, desPush, async () => { commit('later'); return api('POST', '/project-remote', { project: N, url: `${SRV.dev}/${Q}.git` }); }, `project=${N}`);
     const ev = (await eventsSince(t0, 'push')).find((e) => e.project === N) || {};
     await api('POST', '/project-remote', { project: N, url: `${SRV.dev}/${N}.git` });
     await api('POST', '/project-fetch', { project: N });
@@ -2291,7 +2294,7 @@ async function meanwhileSeparate() {
     t0 = gwNow();
     const first = commit('first');
     let second, des;
-    const b = await whileHeld(`hold-${N}`, () => api('POST', '/project-push', { project: N }), async () => { second = commit('second'); des = desPush(); await sleep(1500); });
+    const b = await whileHeld(`hold-${N}`, () => api('POST', '/project-push', { project: N }), async () => { second = commit('second'); des = desPush(); await sleep(1500); }, `project=${N}`);
     des = await des;
     const failed = (await eventsSince(t0, 'push')).filter((e) => e.project === N && e.outcome === 'failure').map((e) => e.message);
     const end = { remote: bareRev('dev', N, 'refs/heads/main') === second, tracking: cgit(W, 'rev-parse refs/remotes/origin/main') === second };
@@ -2392,7 +2395,7 @@ async function meanwhileCombined() {
       await api('POST', '/commit-changes', { project: 'Example_A', paths: [`rmt-${who}-${T}.txt`], message: `remote ${who} ${T}` });
       const head = cgit('.', 'rev-parse HEAD');
       const file = who === 'page' ? 'hold-gateway' : 'hold-push-gateway';
-      const a = await whileHeld(file, push, () => set(other));
+      const a = await whileHeld(file, push, () => set(other), 'project=Example_A');
       const changed = now();
       const arrived = bareRev('dev', 'gateway', 'refs/heads/main') === head;
       await set('gateway');
@@ -2400,7 +2403,7 @@ async function meanwhileCombined() {
       writeIn(`projects/Example_A/rmt-${who}-${T}.txt`, 'r2\n');
       await api('POST', '/commit-changes', { project: 'Example_A', paths: [`rmt-${who}-${T}.txt`], message: `remote 2 ${who} ${T}` });
       const head2 = cgit('.', 'rev-parse HEAD');
-      const b = await whileHeld(file, push, () => api('POST', '/remote-remove', {}));
+      const b = await whileHeld(file, push, () => api('POST', '/remote-remove', {}), 'project=Example_A');
       const removed = now();
       await set('gateway');
       await api('POST', '/config-fetch', {});
@@ -3406,18 +3409,19 @@ async function audit() {
     cgit(R, 'commit -q --allow-empty -m "audit sent"');
     const sent = cgit(R, 'rev-parse HEAD');
     let t0 = gwNow();
-    const a = await whileHeld('hold-push-example-a', async () => (await designerRpc('Example_A', [['push', 'Example_A', 'admin', 'origin', false, false, false]]))[0], async () => cgit(R, 'commit -q --allow-empty -m "audit later"'));
+    const a = await whileHeld('hold-push-example-a', async () => (await designerRpc('Example_A', [['push', 'Example_A', 'admin', 'origin', false, false, false]]))[0], async () => cgit(R, 'commit -q --allow-empty -m "audit later"'), 'project=Example_A');
     const des = (await auditRows(t0)).filter((i) => i.action === 'git push' && /^Example_A/.test(i.actionTarget)).map((i) => i.actionValue);
     await api('POST', '/project-push', { project: 'Example_A' });
-    await api('POST', '/commit-hold', { repo: 'config' });
     await configChange();
     await api('POST', '/push', {});
+    await api('POST', '/commit-hold', { repo: 'config' });
     writeIn(`config/audit-sent.txt`, `${Date.now()}\n`);
     cgit('.', 'add config/audit-sent.txt'); cgit('.', 'commit -q -m "audit gw sent" -- config/audit-sent.txt');
     const gw = cgit('.', 'rev-parse HEAD');
     t0 = gwNow();
-    const b = await whileHeld('hold-push-gateway', () => api('POST', '/push', {}), async () => cgit('.', 'commit -q --allow-empty -m "audit gw later"'));
-    const page = (await auditRows(t0)).filter((i) => i.action === 'git push').map((i) => i.actionValue);
+    const had = new Set((await auditRows(t0)).map((i) => JSON.stringify(i)));
+    const b = await whileHeld('hold-push-gateway', () => api('POST', '/push', {}), async () => cgit('.', 'commit -q --allow-empty -m "audit gw later"'), 'repo=config');
+    const page = (await auditRows(t0)).filter((i) => i.action === 'git push' && !had.has(JSON.stringify(i))).map((i) => i.actionValue);
     return pass(a.held && a.done.value === true && des.length === 1 && des[0].includes(sent) && /remote=\S*example-a/.test(des[0]) && b.held && ok(b.done) && page.length === 1 && page[0].includes(gw),
       `Designer sent ${sent}: ${JSON.stringify(des)}; page sent ${gw}: ${JSON.stringify(page)} ${b.done.status}`);
   });

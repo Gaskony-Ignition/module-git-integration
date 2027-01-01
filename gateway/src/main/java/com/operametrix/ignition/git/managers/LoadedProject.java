@@ -1,5 +1,7 @@
 package com.operametrix.ignition.git.managers;
 
+import com.inductiveautomation.ignition.common.gson.JsonElement;
+import com.inductiveautomation.ignition.common.model.ApplicationScope;
 import com.inductiveautomation.ignition.common.resourcecollection.Resource;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourceCollectionManifest;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourceManifest;
@@ -20,6 +22,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -54,7 +57,7 @@ final class LoadedProject {
                 }
             }
             Optional<RuntimeResourceCollection> all = projects.find(name);
-            for (Resource r : all.isEmpty() ? java.util.List.<Resource>of() : all.get().getResources()) {
+            for (Resource r : all.isEmpty() ? List.<Resource>of() : all.get().getResources()) {
                 if (name.equals(r.getDefiningCollectionName()) && !r.isFolder() && !r.getDataKeys().isEmpty()
                         && !onDisk.containsKey(rel(r.getResourcePath()))
                         && !Files.exists(folder.resolve(rel(r.getResourcePath())).resolve("unary-resource.json"))) {
@@ -70,7 +73,9 @@ final class LoadedProject {
     }
 
     private static boolean same(Resource loaded, ResourceManifest manifest, Path folder) throws IOException {
-        if (!loaded.getAttributes().equals(manifest.getAttributes())) {
+        if (!own(loaded.getAttributes()).equals(own(manifest.getAttributes()))
+                || loaded.getApplicationScope() != ApplicationScope.parseScope(manifest.getScope())
+                || loaded.isRestricted() != manifest.isRestricted() || loaded.isOverridable() != manifest.isOverridable()) {
             return false;
         }
         for (String file : manifest.getFiles()) {
@@ -80,6 +85,13 @@ final class LoadedProject {
             }
         }
         return true;
+    }
+
+    /** Without the stamp Ignition puts on a resource changed outside it: loaded, it is not the one on disk. */
+    private static Map<String, JsonElement> own(Map<String, JsonElement> attributes) {
+        Map<String, JsonElement> own = new TreeMap<>(attributes);
+        own.keySet().removeAll(List.of("lastModification", "lastModificationSignature"));
+        return own;
     }
 
     /** The folders Ignition takes for resources: the outermost with a resource.json it can read, by path. */

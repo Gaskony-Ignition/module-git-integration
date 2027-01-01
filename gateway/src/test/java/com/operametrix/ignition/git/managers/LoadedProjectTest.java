@@ -1,6 +1,7 @@
 package com.operametrix.ignition.git.managers;
 
 import com.inductiveautomation.ignition.common.gson.JsonPrimitive;
+import com.inductiveautomation.ignition.common.model.ApplicationScope;
 import com.inductiveautomation.ignition.common.resourcecollection.Resource;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourceCollectionManifest;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
@@ -25,6 +26,7 @@ class LoadedProjectTest {
     Path project;
     final Map<String, String> digests = new HashMap<>();
     String title = "p";
+    int scope = ApplicationScope.ALL;
 
     @BeforeEach
     void write() throws Exception {
@@ -56,7 +58,11 @@ class LoadedProjectTest {
         return digest == null ? Optional.empty() : Optional.of((Resource) Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[] {Resource.class}, (proxy, m, args) -> switch (m.getName()) {
                     case "getDefiningCollectionName" -> "p";
-                    case "getAttributes" -> Map.of("k", new JsonPrimitive("v"));
+                    case "getAttributes" -> Map.of("k", new JsonPrimitive("v"),
+                            "lastModification", new JsonPrimitive("external"), "lastModificationSignature", new JsonPrimitive("s"));
+                    case "getApplicationScope" -> scope;
+                    case "isRestricted" -> false;
+                    case "isOverridable" -> true;
                     case "getDataDigest" -> Optional.of(digest);
                     default -> throw new UnsupportedOperationException(m.getName());
                 }));
@@ -75,6 +81,23 @@ class LoadedProjectTest {
         assertThat(live()).isTrue();
         digests.clear();
         assertThat(live()).as("not in the gateway").isFalse();
+    }
+
+    /** Ignition puts its own stamp on a resource changed outside it; everything else in resource.json counts. */
+    @Test
+    void theStampOfAChangeDoesNotCountTheRestOfResourceJsonDoes() throws Exception {
+        Path json = project.resolve("ignition/script-python/a/m/resource.json");
+        String was = Files.readString(json);
+        Files.writeString(json, was.replace("\"k\":\"v\"", "\"k\":\"v\",\"lastModification\":{\"actor\":\"someone\"}"));
+        assertThat(live()).as("another stamp").isTrue();
+        Files.writeString(json, was.replace("\"k\":\"v\"", "\"k\":\"w\""));
+        assertThat(live()).as("another attribute").isFalse();
+        Files.writeString(json, was);
+        scope = ApplicationScope.GATEWAY;
+        assertThat(live()).as("another scope").isFalse();
+        scope = ApplicationScope.ALL;
+        Files.writeString(json, was.replace("\"version\"", "\"restricted\":true,\"version\""));
+        assertThat(live()).as("restricted").isFalse();
     }
 
     @Test
