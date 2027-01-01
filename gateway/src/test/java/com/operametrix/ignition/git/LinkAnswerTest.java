@@ -1,6 +1,7 @@
 package com.operametrix.ignition.git;
 
 import com.inductiveautomation.ignition.common.gson.JsonParser;
+import com.inductiveautomation.ignition.common.resourcecollection.json.ProjectEncoder;
 import com.inductiveautomation.ignition.gateway.project.ProjectManager;
 import com.operametrix.ignition.git.managers.PracticeProject;
 import com.operametrix.ignition.git.managers.ProjectBackup;
@@ -55,6 +56,10 @@ class LinkAnswerTest {
                         loaded.add(Files.readString(project.resolve("project.json")));
                         yield CompletableFuture.completedFuture(null);
                     }
+                    // What the scan read: the project as it is on disk.
+                    case "getManifests" -> Map.of(P, new ProjectEncoder().resourceCollectionManifestFromJson(
+                            Files.readString(project.resolve("project.json"))));
+                    case "find" -> java.util.Optional.empty();
                     default -> throw new UnsupportedOperationException(m.getName());
                 });
         Map<String, Object> managers = new java.util.HashMap<>();

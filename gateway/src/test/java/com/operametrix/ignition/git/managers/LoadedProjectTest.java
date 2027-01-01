@@ -1,0 +1,100 @@
+package com.operametrix.ignition.git.managers;
+
+import com.inductiveautomation.ignition.common.gson.JsonPrimitive;
+import com.inductiveautomation.ignition.common.resourcecollection.Resource;
+import com.inductiveautomation.ignition.common.resourcecollection.ResourceCollectionManifest;
+import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
+import com.inductiveautomation.ignition.gateway.project.ProjectManager;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** {@link LoadedProject}: live only when the gateway holds what the folder does, whatever a scan answered. */
+class LoadedProjectTest {
+
+    @TempDir
+    Path project;
+    final Map<String, String> digests = new HashMap<>();
+    String title = "p";
+
+    @BeforeEach
+    void write() throws Exception {
+        Files.writeString(project.resolve("project.json"), "{\"title\":\"p\",\"enabled\":true}");
+        Path r = Files.createDirectories(project.resolve("ignition/script-python/a/m"));
+        Files.writeString(r.resolve("code.py"), "x = 1\n");
+        Files.writeString(r.resolve("resource.json"),
+                "{\"scope\":\"A\",\"version\":1,\"files\":[\"code.py\"],\"attributes\":{\"k\":\"v\"}}");
+        digests.put("ignition/script-python/a/m", sha(r.resolve("code.py")));
+    }
+
+    static String sha(Path f) throws Exception {
+        return java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(f)));
+    }
+
+    ProjectManager gateway() {
+        return (ProjectManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {ProjectManager.class},
+                (proxy, m, args) -> switch (m.getName()) {
+                    case "getManifests" -> Map.of("p", new ResourceCollectionManifest(title, "", true, false, ""));
+                    case "find" -> Optional.empty();
+                    case "getResource" -> resource((ResourcePath) args[1]);
+                    default -> throw new UnsupportedOperationException(m.getName());
+                });
+    }
+
+    private Optional<Resource> resource(ResourcePath path) {
+        String digest = digests.get(path.getModuleId() + "/" + path.getType() + "/" + path.getFolderPath());
+        return digest == null ? Optional.empty() : Optional.of((Resource) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[] {Resource.class}, (proxy, m, args) -> switch (m.getName()) {
+                    case "getDefiningCollectionName" -> "p";
+                    case "getAttributes" -> Map.of("k", new JsonPrimitive("v"));
+                    case "getDataDigest" -> Optional.of(digest);
+                    default -> throw new UnsupportedOperationException(m.getName());
+                }));
+    }
+
+    boolean live() {
+        return LoadedProject.isOnDisk(gateway(), "p", project);
+    }
+
+    @Test
+    void liveOnlyWhenTheGatewayHasEveryFileAsItIsOnDisk() throws Exception {
+        assertThat(live()).isTrue();
+        Files.writeString(project.resolve("ignition/script-python/a/m/code.py"), "x = 2\n");
+        assertThat(live()).as("changed on disk").isFalse();
+        digests.put("ignition/script-python/a/m", sha(project.resolve("ignition/script-python/a/m/code.py")));
+        assertThat(live()).isTrue();
+        digests.clear();
+        assertThat(live()).as("not in the gateway").isFalse();
+    }
+
+    @Test
+    void theProjectsOwnFileCountsToo() throws Exception {
+        title = "before";
+        assertThat(live()).isFalse();
+        title = "p";
+        Files.writeString(project.resolve("project.json"), "{ not json");
+        assertThat(live()).isFalse();
+    }
+
+    /** What Ignition itself skips does not count: a resource.json it cannot read, git's folder, one below another. */
+    @Test
+    void whatIgnitionSkipsIsNotMissed() throws Exception {
+        for (String dir : new String[] {"ignition/script-python/broken", ".git/a/b", "ignition/script-python/a/m/deep"}) {
+            Files.createDirectories(project.resolve(dir));
+            Files.writeString(project.resolve(dir).resolve("resource.json"), dir.contains("broken") ? "{ no" : "{}");
+        }
+        assertThat(live()).isTrue();
+        Files.delete(project.resolve("project.json"));
+        assertThat(live()).as("no project there").isTrue();
+    }
+}

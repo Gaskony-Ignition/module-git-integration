@@ -322,8 +322,17 @@ public final class ProjectScope {
      */
     public static void restoreReformatted(Git git, ObjectId tip) throws Exception {
         Repository r = git.getRepository();
-        Set<String> files = new java.util.TreeSet<>(IgnitionReformat.reformatted(r, git.status().call()));
-        files.retainAll(incoming(r, tip));
+        restoreReformatted(git, incoming(r, tip));
+    }
+
+    /** {@link #restoreReformatted(Git, ObjectId)} before the tree goes from {@code from} to {@code to}. */
+    static void restoreReformattedFor(Git git, ObjectId from, ObjectId to) throws Exception {
+        restoreReformatted(git, new HashSet<>(changedBetween(git.getRepository(), from, to)));
+    }
+
+    private static void restoreReformatted(Git git, Set<String> only) throws Exception {
+        Set<String> files = new java.util.TreeSet<>(IgnitionReformat.reformatted(git.getRepository(), git.status().call()));
+        files.retainAll(only);
         if (!files.isEmpty()) {
             org.eclipse.jgit.api.CheckoutCommand co = git.checkout().setStartPoint(Constants.HEAD);
             files.forEach(co::addPath);

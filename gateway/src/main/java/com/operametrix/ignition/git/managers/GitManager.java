@@ -218,6 +218,15 @@ public class GitManager {
         });
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<Path, Object> PUSH_LOCKS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** One push at a time per repository; taken before {@link #lockFor}, and held through the network. */
+    public static Object pushLockFor(RepoLocator.Repo repo) {
+        return repo.scoped() ? DataDirGitManager.PUSH_LOCK
+                : PUSH_LOCKS.computeIfAbsent(repo.root().toAbsolutePath().normalize(), p -> new Object());
+    }
+
     /** One lock per Separate repository, so two Designers on one project take turns. */
     private static final java.util.concurrent.ConcurrentHashMap<Path, Object> REPO_LOCKS =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -1562,9 +1571,16 @@ public class GitManager {
     public static void setRemoteUrl(Path projectFolderPath, String name, String newUrl) throws Exception {
         try (Git git = getGit(projectFolderPath)) {
             URIish uri = new URIish(newUrl);
-            String was = git.getRepository().getConfig().getString("remote", name, "url");
-            git.remoteSetUrl().setRemoteName(name).setRemoteUri(uri).call();
-            if (!uri.toString().equals(was)) {
+            org.eclipse.jgit.lib.StoredConfig c = git.getRepository().getConfig();
+            List<String> was = List.of(c.getStringList("remote", name, "url"));
+            if (was.isEmpty()) {
+                throw new Refusal("There is no remote '" + name + "' in this repository.");
+            }
+            // The one address shown is the one used: further ones, and push addresses, go.
+            c.setString("remote", name, "url", uri.toPrivateString());
+            c.unset("remote", name, "pushurl");
+            c.save();
+            if (!was.equals(List.of(uri.toPrivateString()))) {
                 OriginSync.dropTracking(git.getRepository(), name);
             }
         }

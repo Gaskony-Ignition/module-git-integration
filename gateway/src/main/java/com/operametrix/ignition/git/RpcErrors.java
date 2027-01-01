@@ -48,7 +48,7 @@ final class RpcErrors {
                         // No cause attached: it would carry the unredacted message to the Designer.
                         throw new RuntimeException(shown);
                     } finally {
-                        GatewayScriptModule.keepLoadNote(ProjectLoad.take());
+                        GatewayScriptModule.keepLoadNote(ProjectLoad.takeLoaded());
                     }
                 });
     }

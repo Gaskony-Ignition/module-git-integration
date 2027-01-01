@@ -113,7 +113,7 @@ class SeparatePullLockTest {
 
     /** {@code pull.rebase} is followed as {@code branch.<name>.rebase} is, which overrides it; no network either way. */
     @Test
-    void aRepositorySetToRebaseIsRebasedAndAConflictIsUndone() throws Exception {
+    void aRepositorySetToRebaseIsRebasedAndAConflictChangesNothing() throws Exception {
         Path origin = dir.resolve("origin");
         Path clone = dir.resolve("clone");
         try (Git o = Git.init().setDirectory(origin.toFile()).setInitialBranch("main").call()) {
@@ -140,7 +140,7 @@ class SeparatePullLockTest {
                 var ours = commit(git, clone, "a.txt", "3\n");
                 git.fetch().call();
                 assertThatThrownBy(() -> ProjectRemote.pullUnderLock(git, "origin", git.pull(), new Object()))
-                        .isInstanceOf(Refusal.class).hasMessageContaining("a.txt").hasMessageContaining("undone");
+                        .isInstanceOf(Refusal.class).hasMessageContaining("a.txt").hasMessageContaining("Nothing was changed");
                 assertThat(git.getRepository().getFullBranch()).isEqualTo("refs/heads/main");
                 assertThat(git.getRepository().resolve("HEAD")).isEqualTo(ours);
                 assertThat(git.getRepository().getRepositoryState()).isEqualTo(org.eclipse.jgit.lib.RepositoryState.SAFE);
@@ -152,6 +152,115 @@ class SeparatePullLockTest {
                         .as("the branch's own setting wins: a merge, here a conflicting one").isNotNull();
             }
         }
+    }
+
+    interface Clones {
+        void run(Git origin, Git clone) throws Exception;
+    }
+
+    /** A clone one commit ahead and one behind, with pull.rebase as given, fetched. */
+    private void rebasing(String value, Clones step) throws Exception {
+        Path origin = dir.resolve("origin-" + value);
+        Path clone = dir.resolve("clone-" + value);
+        try (Git o = Git.init().setDirectory(origin.toFile()).setInitialBranch("main").call()) {
+            commit(o, origin, "a.txt", "1\n");
+            try (Git git = Git.cloneRepository().setURI(origin.toUri().toString()).setDirectory(clone.toFile()).call()) {
+                var config = git.getRepository().getConfig();
+                config.unset("branch", "main", "rebase");
+                config.setString("pull", null, "rebase", value);
+                config.save();
+                commit(o, origin, "b.txt", "theirs\n");
+                commit(git, clone, "c.txt", "ours\n");
+                git.fetch().call();
+                step.run(o, git);
+            }
+        }
+    }
+
+    /** Saved after the pull looked, before it wrote: kept, and nothing else moves either. */
+    @Test
+    void aFileSavedWhileARebaseIsPutTogetherIsKept() throws Exception {
+        rebasing("true", (o, git) -> {
+            Path clone = git.getRepository().getWorkTree().toPath();
+            commit(o, o.getRepository().getWorkTree().toPath(), "a.txt", "2\n");
+            git.fetch().call();
+            var head = git.getRepository().resolve("HEAD");
+            int[] looks = {0};
+            Git saving = new Git(git.getRepository()) {
+                @Override
+                public StatusCommand status() {
+                    if (++looks[0] == 3) {
+                        try {
+                            Files.writeString(clone.resolve("a.txt"), "MY EDIT\n");
+                        } catch (java.io.IOException e) {
+                            throw new java.io.UncheckedIOException(e);
+                        }
+                    }
+                    return super.status();
+                }
+            };
+            assertThatThrownBy(() -> ProjectRemote.pullUnderLock(saving, "origin", git.pull(), new Object()))
+                    .isInstanceOf(Refusal.class).hasMessageContaining("saved just now:\na.txt");
+            assertThat(looks[0]).isEqualTo(3);
+            assertThat(Files.readString(clone.resolve("a.txt"))).isEqualTo("MY EDIT\n");
+            assertThat(clone.resolve("b.txt")).doesNotExist();
+            assertThat(git.getRepository().resolve("HEAD")).isEqualTo(head);
+            assertThat(git.getRepository().getRepositoryState()).isEqualTo(org.eclipse.jgit.lib.RepositoryState.SAFE);
+        });
+    }
+
+    @Test
+    void anUntrackedFileInTheWayOfARebaseIsNamedAndKept() throws Exception {
+        rebasing("true", (o, git) -> {
+            Path file = git.getRepository().getWorkTree().toPath().resolve("b.txt");
+            Files.writeString(file, "mine\n");
+            assertThatThrownBy(() -> ProjectRemote.pullUnderLock(git, "origin", git.pull(), new Object()))
+                    .isInstanceOf(Refusal.class).hasMessageContaining("in the way").hasMessageContaining("b.txt");
+            assertThat(Files.readString(file)).isEqualTo("mine\n");
+        });
+    }
+
+    @Test
+    void everySpellingGitTakesForPullRebaseIsTaken() throws Exception {
+        for (String yes : List.of("yes", "1", "on", "i", "m", "merges", "interactive", "TRUE")) {
+            rebasing(yes, (o, git) -> {
+                assertThat(ProjectRemote.pullUnderLock(git, "origin", git.pull(), new Object()).ok()).as(yes).isTrue();
+                assertThat(git.getRepository().parseCommit(git.getRepository().resolve("HEAD")).getParentCount()).as(yes).isEqualTo(1);
+            });
+        }
+        for (String no : List.of("no", "0", "off")) {
+            rebasing(no, (o, git) -> {
+                ProjectRemote.pullUnderLock(git, "origin", git.pull(), new Object());
+                assertThat(git.getRepository().parseCommit(git.getRepository().resolve("HEAD")).getParentCount()).as(no).isEqualTo(2);
+            });
+        }
+        rebasing("maybe", (o, git) -> assertThatThrownBy(
+                () -> ProjectRemote.pullUnderLock(git, "origin", git.pull(), new Object()))
+                .isInstanceOf(Refusal.class).hasMessageContaining("pull.rebase is 'maybe'"));
+    }
+
+    /** As git: push addresses if there are any, else every address. A new URL leaves that one only. */
+    @Test
+    void aPushGoesToEveryAddressGitWouldUse() throws Exception {
+        rebasing("false", (o, git) -> {
+            var c = git.getRepository().getConfig();
+            c.setStringList("remote", "origin", "url", List.of("https://a.example/x.git", "https://b.example/x.git"));
+            c.save();
+            assertThat(ProjectRemote.addresses(git.getRepository(), "origin"))
+                    .containsExactly("https://a.example/x.git", "https://b.example/x.git");
+            c.setString("remote", "origin", "pushurl", "https://c.example/x.git");
+            c.save();
+            assertThat(ProjectRemote.addresses(git.getRepository(), "origin")).containsExactly("https://c.example/x.git");
+
+            GitManager.setRemoteUrl(git.getRepository().getWorkTree().toPath(), "origin", "https://d.example/x.git");
+
+            try (Git again = Git.open(git.getRepository().getWorkTree())) {
+                assertThat(again.getRepository().getConfig().getStringList("remote", "origin", "url"))
+                        .containsExactly("https://d.example/x.git");
+                assertThat(again.getRepository().getConfig().getStringList("remote", "origin", "pushurl")).isEmpty();
+                assertThat(again.getRepository().getRefDatabase().getRefsByPrefix("refs/remotes/origin/")).isEmpty();
+            }
+        });
     }
 
     private static org.eclipse.jgit.revwalk.RevCommit commit(Git git, Path root, String file, String text)

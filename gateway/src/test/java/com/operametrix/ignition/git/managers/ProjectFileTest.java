@@ -128,7 +128,7 @@ class ProjectFileTest {
                 "{\"title\":{\"a\":1},\"enabled\":true}", "{\"title\":\"p\",\"parent\":{\"a\":1},\"enabled\":true}",
                 GOOD + " xx", GOOD + GOOD, "{\"title\":\"p\",\"enabled\":true,}",
                 "{\"title\":null,\"description\":null,\"parent\":null,\"enabled\":null,\"inheritable\":null}",
-                "{\"title\":\"p\",\"enabled\":[true]}", "{\"title\":[\"a\"],\"enabled\":true}")) {
+                "{\"title\":\"p\",\"enabled\":[true]}", "{\"title\":\"T\",\"parent\":5,\"enabled\":1}", "{\"title\":[\"a\"],\"enabled\":true}")) {
             assertThat(ProjectFile.fault(b(stops))).as(stops).isNotNull();
         }
         for (String starts : List.of(GOOD, "{\"title\":\"p\",\"enabled\":\"yes\"}", "{\"title\":5,\"enabled\":true}",

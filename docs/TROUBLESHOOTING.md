@@ -2,12 +2,15 @@
 
 ## "Not live yet": a Pull or a release worked, but the gateway runs the version before (4.12.1)
 
-The files are in place; Ignition has not read them. The message says which of these it is:
+The files are in place, and the module found that the gateway runs something else. The message says which of
+these it is:
 
 - **Still reading its projects.** Ignition reads every project in one scan, so one slow or hung
   folder (network storage, usually) holds up all of them. The change goes live when the scan ends. If it
   never does, look for the folder that does not answer.
 - **Could not read its projects.** The scan failed; the gateway log says why.
+- **Ignition loads no project while the project.json of another one cannot be read.** One such file, in any
+  project, holds up all of them. Put the one that is named right; the next Pull, release or repo update loads the rest.
 - **project.json cannot be read.** The file was on disk already: the module brings none in (next section).
   Ignition keeps the whole project as it was. **Put the file right before the gateway is restarted: Ignition
   does not start with a project.json it cannot read.** Pull the good version, or correct the file in
@@ -46,10 +49,11 @@ made by hand or by another tool.
 **Symptom.** A commit, or the auto-commit, fails and names `.git/index.lock`.
 
 **Cause.** Git makes that file while it writes a commit. Either another git is writing the repository
-at that moment, or a gateway was killed in the middle of one and the file stayed.
+at that moment, perhaps on another machine or in another container that has the folder too, or one was stopped
+in the middle and the file stayed. Logs names one that is there when the gateway starts, with its age.
 
-**Fix.** If it is still there a minute later and no git is running on the gateway, delete it. A gateway
-restart removes one left from before, unless another process may be using it; Logs says which.
+**Fix.** If it is still there a minute later and no git is running on that folder anywhere, delete it. The
+gateway never deletes it: it cannot see a git that runs elsewhere.
 
 ## A remote over HTTPS fails with a certificate error (4.3.0)
 

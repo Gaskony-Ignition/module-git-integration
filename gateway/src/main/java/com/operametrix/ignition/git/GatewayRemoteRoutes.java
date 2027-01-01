@@ -481,8 +481,7 @@ public abstract class GatewayRemoteRoutes extends GatewayPageActionRoutes {
         try {
             DataDirGitManager.Pushed pushed = DataDirGitManager.push();
             GitAudit.record(GitAudit.PUSH, webUser(req).orElse(null), null, pushed.to(),
-                    DataDirGitManager.headAndBranch()[0],
-                    "remote=" + pushed.uri() + "; from " + pushed.from()
+                    pushed.commit(), "remote=" + pushed.uri() + "; from " + pushed.from()
                             + (pushed.tags().isEmpty() ? "" : " with tags " + String.join(", ", pushed.tags())));
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);

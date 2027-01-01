@@ -1,5 +1,6 @@
 package com.operametrix.ignition.git.automation;
 
+import com.inductiveautomation.ignition.common.resourcecollection.json.ProjectEncoder;
 import com.inductiveautomation.ignition.gateway.project.ProjectManager;
 import com.operametrix.ignition.git.managers.GitManager;
 import com.operametrix.ignition.git.managers.LockProbe;
@@ -321,8 +322,14 @@ class ReleaseSwapTest {
         separateProjectWithAnEdit();
         // A gateway that does not know the project yet, so loading it is a project scan.
         ProjectManager projects = (ProjectManager) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[] {ProjectManager.class}, (proxy, m, args) -> m.getName().equals("getNames")
-                        ? List.of() : CompletableFuture.completedFuture(null));
+                new Class<?>[] {ProjectManager.class}, (proxy, m, args) -> switch (m.getName()) {
+                    case "getNames" -> List.of();
+                    // What the scan read: the project as it is on disk.
+                    case "getManifests" -> Map.of("P", new ProjectEncoder().resourceCollectionManifestFromJson(
+                            Files.readString(project.resolve("project.json"))));
+                    case "find" -> java.util.Optional.empty();
+                    default -> CompletableFuture.completedFuture(null);
+                });
         TestDataDir.install(data, Map.of("getProjectManager", projects));
 
         Answer a = install();

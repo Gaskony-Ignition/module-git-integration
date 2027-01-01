@@ -1194,14 +1194,14 @@ public class DataDirGitManager extends DataDirRemoteSync {
             if (remote == null) {
                 throw new RuntimeException("No remote configured.");
             }
-            Pushed target = new Pushed("", remote.getBranch(), List.of(), remote.getUri());
+            Pushed target = new Pushed("", remote.getBranch(), List.of(), remote.getUri(), "");
             try {
                 // A change inside the auto-commit's quiet period is not a commit yet, and a push now
                 // would report "up to date" while it waits.
                 commitAllIfDirty("Config changes before remote sync");
                 target = doPush(remote);
                 GitEvents.fire(GitEvent.of(GitEvent.PUSH).config()
-                        .user(gatewayAuthor()).branch(target.to()).remote(remote.getUri())
+                        .user(gatewayAuthor()).branch(target.to()).remote(remote.getUri()).commit(target.commit())
                         .message("Pushed " + target.from() + " to " + target.to()
                                 + (target.tags().isEmpty() ? "" : " with tags " + String.join(", ", target.tags())))
                         .success());
@@ -1216,11 +1216,11 @@ public class DataDirGitManager extends DataDirRemoteSync {
     }
 
     /** What a push sent: the local branch, the remote branch, the tags that went with it, and where to. */
-    public record Pushed(String from, String to, List<String> tags, String uri) {
+    public record Pushed(String from, String to, List<String> tags, String uri, String commit) {
     }
 
     /** One push at a time, so an earlier one never moves the tracking ref back; taken before {@link #DATA_DIR_LOCK}. */
-    private static final Object PUSH_LOCK = new Object();
+    static final Object PUSH_LOCK = new Object();
 
     /**
      * The network runs outside {@link #DATA_DIR_LOCK}: a slow or unreachable remote (each step waits up
@@ -1270,7 +1270,7 @@ public class DataDirGitManager extends DataDirRemoteSync {
                     lastPushError = null;
                 }
             }
-            return new Pushed(local, target, tags, remote.getUri());
+            return new Pushed(local, target, tags, remote.getUri(), head.getName());
         } catch (PolicyGate.Refused | Refusal e) {
             pushFailed(remote, e.getMessage());
             throw e;

@@ -209,7 +209,11 @@ const Projects = () => {
     }
     if (target.versioned) {
       if (url.trim() !== "" && url.trim() !== (target.remoteUrl || "")) {
-        await setRemote({ project: target.name, url: url.trim() }).unwrap();
+        await setRemote({
+          project: target.name,
+          name: target.remoteName || undefined,
+          url: url.trim(),
+        }).unwrap();
       }
       if (imagePrefix !== (target.imagePrefix || "")) {
         await setImages({ project: target.name, imagePrefix }).unwrap();

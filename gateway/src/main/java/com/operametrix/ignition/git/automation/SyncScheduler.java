@@ -233,7 +233,12 @@ public final class SyncScheduler {
         }
         try {
             com.operametrix.ignition.git.managers.PolicyGate.checkDelivery(cfg.isReplace() ? "replace" : "pull");
-            return run(cfg);
+            String result = run(cfg);
+            if (waitSeconds > 0 && result.equals("up to date")) {
+                // Asked for by a person: what came in before may not be live yet.
+                GitProjectManager.loadIfStale(project);
+            }
+            return result;
         } catch (Exception e) {
             logger.warn("Git sync failed for project '{}'.", project, e);
             GitEvents.fire(GitEvent.of(GitEvent.SYNC)

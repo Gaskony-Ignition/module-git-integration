@@ -177,54 +177,6 @@ public final class ProjectFile {
         return conflicts;
     }
 
-    /** What a rebase does to the project.json files: each commit in turn onto the ones before it. */
-    static final class Replay {
-        private final Repository r;
-        private final String where;
-        private final Map<String, byte[]> now;
-
-        /** {@code tip}: the remote's commit the others go on top of; refused when its own is unreadable. */
-        Replay(Repository r, ObjectId tip) throws IOException {
-            this.r = r;
-            this.where = where(r, tip);
-            this.now = in(r, tip);
-            ProjectFile.check(r, tip);
-        }
-
-        /** False when this commit's change to one conflicts. */
-        boolean add(ObjectId parent, ObjectId commit) throws IOException {
-            Map<String, byte[]> their = in(r, commit);
-            Map<String, byte[]> old = in(r, parent);
-            Set<String> paths = new TreeSet<>(old.keySet());
-            paths.addAll(their.keySet());
-            for (String p : paths) {
-                byte[] a = now.get(p);
-                byte[] b = their.get(p);
-                byte[] o = old.get(p);
-                if (Arrays.equals(b, o) || Arrays.equals(a, b)) {
-                    continue;
-                }
-                byte[] result = Arrays.equals(a, o) ? b
-                        : a == null || b == null || a == FOLDER || b == FOLDER ? null : merged(o == null ? new byte[0] : o, a, b);
-                if (result == null && b != null) {
-                    return false;
-                }
-                if (result == null) {
-                    now.remove(p);
-                } else {
-                    now.put(p, result);
-                }
-            }
-            return true;
-        }
-
-        void checkResult() throws IOException {
-            for (Map.Entry<String, byte[]> f : now.entrySet()) {
-                ProjectFile.check(r, f.getKey(), f.getValue(), where);
-            }
-        }
-    }
-
     /** The three merged by line as JGit merges a file, or null when they conflict. */
     private static byte[] merged(byte[] base, byte[] ours, byte[] theirs) throws IOException {
         MergeResult<RawText> m = new MergeAlgorithm(DiffAlgorithm.getAlgorithm(DiffAlgorithm.SupportedAlgorithm.HISTOGRAM))

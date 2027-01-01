@@ -62,12 +62,12 @@ for row in rows:
                 miss += 1
             continue
         if path.endswith(".js"):
-            names = {js_unescape(x) for x in re.findall(r"""(?:dz|dzk|check|step|test|it|t)\(\s*'((?:[^'\\]|\\.)*)'""", body)}
-            names |= {js_unescape(x) for x in re.findall(r"""(?:dz|dzk|check|step|test|it|t)\(\s*"((?:[^"\\]|\\.)*)\"""", body)}
-            names |= {x for x in re.findall(r"(?:dz|dzk|check|step|test|it|t)\(\s*`([^`$]*)`", body)}
+            names = {js_unescape(x) for x in re.findall(r"""(?<![\w.])(?:dz|dzk|check|step|test|it|t)\(\s*'((?:[^'\\]|\\.)*)'""", body)}
+            names |= {js_unescape(x) for x in re.findall(r"""(?<![\w.])(?:dz|dzk|check|step|test|it|t)\(\s*"((?:[^"\\]|\\.)*)\"""", body)}
+            names |= {x for x in re.findall(r"(?<![\w.])(?:dz|dzk|check|step|test|it|t)\(\s*`([^`$]*)`", body)}
             # Names built in a loop (`History › search by ${field} …`): a pattern, ${…} any text.
             pats = [re.compile("^" + ".*".join(re.escape(x) for x in re.split(r"\$\{[^}]*\}", t)) + "$")
-                    for t in re.findall(r"(?:dz|dzk|check|step|test|it|t)\(\s*`([^`]*\$\{[^`]*)`", body)]
+                    for t in re.findall(r"(?<![\w.])(?:dz|dzk|check|step|test|it|t)\(\s*`([^`]*\$\{[^`]*)`", body)]
             for q in re.findall(r'"((?:[^"\\]|\\.)*)"', rest):
                 q = q.replace('\\"', '"')
                 if not found(q, names) and not any(

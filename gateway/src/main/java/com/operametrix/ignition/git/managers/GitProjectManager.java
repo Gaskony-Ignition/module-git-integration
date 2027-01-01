@@ -3,7 +3,6 @@ package com.operametrix.ignition.git.managers;
 import com.inductiveautomation.ignition.common.gson.Gson;
 import com.inductiveautomation.ignition.common.gson.GsonBuilder;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceCollectionManifest;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourceManifest;
 import com.inductiveautomation.ignition.common.resourcecollection.json.ResourceManifestSerializer;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -24,6 +23,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -160,45 +160,78 @@ public class GitProjectManager {
         load(List.of(projectName), projectName);
     }
 
-    /** {@link #importProject}, but a project.json Ignition cannot read is thrown: a link or a release then failed. */
-    public static void importNewProject(String projectName) {
-        try {
-            if (getContext().getProjectManager().getNames().contains(projectName)) {
-                loadProjectManifest(getProjectFolderPath(projectName));
-            }
-        } catch (IOException | RuntimeException e) {
-            logger.error("An error occurred while importing '" + projectName + "' project.", e);
-            throw new RuntimeException(e);
-        }
-        importProject(projectName);
-    }
-
     /**
-     * One scan, then what is not live after it. {@code written}: the projects the operation wrote;
-     * {@code only}: the one it was for, named in the event, or null for the gateway repository's.
+     * A scan, then what the gateway does not run after it ({@link LoadedProject}): a scan can end normally
+     * with nothing taken in, as with one unreadable project.json in any project. {@code written}: the
+     * projects the operation wrote; {@code only}: the one it was for, named in the event, or null for the
+     * gateway repository's.
      */
     static void load(List<String> written, String only) {
         ProjectManager projectManager = getContext().getProjectManager();
         List<String> known = projectManager.getNames();
         String note = scanProjects(projectManager, SCAN_WAIT_MS);
-        for (String name : written) {
-            Path json = getProjectFolderPath(name).resolve("project.json");
-            // Never one an operation of this module brought (ProjectFile refuses it): it was on disk already.
-            String fault = null;
-            try {
-                fault = Files.exists(json) ? ProjectFile.fault(Files.readAllBytes(json)) : null;
-            } catch (IOException e) {
-                fault = GitEvents.reason(e);
-            }
-            if (fault != null) {
-                logger.warn("The project.json of '" + name + "' cannot be read: " + fault);
-                note = (note == null ? "" : note + " ") + ProjectLoad.unreadable(name, fault, known.contains(name));
-            }
+        List<String> stale = stale(written);
+        if (!stale.isEmpty() && note == null) {
+            // A file saved as the scan passed it: the next one has it.
+            note = scanProjects(projectManager, SCAN_WAIT_MS);
+            stale = stale(stale);
         }
+        note = stale.isEmpty() ? null : notLive(stale, known, note);
         ProjectLoad.note(note);
         if (note != null) {
             GitEvent.Builder event = GitEvent.of("load");
             GitEvents.fire((only == null ? event.config() : event.project(only)).warning(note));
+        }
+    }
+
+    /** Those of {@code projects} whose folder holds something else than the gateway runs. */
+    private static List<String> stale(List<String> projects) {
+        return projects.stream().filter(p -> !LoadedProject.isOnDisk(getContext().getProjectManager(), p,
+                getProjectFolderPath(p))).toList();
+    }
+
+    /** Why {@code stale} are not live, for a person: {@code scan} is what the scan itself left to say, or null. */
+    private static String notLive(List<String> stale, List<String> known, String scan) {
+        List<String> said = new ArrayList<>();
+        List<String> broken = new ArrayList<>();
+        try (Stream<Path> folders = Files.list(getProjectFolderPath(stale.get(0)).getParent())) {
+            for (Path json : folders.map(f -> f.resolve("project.json")).filter(Files::exists).sorted().toList()) {
+                String name = json.getParent().getFileName().toString();
+                String fault = Files.isRegularFile(json) ? ProjectFile.fault(Files.readAllBytes(json)) : "it is a folder";
+                if (fault != null && stale.contains(name)) {
+                    said.add(ProjectLoad.unreadable(name, fault, known.contains(name)));
+                } else if (fault != null) {
+                    broken.add(name);
+                }
+            }
+        } catch (IOException e) {
+            logger.warn("Could not look for a project.json that keeps the projects from loading", e);
+        }
+        if (said.isEmpty()) {
+            said.add(!broken.isEmpty() ? ProjectLoad.held(stale, broken) : scan != null ? scan : ProjectLoad.READING);
+        }
+        return String.join(" ", said);
+    }
+
+    /**
+     * For an operation that changed nothing: loads {@code project} (null: every one) when the gateway still runs
+     * something else, as after an earlier load that did not finish. What is left goes to {@link ProjectLoad}.
+     */
+    public static void loadIfStale(String project) {
+        List<String> stale = stale(project != null ? List.of(project) : allOnDisk());
+        if (!stale.isEmpty()) {
+            load(stale, project);
+        }
+    }
+
+    /** Every folder of data/projects with a project.json. */
+    static List<String> allOnDisk() {
+        try (Stream<Path> folders = Files.list(GitManager.getDataFolderPath().resolve("projects"))) {
+            return folders.filter(f -> Files.exists(f.resolve("project.json"))).map(f -> f.getFileName().toString())
+                    .sorted().toList();
+        } catch (IOException e) {
+            logger.warn("Could not list the projects", e);
+            return List.of();
         }
     }
 
@@ -333,24 +366,5 @@ public class GitProjectManager {
         return paths.stream().filter(p -> p.startsWith("projects/") && p.indexOf('/', 9) > 9)
                 .map(p -> p.substring(9, p.indexOf('/', 9))).distinct()
                 .filter(p -> Files.isDirectory(getProjectFolderPath(p))).toList();
-    }
-
-    public static ResourceCollectionManifest loadProjectManifest(Path projectPath) throws IOException {
-        String json = new String(Files.readAllBytes(projectPath.resolve("project.json")), StandardCharsets.UTF_8);
-        JsonObject o = RESOURCE_GSON.fromJson(json, JsonObject.class);
-        if (o == null) {
-            throw new IOException("it is empty");
-        }
-
-        String title = (o.has("title") && !o.get("title").isJsonNull())
-                ? o.get("title").getAsString() : projectPath.getFileName().toString();
-        String description = (o.has("description") && !o.get("description").isJsonNull())
-                ? o.get("description").getAsString() : "";
-        boolean enabled = !o.has("enabled") || o.get("enabled").getAsBoolean();
-        boolean inheritable = o.has("inheritable") && o.get("inheritable").getAsBoolean();
-        String parent = (o.has("parent") && !o.get("parent").isJsonNull())
-                ? o.get("parent").getAsString() : "";
-
-        return new ResourceCollectionManifest(title, description, enabled, inheritable, parent);
     }
 }

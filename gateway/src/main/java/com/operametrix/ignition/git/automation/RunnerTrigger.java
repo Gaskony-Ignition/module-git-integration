@@ -90,6 +90,10 @@ public final class RunnerTrigger {
             // Runs even when the scheduled timer is off: that says "pull on demand only".
             ProjectLoad.take();
             String result = SyncScheduler.syncForRunner(sync);
+            if (result.equals("up to date")) {
+                // What came in before may not be live yet, as after a first call answered 500.
+                GitProjectManager.loadIfStale(project);
+            }
             String note = ProjectLoad.take();
             logger.info("Runner requested a sync of '{}': {}", project, result);
             JsonObject o = new JsonObject();
@@ -128,6 +132,9 @@ public final class RunnerTrigger {
         }
         ProjectLoad.take();
         String result = com.operametrix.ignition.git.managers.ConfigSync.syncNow();
+        if (result.equals("up to date")) {
+            GitProjectManager.loadIfStale(null);
+        }
         String note = ProjectLoad.take();
         logger.info("Runner requested a pull of the gateway repository: {}", result);
         JsonObject o = new JsonObject();

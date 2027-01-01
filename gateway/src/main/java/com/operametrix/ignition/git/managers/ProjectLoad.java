@@ -31,17 +31,33 @@ public final class ProjectLoad {
                 + " Put the file right before the gateway is restarted: Ignition does not start with one it cannot read.";
     }
 
+    /** Nothing loads while one project.json on the gateway is unreadable, whichever project's it is. */
+    static String held(java.util.List<String> stale, java.util.List<String> broken) {
+        return "The files are in place, but the gateway still runs the version before of " + String.join(", ", stale)
+                + ": Ignition loads no project while the project.json of " + String.join(", ", broken)
+                + " cannot be read, and does not start with it either. Put that file right first.";
+    }
+
+    /** {@code text} null: everything is live. */
     static void note(String text) {
-        NOTE.set(text);
+        NOTE.set(text == null ? "" : text);
     }
 
     /** What this thread's last load left to say, or null when everything is live; it stays. */
     public static String peek() {
-        return NOTE.get();
+        String note = NOTE.get();
+        return note == null || note.isEmpty() ? null : note;
     }
 
     /** {@link #peek}, once: also called before an operation, to drop what an earlier one left. */
     public static String take() {
+        String note = peek();
+        NOTE.remove();
+        return note;
+    }
+
+    /** {@link #take}, but "" when something was loaded and is live, and null only when nothing was loaded. */
+    public static String takeLoaded() {
         String note = NOTE.get();
         NOTE.remove();
         return note;

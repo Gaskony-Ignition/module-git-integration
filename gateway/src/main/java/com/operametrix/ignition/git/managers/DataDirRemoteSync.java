@@ -181,7 +181,11 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
                 throw new RuntimeException(e);
             }
         }
-        return pullFromBranch(branch, false, keepConflicts);
+        PullResult r = pullFromBranch(branch, false, keepConflicts);
+        if (!r.changed() && r.files().isEmpty() && GitManager.combined()) {
+            GitProjectManager.loadIfStale(null);
+        }
+        return r;
     }
 
     /** The branch Push sends to; the caller holds the lock. */
@@ -1018,10 +1022,14 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
      * @param changedPaths repo-relative paths, or null when any project may have changed
      */
     public static void applyProjects(List<String> changedPaths) {
+        if (changedPaths != null && changedPaths.isEmpty()) {
+            GitProjectManager.loadIfStale(null);
+            return;
+        }
         if (changedPaths != null && changedPaths.stream().noneMatch(p -> p.startsWith("projects/"))) {
             return;
         }
-        GitProjectManager.load(changedPaths == null ? getContext().getProjectManager().getNames()
+        GitProjectManager.load(changedPaths == null ? GitProjectManager.allOnDisk()
                 : GitProjectManager.projectsIn(changedPaths), null);
     }
 

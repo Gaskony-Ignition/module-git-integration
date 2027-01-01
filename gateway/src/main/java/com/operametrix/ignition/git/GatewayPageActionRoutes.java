@@ -190,6 +190,8 @@ public abstract class GatewayPageActionRoutes extends GatewayRouteBase {
                         .commit(p.commit()).message(p.message()).success());
                 GitAudit.record(GitAudit.PULL, who, project.trim(), p.branch(), p.commit(),
                         p.message() + "; from the Versioning page");
+            } else if (p.conflicts().isEmpty()) {
+                GitProjectManager.loadIfStale(project.trim());
             }
             JsonObject o = new JsonObject();
             o.addProperty("ok", true);

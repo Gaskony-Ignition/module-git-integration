@@ -11,11 +11,12 @@ upstream's; everything below is this fork.
   Designer now say that it is being pushed. A push sends the commits that were there when it began; later ones go
   with the next push.
 - A Pull, a release or any other operation that changes a project no longer says plain success when the running gateway does
-  not have the change yet, because its project scan is still running or has failed. The page and the Designer say that the files are
-  in place and the gateway is still reading its projects, and Logs has a warning. The change now goes live by itself
-  when the scan ends; before, it could wait for the next one.
-- A runner release or repo update whose project is not live yet fails its workflow step (500) instead of
-  looking deployed. Both answers have a new field, `live`, that a workflow can test (docs/AUTOMATION.md).
+  not have the change. The module now compares the loaded project with its folder. What keeps it back is
+  named, on the page, in the Designer and in Logs: a project scan that is still running or failed, or another project's unreadable
+  project.json, with which Ignition loads no project at all. A Pull with nothing new loads what is still missing.
+- A runner release or repo update whose project is not live fails its workflow step (500) instead of
+  looking deployed, and so does the same call sent again until it is. Both answers have a new field, `live`, that a
+  workflow can test (docs/AUTOMATION.md).
 - No action puts a project.json on disk that Ignition cannot read: with one there, the gateway does not start
   again. A Pull, a sync, a branch switch, a restore, a reset, a revert, a cherry-pick, a stash, a link, a release or
   any other operation that would bring one is refused before it changes anything, and says which project and why. The
@@ -25,15 +26,16 @@ upstream's; everything below is this fork.
 - After a Pull, a link or a release, Logs names folders that hold a `resource.json` of their own: Ignition
   shows nothing of what is inside them.
 - A remote changed or removed while a push runs is no longer put back when the push ends.
-  It delivers to the remote it began with, never to the new one.
-- Projects › Edit on the page: changing a project's Repository URL replaces the address. Git kept the old one beside it,
-  and a push then went to both.
+  It delivers to the remote it began with, never to the new one. The event and the audit row name what was sent and where.
+- Two pushes of one project at the same time no longer make one of them fail: the second waits for the first.
+- Projects › Edit on the page: changing a project's Repository URL leaves that one address. Git kept the old one beside it,
+  and a push then went to both. It changes the project's own remote when that is not called `origin`.
 - The Designer's Pull on a project of its own repository follows `pull.rebase` as well as
-  `branch.<name>.rebase`. A rebase that meets a conflict is undone and names the files; it used to leave the project in the
-  middle of the rebase.
-- A `.git/index.lock` left by a gateway that was stopped during a commit no longer blocks every commit after it: a stop
-  waits a few seconds for a running commit, and start-up removes a left-over lock unless another process may be
-  using it. A commit that meets one names the file.
+  `branch.<name>.rebase`, in every spelling git takes. The commits are put together before any file is written, so one that
+  conflicts changes nothing and names the files; it used to leave the project in the middle of the rebase. A branch set to
+  keep its merge commits (`merges`) that has one is refused.
+- A gateway that is stopped waits a few seconds for a running commit, so that no `.git/index.lock` is left to block every
+  commit after it. One that is there at start-up is named in Logs with its age, and a commit that meets one names the file.
 - Linking a project could fail with an internal error when git's background clean-up ran at that moment.
 - The Versioning page no longer stays scrolled when the trial banner arrives late, nor scrolls for a
   moment while it loads.

@@ -197,7 +197,7 @@ public final class ReleaseReceiver {
                             "Release " + label)
                     : null;
             ProjectLoad.take();
-            GitProjectManager.importNewProject(project);
+            GitProjectManager.importProject(project);
             GitProjectManager.reportHidden(project, "runner");
         } catch (Exception e) {
             return failed(project, "The release " + label + " is installed in the project folder, but recording or"

@@ -8,6 +8,7 @@ import com.operametrix.ignition.git.managers.BranchProtection;
 import com.operametrix.ignition.git.managers.ConfigAutoCommitter;
 import com.operametrix.ignition.git.managers.ConfigSync;
 import com.operametrix.ignition.git.managers.DataDirGitManager;
+import com.operametrix.ignition.git.managers.DesignerPush;
 import com.operametrix.ignition.git.managers.DesignerDiscard;
 import com.operametrix.ignition.git.managers.GitHubMerged;
 import com.operametrix.ignition.git.managers.GitImageManager;
@@ -473,7 +474,9 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             logger.info("Pull was successful.");
             // Nothing came in, nothing to load.
             org.eclipse.jgit.lib.ObjectId after = git.getRepository().resolve("HEAD");
-            if (!after.equals(before)) {
+            if (after.equals(before)) {
+                GitProjectManager.loadIfStale(projectName);
+            } else {
                 GitProjectManager.importProject(projectName);
                 GitProjectManager.reportEdited(git, ProjectScope.changedBetween(git.getRepository(), before, after),
                         projectName, userName);
@@ -525,26 +528,26 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
     protected boolean pushImpl(String projectName, String userName, String remoteName, boolean pushAllBranches, boolean pushTags, boolean forcePush) throws Exception {
         projectName = project(projectName);
         userName = caller(userName);
+        String url = remoteUrlQuietly(projectName, remoteName);
+        String branch = branchQuietly(projectName);
         try {
-            boolean ok = doPush(projectName, userName, remoteName, pushAllBranches, pushTags, forcePush);
-            GitEvents.fire(GitEvent.of(GitEvent.PUSH)
-                    .project(projectName).user(userName)
-                    .remote(remoteUrlQuietly(projectName, remoteName))
-                    .branch(branchQuietly(projectName)).commit(headQuietly(projectName))
-                    .message("Pushed to " + remoteName).success());
-            GitAudit.record(GitAudit.PUSH, userName, projectName, branchQuietly(projectName), headQuietly(projectName),
-                    "remote=" + remoteUrlQuietly(projectName, remoteName) + (forcePush ? "; forced" : "") + "; from the Designer");
-            return ok;
+            DesignerPush.Sent sent;
+            synchronized (GitManager.pushLockFor(GitManager.repoFor(projectName))) {
+                sent = doPush(projectName, userName, remoteName, pushAllBranches, pushTags, forcePush);
+            }
+            GitEvents.fire(GitEvent.of(GitEvent.PUSH).project(projectName).user(userName).remote(sent.remote())
+                    .branch(sent.branch()).commit(sent.commit()).message("Pushed to " + remoteName).success());
+            GitAudit.record(GitAudit.PUSH, userName, projectName, sent.branch(), sent.commit(),
+                    "remote=" + sent.remote() + (forcePush ? "; forced" : "") + "; from the Designer");
+            return true;
         } catch (Exception e) {
-            GitEvents.fire(GitEvent.of(GitEvent.PUSH)
-                    .project(projectName).user(userName)
-                    .remote(remoteUrlQuietly(projectName, remoteName))
-                    .branch(branchQuietly(projectName)).failure(GitEvents.reason(e)));
+            GitEvents.fire(GitEvent.of(GitEvent.PUSH).project(projectName).user(userName).remote(url)
+                    .branch(branch).failure(GitEvents.reason(e)));
             throw e;
         }
     }
 
-    private boolean doPush(String projectName, String userName, String remoteName, boolean pushAllBranches, boolean pushTags, boolean forcePush) throws Exception {
+    private DesignerPush.Sent doPush(String projectName, String userName, String remoteName, boolean pushAllBranches, boolean pushTags, boolean forcePush) throws Exception {
         PolicyGate.check(forcePush ? PolicyGate.Action.FORCE_PUSH : PolicyGate.Action.PUSH);
         if (!projectHasRemote(projectName)) {
             throw new RuntimeException("No remote repository configured. Add a remote before pushing.");
@@ -568,10 +571,8 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 }
                 sending = PushInFlight.begin(r, heads.values());
             }
-            PushCommand push = git.push();
-            push.setRemote(remoteName);
-            setAuthentication(push, projectName, userName, remoteName);
-            String url = git.getRepository().getConfig().getString("remote", remoteName, "url");
+            List<RefSpec> specs = List.of();
+            List<String> urls = ProjectRemote.addresses(git.getRepository(), remoteName);
             // Force with lease: each remote branch may only be overwritten if it is still where this
             // repository last saw it, so a colleague's commits pushed since then are not lost. Read
             // before the layout probe below fetches, or the lease would expect the newest state.
@@ -589,7 +590,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 GitConfigRemoteRecord gw = GitConfigRemoteRecord.get();
                 upstream = ProjectScope.pushTarget(git.getRepository(), remoteName,
                         gw == null ? null : gw.getBranch());
-                push.setRefSpecs(sent(heads, local, upstream));
+                specs = List.of(DesignerPush.spec(heads, local, upstream));
                 // Never push over a branch laid out another way or with unrelated history.
                 FetchCommand probe = git.fetch().setRemote(remoteName).setRemoveDeletedRefs(true);
                 setAuthentication(probe, projectName, userName, remoteName);
@@ -618,15 +619,12 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             }
 
             if (pushAllBranches) {
-                push.setRefSpecs(heads.keySet().stream().map(name -> sent(heads, name, name)).toList());
-            } else if (upstream == null && pushesToItself(git.getRepository(), remoteName, local)) {
-                push.setRefSpecs(sent(heads, local, local));
+                specs = heads.keySet().stream().map(name -> DesignerPush.spec(heads, name, name)).toList();
+            } else if (upstream == null && DesignerPush.toItself(git.getRepository(), remoteName, local)) {
+                specs = List.of(DesignerPush.spec(heads, local, local));
             }
-            if (pushTags) {
-                push.setPushTags();
-            }
+            List<org.eclipse.jgit.transport.RefLeaseSpec> leases = new ArrayList<>();
             if (forcePush) {
-                push.setForce(true);
                 org.eclipse.jgit.lib.Repository r = git.getRepository();
                 List<String> targets = new ArrayList<>();
                 if (pushAllBranches) {
@@ -636,42 +634,42 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 } else {
                     targets.add(upstream != null ? upstream : r.getBranch());
                 }
-                List<org.eclipse.jgit.transport.RefLeaseSpec> leases = new ArrayList<>();
                 for (String t : targets) {
                     org.eclipse.jgit.lib.ObjectId was = seen.get(t);
                     // Never fetched: lease on "does not exist", so an existing remote branch is not overwritten.
                     leases.add(new org.eclipse.jgit.transport.RefLeaseSpec("refs/heads/" + t,
                             (was == null ? org.eclipse.jgit.lib.ObjectId.zeroId() : was).name()));
                 }
-                push.setRefLeaseSpecs(leases);
             }
-            // To the address the credential above was picked for: the remote may have been changed while the
-            // check of its branches waited. A set-up git resolves by the remote's name is left to it.
-            boolean byAddress = upstream != null || pushAllBranches
-                    || pushesToItself(git.getRepository(), remoteName, local);
-            if (byAddress) {
-                push.setRemote(url);
-            }
-            Iterable<PushResult> results = push.call();
-            for (PushResult result : results) {
-                logger.trace(result.getMessages());
-                for (org.eclipse.jgit.transport.RemoteRefUpdate update : result.getRemoteUpdates()) {
-                    org.eclipse.jgit.transport.RemoteRefUpdate.Status status = update.getStatus();
-                    if (status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
-                        throw new RuntimeException("REJECTED_NONFASTFORWARD: Push rejected — the remote contains commits that the local branch does not have. "
-                                + "This typically happens after amending a commit that was already pushed.");
-                    } else if (status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_REMOTE_CHANGED) {
-                        throw new RuntimeException("Force push refused: " + update.getRemoteName() + " has commits"
-                                + " pushed since this repository last fetched. Fetch, look at them, then push again.");
-                    } else if (status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_NODELETE
-                            || status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_OTHER_REASON) {
-                        throw new RuntimeException("Push rejected: " + update.getMessage());
-                    }
+            // To the addresses read above, one after the other: the remote may have been changed while the check
+            // of its branches waited. A set-up git resolves by the remote's name is left to it.
+            boolean byAddress = !specs.isEmpty();
+            List<PushResult> results = new ArrayList<>();
+            List<String> reached = new ArrayList<>();
+            for (String to : byAddress ? urls : List.of(remoteName)) {
+                PushCommand push = git.push().setRemote(to).setForce(forcePush).setRefLeaseSpecs(leases);
+                setAuthentication(push, projectName, userName, remoteName);
+                if (byAddress) {
+                    push.setRefSpecs(specs);
                 }
+                if (pushTags) {
+                    push.setPushTags();
+                }
+                try {
+                    for (PushResult result : push.call()) {
+                        DesignerPush.refuseRejected(result);
+                        results.add(result);
+                    }
+                } catch (GitAPIException e) {
+                    throw new RuntimeException(ProjectRemote.andSent(PullGuard.error(e).getMessage(), reached), e);
+                } catch (com.operametrix.ignition.git.managers.Refusal e) {
+                    throw new RuntimeException(ProjectRemote.andSent(e.getMessage(), reached));
+                }
+                reached.add(to);
             }
             synchronized (lock) {
                 org.eclipse.jgit.lib.Repository r = git.getRepository();
-                if (ProjectRemote.stillAt(r, remoteName, url)) {
+                if (ProjectRemote.stillAt(r, remoteName, urls)) {
                     if (byAddress) {
                         // Git moves the tracking refs only for a push by the remote's name.
                         for (PushResult result : results) {
@@ -684,7 +682,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                     }
                 }
             }
-
+            return DesignerPush.Sent.of(results, upstream != null ? upstream : local);
         } catch (GitAPIException e) {
             logger.error(e.toString(), e);
             throw PullGuard.error(e);
@@ -693,26 +691,6 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 sending.close();
             }
         }
-        return true;
-    }
-
-    private static RefSpec sent(Map<String, org.eclipse.jgit.lib.ObjectId> heads, String local, String remoteBranch) {
-        org.eclipse.jgit.lib.ObjectId head = heads.get(local);
-        if (head == null) {
-            throw new RuntimeException("There is no branch with commits checked out to push.");
-        }
-        return new RefSpec(head.name() + ":refs/heads/" + remoteBranch);
-    }
-
-    /**
-     * Whether git's own rule for a push that names no branch sends this one to its namesake: no push rule
-     * is configured, and that is its upstream here. Any other set-up is left to git.
-     */
-    private static boolean pushesToItself(org.eclipse.jgit.lib.Repository r, String remote, String branch) {
-        org.eclipse.jgit.lib.StoredConfig c = r.getConfig();
-        return c.getString("push", null, "default") == null && c.getStringList("remote", remote, "push").length == 0
-                && remote.equals(c.getString("branch", branch, "remote"))
-                && ("refs/heads/" + branch).equals(c.getString("branch", branch, "merge"));
     }
 
     @Override
@@ -878,11 +856,11 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
     /** The session attribute that holds what {@link ProjectLoad} left for a Designer's last operation. */
     private static final String LOAD_NOTE = "git-module-load-note";
 
-    /** Kept with the Designer's session by {@link RpcErrors} after every call, until the Designer asks. */
+    /** What a call's load left, kept with the Designer's session until the Designer asks; "" (live) drops an older one. */
     static void keepLoadNote(String note) {
         RpcContext rpc = RpcDelegate.CURRENT_CONTEXT.get();
         if (note != null && rpc != null && rpc.session() != null) {
-            rpc.session().setAttribute(LOAD_NOTE, note);
+            rpc.session().setAttribute(LOAD_NOTE, note.isEmpty() ? null : note);
         }
     }
 
@@ -1946,7 +1924,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
         try {
             // Loaded before the history is fetched: a network failure then still leaves the gateway
             // running the files that are on disk.
-            GitProjectManager.importNewProject(projectName);
+            GitProjectManager.importProject(projectName);
             GitProjectManager.reportHidden(projectName, userName);
             GitTagManager.importTagManager(projectName);
             GitThemeManager.importTheme(projectName);
