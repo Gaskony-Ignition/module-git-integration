@@ -269,7 +269,8 @@ public final class PageCommit {
             }
         }
         requireClean(git, repo, "cherry-picking");
-        CherryPickResult res = git.cherryPick().include(c).call();
+        CherryPickResult res = ProjectFile.merging(r, r.resolve(Constants.HEAD), c.getParent(0), c,
+                git.cherryPick().include(c)::call);
         if (res.getStatus() == CherryPickResult.CherryPickStatus.OK) {
             ProjectScope.reauthorHead(git, authorName, authorEmail);
             return head(r);

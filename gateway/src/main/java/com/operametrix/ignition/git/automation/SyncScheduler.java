@@ -2,6 +2,7 @@ package com.operametrix.ignition.git.automation;
 
 import com.operametrix.ignition.git.managers.GitHubMerged;
 import com.operametrix.ignition.git.managers.GitManager;
+import com.operametrix.ignition.git.managers.ProjectFile;
 import com.operametrix.ignition.git.managers.ProjectScope;
 import com.operametrix.ignition.git.managers.PullGuard;
 import com.operametrix.ignition.git.managers.GitProjectManager;
@@ -326,6 +327,17 @@ public final class SyncScheduler {
                         }
                         return notMerged;
                     }
+                }
+
+                // Before the switch and the merge or reset below, so a refusal leaves the branch where it is.
+                ObjectId onto = switched ? repo.resolve("refs/heads/" + branch) : before;
+                if (switched && onto != null && !replace) {
+                    ProjectFile.check(repo, onto);
+                }
+                if (replace || onto == null) {
+                    ProjectFile.check(repo, tracked);
+                } else {
+                    ProjectFile.checkMerge(repo, onto, null, tracked);
                 }
 
                 if (replace) {

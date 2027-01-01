@@ -3,6 +3,7 @@ package com.operametrix.ignition.git.managers;
 import org.eclipse.jgit.api.CreateBranchCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.ResetCommand;
+import org.eclipse.jgit.lib.Constants;
 
 import java.nio.file.Path;
 
@@ -25,6 +26,10 @@ public final class ProjectLink {
      */
     public static Path checkoutOver(Git git, String project, String remoteName, String branch) throws Exception {
         return GitManager.inTree(git, () -> {
+            var tip = git.getRepository().resolve(Constants.R_REMOTES + remoteName + "/" + branch);
+            if (tip != null) {
+                ProjectFile.check(git.getRepository(), tip);
+            }
             Path backup = ProjectBackup.copyAside(project, git.getRepository().getWorkTree().toPath());
             try {
                 git.checkout()

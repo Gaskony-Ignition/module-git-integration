@@ -1859,6 +1859,16 @@ public class DataDirGitManager extends DataDirRemoteSync {
                                 GitHubMerged.firstRefusal("config", tip));
                     }
                 }
+                ObjectId onto = delivery && !branch.equals(repo.getBranch())
+                        ? repo.resolve(Constants.R_HEADS + branch) : before;
+                if (onto != null && !onto.equals(before)) {
+                    ProjectFile.check(repo, onto);
+                }
+                if (onto == null) {
+                    ProjectFile.check(repo, tip);
+                } else {
+                    ProjectFile.checkMerge(repo, onto, null, tip);
+                }
                 ConfigAutoCommitter.hold(30_000);
                 String switchedFrom = null;
                 try {

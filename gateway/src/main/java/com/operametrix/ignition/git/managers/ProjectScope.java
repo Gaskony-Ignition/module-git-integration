@@ -497,6 +497,9 @@ public final class ProjectScope {
                     + " changes (first: " + repo.toProjectPath(edited.iterator().next())
                     + "). Commit or discard them, then revert.");
         }
+        RevCommit reverted = r.parseCommit(id);
+        ObjectId parent = reverted.getParentCount() == 0 ? null : reverted.getParent(0);
+        ProjectFile.checkMerge(r, r.resolve(Constants.HEAD), id, parent);
         // Ignition rewrites the JSON it imports (after every pull), leaving files that differ from
         // HEAD only in formatting; HEAD's own bytes go back so they don't block the revert.
         Set<String> reformatted = new java.util.TreeSet<>(IgnitionReformat.reformatted(r, before));
@@ -507,7 +510,7 @@ public final class ProjectScope {
             co.call();
         }
         org.eclipse.jgit.api.RevertCommand cmd = git.revert().include(id);
-        RevCommit result = cmd.call();
+        RevCommit result = ProjectFile.merging(r, r.resolve(Constants.HEAD), id, parent, cmd::call);
         if (result == null) {
             List<String> unmerged = cmd.getUnmergedPaths();
             // Only a conflict wrote anything. FAILED (a file Ignition was saving) wrote nothing, even

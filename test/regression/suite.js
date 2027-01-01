@@ -702,6 +702,7 @@ async function sep1() {
   await conflictsSeparate();
   await editsDuringPull();
   await meanwhileSeparate();
+  await unreadableProjectFile();
   await check('history, commit-files and file-diff take ?project= (Separate)', async () => {
     const h = (await api('GET', '/history?project=Example_B&skip=0&limit=5')).json.commits || [];
     const f = (await api('GET', `/commit-files?project=Example_B&hash=${ls.b}`)).json;
@@ -1823,6 +1824,114 @@ async function dropProjects(names) {
   asGw(`rm -rf ${names.map((p) => `${DATA}/projects/${p}`).join(' ')}`);
   await scanProjects();
 }
+// What the module may not change when it refuses: files, index, branches, stashes and HEAD of a repository.
+function treeOf(dir) {
+  const state = { head: cgit(dir, 'symbolic-ref HEAD'), refs: cgit(dir, "for-each-ref --format='%(refname) %(objectname)' refs/heads refs/stash refs/tags"),
+    index: cgit(dir, 'ls-files -s'), status: cgit(dir, 'status --porcelain'), files: dexec(`cd ${DATA}/${dir} && find . -path ./.git -prune -o -type f -exec md5sum {} +`).split('\n').sort(),
+    open: dexec(`cd ${DATA}/${dir} && ls .git/MERGE_HEAD .git/info/attributes 2>/dev/null || true`) };
+  if (!/project\.json/.test(state.index) || !state.files.some((f) => f.endsWith(' ./project.json')) || !state.refs) throw new Error(`state of ${dir} not read: ${JSON.stringify(state).slice(0, 300)}`);
+  return JSON.stringify(state);
+}
+const REFUSED = (p) => new RegExp(`Nothing was changed: ${p}'s project\\.json in \\S.* cannot be read \\(.+\\)`);
+// A project.json Ignition cannot read stops it from starting: no way into a project's folder may bring one.
+// Each surface has a project of its own; the gateway is then restarted with all of them.
+async function unreadableProjectFile() {
+  const T = Date.now().toString(36).slice(-5);
+  const [P, Q, S, B, C] = ['page', 'des', 'rel', 'upd', 'timer'].map((n) => `up_${n}_${T}`);
+  const all = [P, Q, S, B, C];
+  const BAD = '{ not json\n';
+  for (const p of all) {
+    await ownProject(p, { 'project.json': PJ(p), ...resource('m', 'x = 0') });
+    // A branch with another fault: an empty file.
+    remoteCommit('dev', p, 'git checkout -q -b broken && : > project.json && git commit -qam empty && git push -q origin broken');
+    if (p !== S) remoteFiles('dev', p, { 'project.json': BAD, ...resource('m', 'x = 1') }, 'broken');
+  }
+  if (!E.RUNNER_TOKEN) E.RUNNER_TOKEN = (await api('POST', '/runner', { enabled: true, generateToken: true })).json.token;
+  const runner = { Authorization: 'Bearer ' + E.RUNNER_TOKEN };
+  const still = async (p, before) => treeOf(`projects/${p}`) === before && (await inGateway(p, 'm')) === 'x = 0\n' && (await titleOf(p)) === p;
+
+  await check('An unreadable project.json is refused by the page (Pull, Pull and resolve, a branch switch): it says which project and that nothing was changed, and nothing is', async () => {
+    const before = treeOf(`projects/${P}`);
+    await api('POST', '/project-fetch', { project: P });
+    const got = { pull: await api('POST', '/project-pull', { project: P }), resolve: await api('POST', '/project-pull', { project: P, resolve: true }),
+      switch: await api('POST', '/branch-checkout', { project: P, branch: 'origin/broken' }) };
+    const same = await still(P, before);
+    return pass(Object.values(got).every((r) => r.status === 409 && REFUSED(P).test(r.json.error)) && /Put projects\/\S+\/project\.json right in the remote first/.test(got.pull.json.error) && same,
+      `unchanged=${same}; ${Object.entries(got).map(([k, r]) => `${k} ${r.status} ${r.text.slice(0, 300)}`).join('; ')}`);
+  });
+  await check('An unreadable project.json is refused to a Designer (Pull, Pull with commits of its own, Pull with pull.rebase, a branch switch): it says so and nothing is changed', async () => {
+    const before = treeOf(`projects/${Q}`);
+    const got = [];
+    const one = async (what, args, was) => {
+      const [r] = await designerRpc(Q, [args]);
+      got.push([what, REFUSED(Q).test(r.error || ''), await still(Q, was), JSON.stringify(r).slice(0, 200)]);
+    };
+    await one('pull', pullArgs(Q), before);
+    await one('switch', ['checkoutBranch', Q, 'origin/broken'], before);
+    writeIn(`projects/${Q}/own.txt`, 'own\n');
+    cgit(`projects/${Q}`, 'add own.txt'); cgit(`projects/${Q}`, 'commit -q -m own');
+    const own = treeOf(`projects/${Q}`);
+    await one('merge', pullArgs(Q), own);
+    cgit(`projects/${Q}`, 'config pull.rebase true');
+    await one('rebase', pullArgs(Q), own);
+    cgit(`projects/${Q}`, 'config --unset pull.rebase');
+    return pass(got.every((g) => g[1] && g[2]), got.map((g) => `${g[0]} refused=${g[1]} unchanged=${g[2]} ${g[3]}`).join('; '));
+  });
+  await check('An unreadable project.json is refused to the runner: a release and a repo update answer a failure with live false or nothing installed, and nothing is changed', async () => {
+    await api('POST', '/delivery', { project: S, delivery: 'runner-release' });
+    await api('POST', '/delivery', { project: B, delivery: 'runner-repo', branch: 'main' });
+    const [s0, b0] = [treeOf(`projects/${S}`), treeOf(`projects/${B}`)];
+    const t0 = gwNow();
+    const out = path.join(E.STATE_DIR, 'up.zip');
+    const z = spawnSync('python3', ['-I', '-c', 'import sys, json, zipfile\nwith zipfile.ZipFile(sys.argv[1], "w") as z:\n    [z.writestr(n, t) for n, t in json.loads(sys.argv[2]).items()]',
+      out, JSON.stringify({ 'project.json': BAD, ...resource('m', 'x = 1') })], { encoding: 'utf8' });
+    if (z.status !== 0) throw new Error('zip: ' + z.stderr);
+    const rel = await call('POST', `${GW}/data/git-config/runner-release?project=${S}&version=1`, fs.readFileSync(out), { ...runner, 'Content-Type': 'application/zip' });
+    const upd = await call('POST', `${GW}/data/git-config/runner-sync`, { project: B }, runner);
+    const same = [await still(S, s0), await still(B, b0)];
+    const ev = (await events()).filter((e) => e.outcome === 'failure' && Date.parse(e.timestamp) >= t0 - 1000);
+    const said = [S, B].map((p) => ev.some((e) => e.project === p && REFUSED(p).test(e.message)));
+    return pass(rel.status >= 400 && REFUSED(S).test(rel.json.error) && rel.json.installed !== true && upd.status === 500 && upd.json.ok === false && upd.json.live === false
+      && REFUSED(B).test(upd.json.result) && same.every(Boolean) && said.every(Boolean),
+    `unchanged ${same}; events ${said}; release ${rel.status} ${rel.text.slice(0, 300)}; update ${upd.status} ${upd.text.slice(0, 300)}`);
+  });
+  await check('An unreadable project.json is refused to the sync timer: an event says so, on its own, and nothing is changed', async () => {
+    const before = treeOf(`projects/${C}`);
+    const t0 = gwNow();
+    const bad = [];
+    for (const delivery of ['sync-pull', 'sync-replace']) {
+      const t = gwNow();
+      await api('POST', '/delivery', { project: C, delivery, branch: 'main', intervalSeconds: 30 });
+      const ev = await until(async () => (await eventsSince(t, 'sync')).find((e) => e.project === C && e.outcome === 'failure' && REFUSED(C).test(e.message)), 90000, 2000);
+      const same = await still(C, before);
+      if (!ev || !same) bad.push(`${delivery}: event ${ev ? 'yes' : 'none'}, unchanged ${same}`);
+    }
+    await api('POST', '/delivery', { project: C, delivery: 'off' });
+    return pass(!bad.length, `${bad.join('; ')} events ${JSON.stringify((await eventsSince(t0, 'sync')).filter((e) => e.project === C).map((e) => e.message)).slice(0, 400)}`);
+  });
+  await check('After every one of those refusals the gateway restarts, with each project as it was; put right in the remote, the next Pull brings it in', async () => {
+    rsh(`docker restart ${E.CONTAINER} >/dev/null`);
+    const status = () => (spawnSync('curl', ['-s', '-m3', GW + '/StatusPing'], { encoding: 'utf8' }).stdout || '');
+    const state = await until(async () => { const x = status(); return /RUNNING|FAULTED/.test(x) ? x : null; }, 300000, 3000);
+    if (!/RUNNING/.test(state || '')) {
+      // The files as the remote had them first, so that the rest of the suite has a gateway.
+      for (const p of all) writeIn(`projects/${p}/project.json`, PJ(p));
+      await bounce();
+      return pass(false, `the gateway did not start: ${(state || 'no answer').slice(0, 300)}`);
+    }
+    await bounce();
+    const then = [];
+    for (const p of all) then.push(`${await titleOf(p)} ${await inGateway(p, 'm')}`);
+    for (const p of [P, Q, B, C]) remoteFiles('dev', p, { 'project.json': PJ(`${p} fixed`) }, 'mended');
+    const pulled = [];
+    for (const p of [P, Q, B, C]) {
+      const r = p === Q ? (await designerRpc(Q, [pullArgs(Q)]))[0] : await api('POST', '/project-pull', { project: p });
+      pulled.push((p === Q ? r.value === true : ok(r)) && (await titleOf(p)) === `${p} fixed` && (await inGateway(p, 'm')) === 'x = 1\n');
+    }
+    return pass(then.every((x, i) => x === `${all[i]} x = 0\n`) && pulled.every(Boolean), `after the restart ${JSON.stringify(then)}; then pulled ${pulled}`);
+  });
+  await dropProjects(all);
+}
 // op while the git server holds it at file (hold-<repo>: its first fetch; hold-push-<repo>: the push itself);
 // meanwhile() runs once it is held, and the hold ends when that has answered.
 async function whileHeld(file, op, meanwhile) {
@@ -1951,17 +2060,19 @@ async function meanwhileSeparate() {
     return pass(ok(rel) && rel.json.ok === true && rel.json.live === true && ok(upd) && upd.json.ok === true && upd.json.live === true && !upd.json.error,
       `release ${rel.status} ${rel.text.slice(0, 200)}; update ${upd.status} ${upd.text.slice(0, 200)}`);
   });
-  await check('A Pull that brings an unreadable project.json says that it pulled and that the gateway still runs the version before, by the page and by a Designer, with an event; put right by the next Pull, all of it is live', async () => {
+  await check('A project whose project.json on disk was already unreadable: a Pull of something else says that the gateway still runs the version before, by the page and by a Designer, with an event; the next Pull brings the good one in and all of it is live', async () => {
     const t0 = gwNow();
-    for (const p of [P, Q]) remoteFiles('dev', p, { 'project.json': '{ not json\n', ...resource('m', 'x = 2') }, 'broken');
-    let page, des, then;
-    try {
-      page = await api('POST', '/project-pull', { project: P });
-      des = await designerRpc(Q, [pullArgs(Q), ['takeLoadNote', Q]]);
-      then = [await inGateway(P, 'm'), await inGateway(Q, 'm'), await titleOf(P)];
-    } finally {
-      for (const p of [P, Q]) remoteFiles('dev', p, { 'project.json': PJ(`${p} 3`) }, 'mended');
+    for (const p of [P, Q]) {
+      // By hand on the gateway, as nothing of the module writes one, and in the remote's history too.
+      writeIn(`projects/${p}/project.json`, '{ not json\n');
+      cgit(`projects/${p}`, 'commit -q -m "broken by hand" -- project.json');
+      await api('POST', '/project-push', { project: p });
+      remoteFiles('dev', p, resource('m', 'x = 2'), 'two');
     }
+    const page = await api('POST', '/project-pull', { project: P });
+    const des = await designerRpc(Q, [pullArgs(Q), ['takeLoadNote', Q]]);
+    const then = [await inGateway(P, 'm'), await inGateway(Q, 'm'), await titleOf(P)];
+    for (const p of [P, Q]) remoteFiles('dev', p, { 'project.json': PJ(`${p} 3`) }, 'mended');
     const ev = (await eventsSince(t0, 'load')).filter((e) => /project\.json cannot be read/.test(e.message)).map((e) => e.project);
     const NOTE = new RegExp(`^${P}'s project\\.json cannot be read \\(.+\\), so the gateway still runs the version before\\..*does not start`);
     const fixed = [await api('POST', '/project-pull', { project: P }), await api('POST', '/project-pull', { project: Q })];
@@ -2054,6 +2165,37 @@ async function meanwhileSeparate() {
 }
 
 // Combined: the same for the gateway repository, whose Push runs outside its lock.
+// The gateway repository holds every project: one unreadable project.json refuses the whole operation.
+async function unreadableProjectFileCombined() {
+  await check('An unreadable project.json of any project is refused to the gateway repository (Combined): Pull, Pull and resolve, Match remote, Update from a branch, a branch switch and the Designer\'s Pull say which project, and nothing is changed; put right, the Pull goes in', async () => {
+    const T = Date.now().toString(36).slice(-6);
+    const quiet = () => until(async () => (await api('GET', '/remote')).json.holdMs === 0 && cgit('.', 'status --porcelain') === '', 90000, 1000);
+    await quiet();
+    const pushed = await api('POST', '/push', {});
+    const f = 'projects/Example_B/project.json';
+    const good = cgit('.', `show HEAD:${f}`) + '\n';
+    remoteCommit('dev', 'gateway', `git checkout -q -b up-${T} && : > ${f} && git commit -qam empty && git push -q origin up-${T}`);
+    remoteCommit('dev', 'gateway', `echo '[]' > ${f} && echo ${T} > projects/Example_A/up-${T}.txt && git add -A && git commit -qm "broken ${T}"`);
+    await quiet();
+    const state = () => cgit('.', "for-each-ref --format='%(refname) %(objectname)' refs/heads refs/stash refs/tags") + cgit('.', 'symbolic-ref HEAD') + cgit('.', 'ls-files -s | md5sum') + cgit('.', 'status --porcelain') + fileIn(f);
+    await api('POST', '/config-fetch', {});
+    const before = state();
+    const got = {};
+    got.pull = await api('POST', '/config-pull', {});
+    got.resolve = await api('POST', '/config-pull', { resolve: true });
+    const shown = await api('POST', '/config-match-remote', { confirm: false });
+    got.match = await api('POST', '/config-match-remote', { confirm: true, head: shown.json.head, previewId: shown.json.previewId });
+    got.switch = await api('POST', '/branch-checkout', { repo: 'config', branch: `origin/up-${T}` });
+    got.update = await api('POST', '/config-update-from', { branch: 'main' });
+    const [des] = await designerRpc('Example_A', [pullArgs('Example_A')]);
+    const same = state() === before;
+    remoteCommit('dev', 'gateway', `echo ${b64(good)} | base64 -d > ${f} && git commit -qam "mended ${T}"`);
+    const then = await api('POST', '/config-pull', {});
+    const inNow = fileIn(`projects/Example_A/up-${T}.txt`).trim() === T;
+    return pass(ok(pushed) && Object.values(got).every((r) => r.status >= 400 && REFUSED('Example_B').test(r.json.error)) && REFUSED('Example_B').test(des.error || '') && same && ok(then) && inNow,
+      `push ${pushed.status}; unchanged=${same}; ${Object.entries(got).map(([k, r]) => `${k} ${r.status} ${r.text.slice(0, 200)}`).join('; ')}; Designer ${JSON.stringify(des).slice(0, 200)}; then ${then.status} ${then.text.slice(0, 160)} in=${inNow}`);
+  });
+}
 async function meanwhileCombined() {
   const designerPush = async () => (await designerRpc('Example_A', [['push', 'Example_A', 'admin', 'origin', false, false, false]]))[0];
   const quiet = () => until(async () => (await api('GET', '/remote')).json.holdMs === 0 && cgit('.', 'status --porcelain') === '', 90000, 1000);
@@ -2549,6 +2691,7 @@ async function comb() {
   });
   await editsDuringPull(true);
   await meanwhileCombined();
+  await unreadableProjectFileCombined();
   await check('Update from remote waiting on a slow remote holds up no commit (Combined): the page\'s and the Designer\'s are made while it waits, and it then refuses rather than discard them', async () => {
     const T = Date.now().toString(36);
     await until(async () => cgit('.', 'status --porcelain') === '', 60000, 1000);

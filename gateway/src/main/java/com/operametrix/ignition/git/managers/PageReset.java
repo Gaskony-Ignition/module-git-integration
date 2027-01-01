@@ -162,6 +162,7 @@ public final class PageReset {
         String backup = null;
         Set<String> changed = new LinkedHashSet<>();
         if (mode == Mode.HARD) {
+            ProjectFile.check(r, target);
             List<String> dirty = overwritten(git, target);
             backup = writeBackup(r, before, dirty, "reset", who);
             changed.addAll(ProjectScope.changedBetween(r, before, target));
@@ -211,6 +212,7 @@ public final class PageReset {
         if (files.isEmpty()) {
             throw new IllegalArgumentException("Tick at least one resource to discard.");
         }
+        ProjectFile.check(r, head, files);
         String backup = writeBackup(r, head, new ArrayList<>(files), "discard", who);
         List<String> list = new ArrayList<>(files);
         ResetCommand unstage = git.reset();

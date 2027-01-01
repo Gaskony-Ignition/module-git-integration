@@ -183,14 +183,16 @@ public class GitProjectManager {
         String note = scanProjects(projectManager, SCAN_WAIT_MS);
         for (String name : written) {
             Path json = getProjectFolderPath(name).resolve("project.json");
-            if (Files.exists(json)) {
-                try {
-                    loadProjectManifest(json.getParent());
-                } catch (IOException | RuntimeException e) {
-                    logger.warn("The project.json of '" + name + "' cannot be read.", e);
-                    note = (note == null ? "" : note + " ") + ProjectLoad.unreadable(name, GitEvents.reason(e),
-                            known.contains(name));
-                }
+            // Never one an operation of this module brought (ProjectFile refuses it): it was on disk already.
+            String fault = null;
+            try {
+                fault = Files.exists(json) ? ProjectFile.fault(Files.readAllBytes(json)) : null;
+            } catch (IOException e) {
+                fault = GitEvents.reason(e);
+            }
+            if (fault != null) {
+                logger.warn("The project.json of '" + name + "' cannot be read: " + fault);
+                note = (note == null ? "" : note + " ") + ProjectLoad.unreadable(name, fault, known.contains(name));
             }
         }
         ProjectLoad.note(note);

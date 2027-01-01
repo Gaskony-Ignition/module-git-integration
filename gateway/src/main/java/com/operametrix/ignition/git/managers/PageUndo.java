@@ -289,31 +289,40 @@ public final class PageUndo {
         switch (a.kind()) {
             case "commit", "amend", "revert", "cherry-pick", "reset" -> {
                 List<String> paths = ProjectScope.changedBetween(r, after, before);
+                boolean tree = !"commit".equals(a.kind()) && !"amend".equals(a.kind())
+                        && (!"reset".equals(a.kind()) || "hard".equals(a.mode()));
+                List<String> saved = "reset".equals(a.kind()) && a.backup() != null ? backupPaths(r, a) : List.of();
+                if (tree) {
+                    // A file the backup is laid over is written as the backup has it.
+                    ProjectFile.check(r, before, paths.stream().filter(p -> !saved.contains(p)).toList());
+                }
+                if (!saved.isEmpty()) {
+                    ProjectFile.check(r, r.resolve(a.backup() + "^{commit}"), saved);
+                }
                 move(r, a.branch(), after, before);
                 if (!paths.isEmpty()) {
                     ResetCommand idx = git.reset().setRef(before.name());
                     paths.forEach(idx::addPath);
                     idx.call();
                 }
-                boolean tree = !"commit".equals(a.kind()) && !"amend".equals(a.kind())
-                        && (!"reset".equals(a.kind()) || "hard".equals(a.mode()));
                 if (tree) {
                     PageReset.putBack(git, before, paths);
                     changed.addAll(paths);
                 }
-                if ("reset".equals(a.kind()) && a.backup() != null) {
-                    List<String> saved = backupPaths(r, a);
+                if (!saved.isEmpty()) {
                     PageReset.putBack(git, r.resolve(a.backup() + "^{commit}"), saved);
                     changed.addAll(saved);
                 }
             }
             case "discard" -> {
                 List<String> saved = backupPaths(r, a);
+                ProjectFile.check(r, r.resolve(a.backup() + "^{commit}"), saved);
                 PageReset.putBack(git, r.resolve(a.backup() + "^{commit}"), saved);
                 changed.addAll(saved);
             }
             case "stash" -> changed.addAll(PageStash.apply(git, repo, "config".equals(target), a.name(), true).files());
             case "pop", "apply" -> {
+                ProjectFile.check(r, before, a.paths());
                 PageReset.putBack(git, before, a.paths());
                 changed.addAll(a.paths());
                 if ("pop".equals(a.kind())) {

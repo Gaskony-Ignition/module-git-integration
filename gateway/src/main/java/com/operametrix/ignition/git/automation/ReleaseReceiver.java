@@ -6,6 +6,8 @@ import com.operametrix.ignition.git.managers.GitManager;
 import com.operametrix.ignition.git.managers.GitProjectManager;
 import com.operametrix.ignition.git.managers.ProjectBackup;
 import com.operametrix.ignition.git.managers.ProjectLoad;
+import com.operametrix.ignition.git.managers.ProjectFile;
+import com.operametrix.ignition.git.managers.Refusal;
 import com.operametrix.ignition.git.managers.RepoLocator;
 import com.operametrix.ignition.git.managers.SafePaths;
 import com.operametrix.ignition.git.records.GitRunnerRecord;
@@ -136,6 +138,11 @@ public final class ReleaseReceiver {
             if (!Files.isRegularFile(staged.resolve("project.json"))) {
                 throw new Refused(HttpServletResponse.SC_BAD_REQUEST,
                         "the zip has no project.json at its root, so it is not a project export");
+            }
+            try {
+                ProjectFile.checkFolder(staged, project, "the release zip");
+            } catch (Refusal e) {
+                throw new Refused(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
             }
             // A release carries no repository of its own; one in the zip would replace ours.
             deleteRecursively(staged.resolve(".git"));

@@ -415,6 +415,7 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
     static void moveToRemote(Git git, String branch, ObjectId remoteId, boolean fresh) throws Exception {
         Repository repo = git.getRepository();
         GitManager.inTree(git, () -> {
+            ProjectFile.check(repo, remoteId);
             // Under the tree lock and immediately before the reset: a save made while this waited
             // for the lock is caught here instead of being lost to the reset.
             if (!fresh) {
@@ -563,6 +564,14 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
                     return remoteId.abbreviate(7).name();
                 }
             } catch (RuntimeException e) {
+                if (fresh && e instanceof Refusal) {
+                    // Nothing was laid down, so the repository made above goes too.
+                    try {
+                        DataDirGitManager.deleteRecursively(dataDir().resolve(".git"));
+                    } catch (java.io.IOException ex) {
+                        logger.warn("Could not remove the repository made for an update that was refused", ex);
+                    }
+                }
                 throw e;
             } catch (Exception e) {
                 logger.error("Update-from-remote failed", e);
@@ -797,6 +806,7 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
                     throw new RuntimeException("The uncommitted changes differ from the list that was shown. "
                             + "Open Match remote again to see what it would discard now.");
                 }
+                ProjectFile.check(repo, tip);
                 ObjectId applied = repo.resolve(SYNCED_REF);
                 if (!manual && !tip.equals(applied)) {
                     String notMerged = GitHubMerged.refusal(repo, tip, remote.getUri());
@@ -908,6 +918,9 @@ public abstract class DataDirRemoteSync extends DataDirIgnoreTree {
                     throw new RuntimeException("Commit not found: " + commitHash);
                 }
                 shortHash = id.abbreviate(7).name();
+                if (!GitManager.combined()) {
+                    ProjectFile.check(git.getRepository(), id);
+                }
             } catch (RuntimeException e) {
                 throw e;
             } catch (Exception e) {

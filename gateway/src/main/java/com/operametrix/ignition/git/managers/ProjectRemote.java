@@ -198,7 +198,8 @@ public final class ProjectRemote {
             Repository r = git.getRepository();
             String branch = r.getBranch();
             BranchTrackingStatus tracking = BranchTrackingStatus.of(r, branch);
-            if (tracking != null) {
+            if (tracking != null && r.resolve(tracking.getRemoteTrackingBranch()) != null) {
+                ProjectFile.checkMerge(r, r.resolve(Constants.HEAD), null, r.resolve(tracking.getRemoteTrackingBranch()));
                 ProjectScope.restoreReformatted(git, r.resolve(tracking.getRemoteTrackingBranch()));
             }
             org.eclipse.jgit.lib.StoredConfig config = r.getConfig();
@@ -206,6 +207,9 @@ public final class ProjectRemote {
             String theirs = Repository.shortenRefName(merge == null ? branch : merge);
             String url = config.getString("remote", remote, "url");
             ObjectId tip = r.resolve(Constants.R_REMOTES + remote + "/" + theirs);
+            if (tip == null) {
+                tip = fetched(r, theirs);
+            }
             if (tip == null || url == null
                     || r.getRepositoryState() != org.eclipse.jgit.lib.RepositoryState.SAFE) {
                 org.eclipse.jgit.api.PullResult p = pull.call();
@@ -223,7 +227,7 @@ public final class ProjectRemote {
             if (ff != null) {
                 m.setFastForward(MergeCommand.FastForwardMode.valueOf(ff));
             }
-            org.eclipse.jgit.api.MergeResult result = m.call();
+            org.eclipse.jgit.api.MergeResult result = ProjectFile.merging(r, r.resolve(Constants.HEAD), null, tip, m::call);
             return new DesignerPull(result.getMergeStatus().isSuccessful(), result);
         }
     }
@@ -245,6 +249,7 @@ public final class ProjectRemote {
         if (PushInFlight.any(r)) {
             throw new Refusal(set + "a push of its commits is still running. Pull again once it has ended.");
         }
+        checkRebase(r, theirs, tip, set);
         // A rebase wants a clean tree, and Ignition's rewrite of the files it imported is no edit.
         Set<String> reformatted = IgnitionReformat.reformatted(r, git.status().call());
         if (!reformatted.isEmpty()) {
@@ -267,6 +272,42 @@ public final class ProjectRemote {
                 : "its commits conflict with " + theirs + " in\n" + named(conflicts))
                 + "\nThe rebase was undone and nothing was changed. The Versioning page's Pull merges instead,"
                 + "\nand can leave the conflicts open to resolve there.");
+    }
+
+    /**
+     * The commits put on top one by one, for the project's own file only: a rebase writes the remote's
+     * version first and then each commit's, and one that conflicts leaves conflict markers until it is undone.
+     */
+    private static void checkRebase(Repository r, String theirs, ObjectId tip, String set) throws Exception {
+        try (org.eclipse.jgit.revwalk.RevWalk w = new org.eclipse.jgit.revwalk.RevWalk(r)) {
+            w.markStart(w.parseCommit(r.resolve(Constants.HEAD)));
+            w.markUninteresting(w.parseCommit(tip));
+            w.setRevFilter(org.eclipse.jgit.revwalk.filter.RevFilter.NO_MERGES);
+            w.sort(org.eclipse.jgit.revwalk.RevSort.TOPO);
+            w.sort(org.eclipse.jgit.revwalk.RevSort.REVERSE, true);
+            ProjectFile.Replay on = new ProjectFile.Replay(r, tip);
+            for (org.eclipse.jgit.revwalk.RevCommit c : w) {
+                if (!on.add(c.getParentCount() == 0 ? null : c.getParent(0), c)) {
+                    throw new Refusal(set + "its commits conflict with " + theirs + " in\nproject.json"
+                            + "\nNothing was changed. The Versioning page's Pull merges instead,"
+                            + "\nand can leave the conflicts open to resolve there.");
+                }
+            }
+            on.checkResult();
+        }
+    }
+
+    /** The commit a fetch brought for {@code branch} with no tracking ref for it, or null. */
+    private static ObjectId fetched(Repository r, String branch) throws java.io.IOException {
+        java.nio.file.Path f = r.getDirectory().toPath().resolve(Constants.FETCH_HEAD);
+        if (java.nio.file.Files.isRegularFile(f)) {
+            for (String line : java.nio.file.Files.readAllLines(f)) {
+                if (line.contains("\tbranch '" + branch + "' of ")) {
+                    return ObjectId.fromString(line.substring(0, 40));
+                }
+            }
+        }
+        return null;
     }
 
     private static String named(java.util.Collection<String> files) {

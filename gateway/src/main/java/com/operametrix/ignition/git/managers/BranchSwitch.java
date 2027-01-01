@@ -84,6 +84,8 @@ public final class BranchSwitch {
                     + " Use Join remote history to take on another gateway's branch.", List.of());
         }
 
+        ProjectFile.check(repo, repo.resolve(exists ? Constants.R_HEADS + local : Constants.R_REMOTES + target));
+
         // Config's own pending changes are committed, not refused: it auto-commits anyway.
         if (gateway && commitConfig != null) {
             commitConfig.run();

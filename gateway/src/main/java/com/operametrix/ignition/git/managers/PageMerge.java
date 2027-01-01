@@ -176,6 +176,7 @@ public final class PageMerge {
                             + " gateway could not load it: " + e.getMessage());
                 }
             }
+            ProjectFile.check(r, p, content.getBytes(StandardCharsets.UTF_8), "the merged text");
             Path f = SafePaths.resolve(work, p);
             Files.createDirectories(f.getParent());
             Files.write(f, content.getBytes(StandardCharsets.UTF_8));
@@ -184,6 +185,9 @@ public final class PageMerge {
         }
         int st = "ours".equals(take) ? DirCacheEntry.STAGE_2 : DirCacheEntry.STAGE_3;
         DirCache dc = r.readDirCache();
+        for (String p : files) {
+            ProjectFile.check(r, p, blob(r, stage(dc, p, st)), take);
+        }
         for (String p : files) {
             ObjectId id = stage(dc, p, st);
             Path f = SafePaths.resolve(work, p);
@@ -235,6 +239,7 @@ public final class PageMerge {
             paths.addAll(ProjectScope.incoming(r, theirs));
         }
         List<String> changed = ProjectScope.mergeWrote(r, paths, theirs);
+        ProjectFile.check(r, r.resolve(Constants.HEAD), changed);
         String backup = PageReset.writeBackup(r, r.resolve(Constants.HEAD), changed, "merge-abort", who);
         PageReset.prune(r, System.currentTimeMillis());
         ProjectScope.abortMerge(git, theirs);

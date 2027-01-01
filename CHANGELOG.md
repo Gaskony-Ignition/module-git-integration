@@ -16,8 +16,12 @@ upstream's; everything below is this fork.
   when the scan ends; before, it could wait for the next one.
 - A runner release or repo update whose project is not live yet fails its workflow step (500) instead of
   looking deployed. Both answers have a new field, `live`, that a workflow can test (docs/AUTOMATION.md).
-- A Pull that brings a project.json Ignition cannot read says that it pulled and that the gateway still runs
-  the version before, where it showed a parser error. It also warns that Ignition does not start with such a file.
+- No action puts a project.json on disk that Ignition cannot read: with one there, the gateway does not start
+  again. A Pull, a sync, a branch switch, a restore, a reset, a revert, a cherry-pick, a stash, a link, a release or
+  any other operation that would bring one is refused before it changes anything, and says which project and why. The
+  good version always comes in. Before, a Pull took it and showed a parser error.
+- A project.json that both sides of a merge changed on the same lines stays in conflict as before, but with this
+  gateway's version on disk, not one full of conflict markers, which stopped a restart too.
 - After a Pull, a link or a release, Logs names folders that hold a `resource.json` of their own: Ignition
   shows nothing of what is inside them.
 - A remote changed or removed while a push runs is no longer put back when the push ends.

@@ -109,6 +109,7 @@ public final class PageStash {
         if (files.isEmpty()) {
             throw new Refusal("Nothing to stash: " + where(repo, config) + " has no uncommitted change.");
         }
+        ProjectFile.check(r, head, files);
         Set<String> untracked = git.status().call().getUntracked();
         List<String> tracked = files.stream().filter(f -> !untracked.contains(f)).toList();
         List<String> loose = files.stream().filter(untracked::contains).toList();
@@ -215,6 +216,10 @@ public final class PageStash {
                     }
                 }
             }
+        }
+        ProjectFile.check(r, result, written, name);
+        if (untrackedTree != null) {
+            ProjectFile.check(r, untrackedTree, loose, name);
         }
         List<String> done = new ArrayList<>();
         try {

@@ -8,9 +8,28 @@ The files are in place; Ignition has not read them. The message says which of th
   folder (network storage, usually) holds up all of them. The change goes live when the scan ends. If it
   never does, look for the folder that does not answer.
 - **Could not read its projects.** The scan failed; the gateway log says why.
-- **project.json cannot be read.** Ignition keeps the whole project as it was. **Put the file right
-  before the gateway is restarted: Ignition 8.3.10 does not start with a project.json it cannot read.** Fix it
-  in the repository and pull again, or correct the file in `data/projects/<project>/`.
+- **project.json cannot be read.** The file was on disk already: the module brings none in (next section).
+  Ignition keeps the whole project as it was. **Put the file right before the gateway is restarted: Ignition
+  does not start with a project.json it cannot read.** Pull the good version, or correct the file in
+  `data/projects/<project>/`.
+
+## Refused: a project.json cannot be read (4.12.1)
+
+**Symptom.** A Pull, a switch, a release or another action says "Nothing was changed: ...'s project.json in ...
+cannot be read".
+
+**Cause.** What would come in has a project.json that stops Ignition from starting: not valid JSON (a comma too
+many, text after the end, conflict markers), an empty file, a list or a plain value instead of an object, a null
+or an object where a text or a yes/no belongs, or a folder of that name. A missing project.json does not stop it.
+
+**Fix.** Correct `project.json` in the remote, commit, and try again. In Combined one project's file refuses the
+whole Pull, as the gateway has one repository.
+
+**In conflict.** When both sides changed the same lines of a project.json, the file on disk stays this gateway's until
+you resolve it, so the merged text starts from it, without conflict markers.
+
+**The gateway already does not start.** Its log and `/StatusPing` say `FAULTED` with a JSON error. Correct or
+move away the `project.json` in `data/projects/<project>/`, then start it.
 
 ## Resources from the repository are missing in the Designer (4.12.1)
 

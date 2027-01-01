@@ -3260,9 +3260,33 @@ with zipfile.ZipFile(out, 'w') as z:
         `file=${pulled} ancestor=${anc} drawn=${drawn} ↑↓ after "${ab}"; last "${await lastLine().innerText().catch(() => '')}" want "${want}" ${await toastText()}`);
     });
 
-    await check('History › toolbar Pull that brings an unreadable project.json says it pulled and that the gateway still runs the version before, in a warning that stays, not as success', async () => {
+    await check('History › toolbar Pull that would bring an unreadable project.json is refused in words, and changes nothing', async () => {
       const good = cgit(RA, 'show HEAD:project.json');
+      const at = head(RA);
       remoteFiles('dev', 'example-a', { 'project.json': '{ not json\n' }, `web broken ${RUN}`);
+      let said, plain, same;
+      try {
+        await api('POST', '/project-fetch', { project: PA });
+        await graph(PA, at);
+        await button('Pull', toolbar()).click();
+        said = await pg.getByText(/Nothing was changed: \S+'s project\.json in origin\/main cannot be read/).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+        plain = await pg.getByText(/^Success/).count();
+        same = head(RA) === at && dexec(`cat ${DATA}/${RA}/project.json`).trim() === good.trim() && cgit(RA, 'status --porcelain') === '';
+      } finally {
+        remoteFiles('dev', 'example-a', { 'project.json': good + '\n' }, `web mended ${RUN}`);
+        await api('POST', '/project-pull', { project: PA });
+      }
+      const mended = dexec(`cat ${DATA}/${RA}/project.json`).trim() === good.trim() && head(RA) !== at;
+      return pass(said && plain === 0 && same && mended, `said=${said}; success toasts ${plain}; unchanged=${same}; mended=${mended} ${await toastText()}`);
+    });
+
+    await check('History › toolbar Pull while the project.json on disk is unreadable says it pulled and that the gateway still runs the version before, in a warning that stays, not as success', async () => {
+      const good = cgit(RA, 'show HEAD:project.json');
+      // By hand: the module refuses to bring one in.
+      asGw(`echo '{ not json' > ${DATA}/${RA}/project.json`);
+      cgit(RA, `commit -q -m "web broken by hand ${RUN}" -- project.json`);
+      await api('POST', '/project-push', { project: PA });
+      remoteFiles('dev', 'example-a', { [`web-nl-${RUN}.txt`]: 'n\n' }, `web other ${RUN}`);
       let warned, plain;
       try {
         await api('POST', '/project-fetch', { project: PA });
@@ -3274,7 +3298,7 @@ with zipfile.ZipFile(out, 'w') as z:
         warned = warned && await note.isVisible() && await pg.getByText(/^Pulled origin\/main into main/).first().isVisible();
         plain = await pg.getByText(/^Success/).count();
       } finally {
-        remoteFiles('dev', 'example-a', { 'project.json': good + '\n' }, `web mended ${RUN}`);
+        remoteFiles('dev', 'example-a', { 'project.json': good + '\n' }, `web mended by hand ${RUN}`);
         await api('POST', '/project-pull', { project: PA });
       }
       const mended = dexec(`cat ${DATA}/${RA}/project.json`).trim() === good.trim();

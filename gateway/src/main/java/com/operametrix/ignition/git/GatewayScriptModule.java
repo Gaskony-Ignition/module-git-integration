@@ -4,6 +4,7 @@ import com.operametrix.ignition.git.automation.GitAudit;
 import com.operametrix.ignition.git.automation.GitEvent;
 import com.operametrix.ignition.git.automation.GitEvents;
 import com.operametrix.ignition.git.managers.BranchHygiene;
+import com.operametrix.ignition.git.managers.BranchProtection;
 import com.operametrix.ignition.git.managers.ConfigAutoCommitter;
 import com.operametrix.ignition.git.managers.ConfigSync;
 import com.operametrix.ignition.git.managers.DataDirGitManager;
@@ -23,6 +24,7 @@ import com.operametrix.ignition.git.managers.PageUndo;
 import com.operametrix.ignition.git.managers.PolicyGate;
 import com.operametrix.ignition.git.managers.PracticeProject;
 import com.operametrix.ignition.git.managers.ProjectBackup;
+import com.operametrix.ignition.git.managers.ProjectFile;
 import com.operametrix.ignition.git.managers.ProjectLink;
 import com.operametrix.ignition.git.managers.ProjectRecords;
 import com.operametrix.ignition.git.managers.ProjectRemote;
@@ -32,7 +34,9 @@ import com.operametrix.ignition.git.managers.PushInFlight;
 import com.operametrix.ignition.git.managers.RepoHardening;
 import com.operametrix.ignition.git.managers.RepoLocator;
 import com.operametrix.ignition.git.managers.SafePaths;
+import com.operametrix.ignition.git.records.GitConfigRemoteRecord;
 import com.operametrix.ignition.git.records.GitSyncRecord;
+import com.operametrix.ignition.git.records.GitPolicyRecord;
 import com.operametrix.ignition.git.records.GitProjectsConfigRecord;
 import com.operametrix.ignition.git.records.GitRemoteCredentialsRecord;
 import com.operametrix.ignition.git.records.GitReposUsersRecord;
@@ -59,6 +63,7 @@ import org.eclipse.jgit.api.LsRemoteCommand;
 import org.eclipse.jgit.api.PullCommand;
 import org.eclipse.jgit.api.PushCommand;
 import org.eclipse.jgit.api.Status;
+import org.eclipse.jgit.api.MergeCommand;
 import org.eclipse.jgit.api.MergeResult;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Ref;
@@ -361,11 +366,9 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             // The host is asked about protection before the lock (a first ask waits up to 3 s for
             // it); inside the lock the answer is read without waiting.
             try (Git git = getGit(repo.root())) {
-                com.operametrix.ignition.git.records.GitConfigRemoteRecord gw =
-                        com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
-                com.operametrix.ignition.git.managers.BranchProtection.isProtected(
-                        ProjectScope.pushTarget(git.getRepository(), remoteName, gw == null ? null : gw.getBranch()));
-                com.operametrix.ignition.git.managers.BranchProtection.isProtected(git.getRepository().getBranch());
+                GitConfigRemoteRecord gw = GitConfigRemoteRecord.get();
+                BranchProtection.isProtected(ProjectScope.pushTarget(git.getRepository(), remoteName, gw == null ? null : gw.getBranch()));
+                BranchProtection.isProtected(git.getRepository().getBranch());
             } catch (IllegalStateException e) {
                 // Not on a branch: the same check inside the lock says so.
             }
@@ -376,8 +379,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 DataDirGitManager.commitAllIfDirty("Config changes before a pull");
                 try (Git git = getGit(repo.root())) {
                     org.eclipse.jgit.lib.Repository r = git.getRepository();
-                    com.operametrix.ignition.git.records.GitConfigRemoteRecord gw =
-                            com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
+                    GitConfigRemoteRecord gw = GitConfigRemoteRecord.get();
                     refuseGoneUpstream(r, gw == null ? null : gw.getBranch());
                     String target = ProjectScope.pushTarget(r, remoteName, gw == null ? null : gw.getBranch());
                     org.eclipse.jgit.lib.ObjectId tip = r.resolve("refs/remotes/" + remoteName + "/" + target);
@@ -397,16 +399,15 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                                 + String.join("\n", blocking.subList(0, Math.min(20, blocking.size())))
                                 + (blocking.size() > 20 ? "\n..." : ""));
                     }
+                    ProjectFile.checkMerge(r, r.resolve("HEAD"), null, tip);
                     ConfigAutoCommitter.hold(30_000);
                     ProjectScope.restoreReformatted(git, tip);
                     // The gateway repository's Pull rule applies from the Designer too: fast-forward only
                     // when the policy says so or the host protects the branch.
-                    boolean ffOnly = com.operametrix.ignition.git.records.GitPolicyRecord.get().fastForwardOnly()
-                            || com.operametrix.ignition.git.managers.BranchProtection.isProtected(target);
-                    MergeResult merge = GitManager.inTree(git, () -> git.merge().include(tip)
-                            .setFastForward(ffOnly ? org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF_ONLY
-                                    : org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF)
-                            .setMessage(PolicyGate.trailer("Merge " + remoteName + "/" + target)).call());
+                    boolean ffOnly = GitPolicyRecord.get().fastForwardOnly() || BranchProtection.isProtected(target);
+                    MergeCommand mc = git.merge().include(tip).setFastForward(ffOnly ? MergeCommand.FastForwardMode.FF_ONLY
+                            : MergeCommand.FastForwardMode.FF).setMessage(PolicyGate.trailer("Merge " + remoteName + "/" + target));
+                    MergeResult merge = GitManager.inTree(git, () -> ProjectFile.merging(r, r.resolve("HEAD"), null, tip, mc::call));
                     if (ffOnly && merge.getMergeStatus() == MergeResult.MergeStatus.ABORTED) {
                         throw new RuntimeException("Not pulled: Pull only fast-forwards here (Git policy, or '" + target
                                 + "' is protected), and this repository has commits " + remoteName + "/" + target
@@ -585,8 +586,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
             if (GitManager.combinedFor(projectName) && !pushAllBranches) {
                 // Same rule as the Versioning page's Push: the checked-out branch to its upstream,
                 // the first time to the configured branch (home branch) or its own name.
-                com.operametrix.ignition.git.records.GitConfigRemoteRecord gw =
-                        com.operametrix.ignition.git.records.GitConfigRemoteRecord.get();
+                GitConfigRemoteRecord gw = GitConfigRemoteRecord.get();
                 upstream = ProjectScope.pushTarget(git.getRepository(), remoteName,
                         gw == null ? null : gw.getBranch());
                 push.setRefSpecs(sent(heads, local, upstream));
@@ -1181,6 +1181,7 @@ public class GatewayScriptModule extends UserCredentialScripts implements GitScr
                 GitManager.setAuthenticationFromIds(fetch, url, sshKeyId, httpsId);
                 fetch.call();
                 requireRootProjectJson(git, "origin", b);
+                ProjectFile.checkClone(git.getRepository(), git.getRepository().resolve("origin/" + b), name);
                 // Checked out only now, with symbolic links off (harden), never by the clone itself.
                 git.checkout().setName(b).setCreateBranch(true)
                         .setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK)
